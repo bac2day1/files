@@ -1,0 +1,26 @@
+# Paste this into Portainer -> Stacks -> Add stack (see docs/setup-guide.html).
+services:
+  files:
+    image: ghcr.io/bac2day1/simple-web-host:latest
+    container_name: files
+    restart: unless-stopped
+    # Root inside the container so the ZimaOS data folder is writable, but with every extra power removed.
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    environment:
+      ADMIN_ORIGIN: https://files.teacherandgeek.com
+      CONTENT_ORIGIN: https://drive.teacherandgeek.com
+      # Optional tuning (these are the defaults):
+      # MAX_PASS_FILE_GB: 2
+      # MAX_FOLDER_GB: 20
+      # MAX_ADMIN_FILE_GB: 20
+    volumes:
+      # Everything lives here: your files, the login secret, and the link list. Back this folder up.
+      - /DATA/AppData/files:/data
+    ports:
+      - "8085:8080"

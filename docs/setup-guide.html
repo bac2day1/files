@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files — Setup Guide</title>
+<style>
+  :root { --bg:#0e1116; --panel:#171b22; --line:#262c36; --text:#e8ecf2; --muted:#8b94a3; --accent:#5aa2ff; --ok:#3fb950; --warn:#f0b429; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 100px; }
+  h1 { font-size: 34px; margin: 0 0 6px; letter-spacing:-0.02em; }
+  h2 { font-size: 22px; margin: 44px 0 14px; }
+  p { margin: 0 0 12px; } .muted { color: var(--muted); }
+  code { background:#232a35; padding:2px 7px; border-radius:6px; font-size:14px; word-break:break-all; }
+  pre { background:#0a0d12; border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow:auto; font-size:13.5px; }
+  .progress { position: sticky; top: 0; z-index: 5; background: rgba(14,17,22,.92); backdrop-filter: blur(8px); padding: 12px 0; border-bottom:1px solid var(--line); margin-bottom: 20px; }
+  .progress .bar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 6px; }
+  .progress .bar i { display:block; height:100%; width:0; background: linear-gradient(90deg,#5aa2ff,#3fb950); transition: width .3s; }
+  .flow { display:grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 10px; margin: 18px 0; }
+  .node { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; text-align:center; position:relative; }
+  .node b { display:block; font-size:15px; } .node span { font-size:12.5px; color:var(--muted); }
+  .node .ic { font-size: 26px; display:block; margin-bottom:4px; }
+  .step { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px 20px; margin-bottom:14px; display:grid; grid-template-columns: 34px 1fr; gap: 14px; transition: border-color .2s, opacity .2s; }
+  .step.done { border-color: #1f4d2b; opacity:.65; }
+  .step input { width: 24px; height: 24px; margin-top: 3px; accent-color: var(--ok); cursor: pointer; }
+  .step h3 { margin: 0 0 6px; font-size: 18px; }
+  .step ol, .step ul { margin: 6px 0 0 18px; padding: 0; } .step li { margin: 4px 0; }
+  .tag { display:inline-block; font-size:12px; padding:1px 9px; border-radius:99px; background:#1d2b44; color:var(--accent); margin-left:6px; vertical-align: middle; }
+  .note { border-left: 4px solid var(--warn); background:#2a2412; padding:10px 14px; border-radius:0 10px 10px 0; margin: 10px 0; font-size:14.5px; }
+  .good { border-left-color: var(--ok); background:#10251a; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(250px,1fr)); gap: 12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; } .card h4 { margin:0 0 6px; }
+  table { width:100%; border-collapse: collapse; font-size:14.5px; } td, th { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align: top; }
+  .copy { float:right; font-size:12px; background:#232a35; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:3px 9px; cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="progress"><strong id="pt">0 of 8 steps done</strong><div class="bar"><i id="pb"></i></div></div>
+
+  <h1>📁 Files — your private file &amp; video host</h1>
+  <p class="muted">Drag files in, share a link, stream video. Built the same way as telos and commons: GitHub → Actions → Watchtower → Portainer.</p>
+
+  <div class="flow" aria-label="How it fits together">
+    <div class="node"><span class="ic">💻</span><b>You push code</b><span>to GitHub</span></div>
+    <div class="node"><span class="ic">⚙️</span><b>Actions</b><span>tests + builds image</span></div>
+    <div class="node"><span class="ic">🔄</span><b>Watchtower</b><span>pulls the new image</span></div>
+    <div class="node"><span class="ic">🏠</span><b>ZimaOS</b><span>container + your files</span></div>
+    <div class="node"><span class="ic">🌐</span><b>NPM + Cloudflare</b><span>two web addresses</span></div>
+  </div>
+
+  <h2>Two addresses, one app</h2>
+  <div class="grid">
+    <div class="card"><h4>🔐 files.teacherandgeek.com</h4><p class="muted">Your private control room. Only you, with your authenticator code. Drag &amp; drop, make links, turn links off.</p></div>
+    <div class="card"><h4>👀 drive.teacherandgeek.com</h4><p class="muted">What other people see: folders, pages, videos and upload links. It is a separate address on purpose, so a shared web page can never get near your login.</p></div>
+  </div>
+
+  <h2>Setup checklist <span class="muted" style="font-size:14px">(your progress is remembered)</span></h2>
+
+  <div class="step"><input type="checkbox" id="s1"><div><h3>Put the code on GitHub</h3>
+    <ol><li>Create a new repo (e.g. <code>simple-web-host</code>) and push this folder to the <code>main</code> branch.</li>
+    <li>On GitHub: <b>Actions</b> tab → confirm the “Build and publish” run goes green. It publishes <code>ghcr.io/&lt;your-username&gt;/simple-web-host:latest</code>.</li>
+    <li><b>Profile → Packages → simple-web-host → Package settings</b>: set visibility to Public (easiest), or add GitHub registry credentials in Portainer like you did for telos/commons.</li></ol></div></div>
+
+  <div class="step"><input type="checkbox" id="s2"><div><h3>Add the two addresses in Cloudflare</h3>
+    <p>Copy exactly how <code>telos</code> is set up (same target, orange cloud on), twice:</p>
+    <ul><li><code>files</code> → same place telos points to</li><li><code>drive</code> → same place</li></ul>
+    <div class="note good">Why two? Safety. Shared web pages are allowed to run scripts, so they live on a different address than your login.</div></div></div>
+
+  <div class="step"><input type="checkbox" id="s3"><div><h3>Deploy the container in Portainer</h3>
+    <ol><li>Portainer → <b>Stacks → Add stack</b>, name it <code>files</code>.</li>
+    <li>Paste the contents of <code>docker-compose.yml</code> from the repo.</li>
+    <li>Change <code>YOUR_GITHUB_USER</code> to your GitHub username. Everything else is pre-filled for your two addresses.</li>
+    <li>Click <b>Deploy the stack</b>.</li></ol>
+    <p class="muted">Your files will live in <code>/DATA/AppData/files</code> on ZimaOS. That one folder is everything — back it up.</p></div></div>
+
+  <div class="step"><input type="checkbox" id="s4"><div><h3>Point Nginx Proxy Manager at it (twice)</h3>
+    <p>Add <b>two</b> Proxy Hosts, one for each address:</p>
+    <table><tr><th>Setting</th><th>Value</th></tr>
+    <tr><td>Domain Names</td><td><code>files.teacherandgeek.com</code> (then again for <code>drive.teacherandgeek.com</code>)</td></tr>
+    <tr><td>Scheme / Forward</td><td><code>http</code> → your ZimaOS IP, port <code>8085</code></td></tr>
+    <tr><td>SSL tab</td><td>Same certificate setup as telos · Force SSL on · HTTP/2 on</td></tr>
+    <tr><td>Advanced tab</td><td><pre style="margin:0">client_max_body_size 64m;
+proxy_request_buffering off;</pre></td></tr></table>
+    <div class="note">Leave “Websockets” off and keep the default Host header. The app checks the address it was reached on and refuses anything else.</div></div></div>
+
+  <div class="step"><input type="checkbox" id="s5"><div><h3>Stop Cloudflare from remembering private videos</h3>
+    <p>Cloudflare dashboard → <b>Caching → Cache Rules → Create rule</b>:</p>
+    <ul><li>If hostname equals <code>drive.teacherandgeek.com</code></li><li>Then <b>Bypass cache</b></li></ul>
+    <p class="muted">So when you turn a link off, it’s really off — nothing lingers at Cloudflare.</p></div></div>
+
+  <div class="step"><input type="checkbox" id="s6"><div><h3>First sign-in (one time)</h3>
+    <ol><li>Portainer → containers → <b>files</b> → <b>Logs</b>. Find the line <code>FIRST-TIME SETUP … setup key: …</code> and copy the key.</li>
+    <li>Open <code>https://files.teacherandgeek.com</code>, paste the key.</li>
+    <li>Scan the QR code with Google Authenticator, type the 6-digit code.</li>
+    <li><b>Save the 10 backup codes</b> somewhere safe (password manager). Each works once if you lose your phone.</li></ol>
+    <div class="note">Do this soon after deploying: until it’s done, the setup key is the only thing standing between a stranger and enrolling their own phone. The key is secret, long, and rate-limited, but don’t leave it waiting for days.</div></div></div>
+
+  <div class="step"><input type="checkbox" id="s7"><div><h3>Try it</h3>
+    <ol><li>Drag a video and a text file onto the page.</li><li>Click 🔗 on a folder → choose how long the link lasts → copy it.</li><li>Open the link in a private window: you should see the folder, and the MP4 should open in the video player.</li><li>Click 📥 on a folder → pick “1 hour” → open that link in a private window and upload a photo.</li></ol></div></div>
+
+  <div class="step"><input type="checkbox" id="s8"><div><h3>Updating later</h3>
+    <p>Push to <code>main</code>. Actions tests it, builds it, and Watchtower swaps the container. Your files and links stay put (they live in <code>/DATA/AppData/files</code>).</p></div></div>
+
+  <h2>Using it day to day</h2>
+  <div class="grid">
+    <div class="card"><h4>🔗 Share a folder or file</h4><p class="muted">Link lasts 1 hour → 30 days, or never. Visitors see a clean file list, with Download. Turn it off any time under <b>Shared links</b>.</p></div>
+    <div class="card"><h4>📥 Let someone upload</h4><p class="muted">Creates an upload link that closes by itself (15 min → 7 days). Visitors can only add files — never see, change or delete anything.</p></div>
+    <div class="card"><h4>🌐 Host a mini website</h4><p class="muted">Put an <code>index.html</code> (plus images/CSS/JS) in a folder and share it. The link opens the page itself. Add <code>?list</code> to the link to see the file list instead.</p></div>
+    <div class="card"><h4>🎬 Video</h4><p class="muted">MP4 links open a clean player: play, scrub, volume, fullscreen. Keyboard: space, ←/→, ↑/↓, F, M.</p></div>
+  </div>
+
+  <h2>What keeps it safe</h2>
+  <table>
+    <tr><td>🔑 Login</td><td>Authenticator code only, no password to steal. Each code works once. 5 wrong tries per address and 30 across everyone, then a 15-minute pause.</td></tr>
+    <tr><td>🧱 Separate addresses</td><td>Shared pages run on <code>drive</code>, which has no cookies and no access to your login.</td></tr>
+    <tr><td>🔗 Links</td><td>Each link carries a 256-bit random code — not guessable. Expire automatically or turn off in one click.</td></tr>
+    <tr><td>📥 Upload links</td><td>Time-limited. Visitors can’t upload web pages, scripts or SVGs; only text, images, MP4/WebM and PDF. Capped at 2 GB per file and 20 GB per folder.</td></tr>
+    <tr><td>📂 File access</td><td>Visitors can’t escape their folder (no <code>../</code>, no shortcuts/symlinks, no hidden files).</td></tr>
+    <tr><td>📦 Container</td><td>Read-only, all extra privileges removed, runs only this app.</td></tr>
+  </table>
+
+  <h2>Good to know</h2>
+  <div class="note"><b>Cloudflare &amp; video.</b> Cloudflare’s free plan is meant mainly for web pages. A few friends streaming clips is fine; if you ever stream a lot, set the <code>drive</code> DNS record to grey cloud (DNS only) — nothing else changes.</div>
+  <div class="note"><b>Big uploads.</b> Files go up in 8 MB pieces, so a 2 GB video works through Cloudflare’s 100 MB limit, and it resumes if your connection hiccups.</div>
+  <div class="note"><b>Lost phone + backup codes?</b> Stop the container, delete <code>db.json</code> in <code>/DATA/AppData/files</code> (your files stay; links are lost), start it, and re-run first-time setup.</div>
+</div>
+<script>
+  var ids = ['s1','s2','s3','s4','s5','s6','s7','s8'];
+  var saved = JSON.parse(localStorage.getItem('files-guide') || '{}');
+  function update() {
+    var n = 0;
+    ids.forEach(function (id) { var el = document.getElementById(id); el.parentElement.classList.toggle('done', el.checked); if (el.checked) n++; });
+    document.getElementById('pt').textContent = n + ' of ' + ids.length + ' steps done';
+    document.getElementById('pb').style.width = (n / ids.length * 100) + '%';
+  }
+  ids.forEach(function (id) {
+    var el = document.getElementById(id);
+    el.checked = !!saved[id];
+    el.addEventListener('change', function () { saved[id] = el.checked; localStorage.setItem('files-guide', JSON.stringify(saved)); update(); });
+  });
+  update();
+</script>
+</body>
+</html>

@@ -1,0 +1,226 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Readable } from 'node:stream';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { FailureLimiter, clientIp } from './auth.js';
+import type { Config } from './config.js';
+import type { Pass, Share, Store } from './db.js';
+import { HttpError, allowedExtensions, joinRel, mimeFor, resolveSafe } from './paths.js';
+import { listingPage, messagePage, playerPage, uploadPage, type ListEntry } from './pages.js';
+import { sendFile } from './sendFile.js';
+import { CHUNK_BODY_LIMIT, type UploadManager } from './uploads.js';
+
+const PAGE_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const RAW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+const ASSETS = new Map([
+  ['style.css', 'text/css; charset=utf-8'],
+  ['player.js', 'text/javascript; charset=utf-8'],
+  ['upload.js', 'text/javascript; charset=utf-8'],
+]);
+
+function baseHeaders(reply: FastifyReply) {
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Referrer-Policy', 'no-referrer');
+  reply.header('X-Robots-Tag', 'noindex, nofollow');
+}
+
+function sendPage(reply: FastifyReply, status: number, html: string) {
+  baseHeaders(reply);
+  return reply
+    .code(status)
+    .header('Content-Type', 'text/html; charset=utf-8')
+    .header('Content-Security-Policy', PAGE_CSP)
+    .header('Cache-Control', 'no-store')
+    .send(html);
+}
+
+export function registerContentRoutes(
+  app: FastifyInstance,
+  deps: { config: Config; store: Store; uploads: UploadManager },
+) {
+  const { config, store, uploads } = deps;
+  const root = config.filesDir;
+  const badTokens = new FailureLimiter(40, 60 * 1000);
+
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.headers.host?.toLowerCase() !== config.contentHost) {
+      baseHeaders(reply);
+      return reply.code(404).send();
+    }
+    // Visitors never get cookies on this host, so nothing here can touch the admin session.
+    if (badTokens.blocked(clientIp(req))) {
+      return sendPage(reply, 429, messagePage('Slow down', 'Too many bad links from your address. Try again in a minute.'));
+    }
+  });
+
+  app.get<{ Params: { file: string } }>('/_assets/:file', async (req, reply) => {
+    const mime = ASSETS.get(req.params.file);
+    if (!mime) return reply.code(404).send();
+    baseHeaders(reply);
+    return reply
+      .header('Content-Type', mime)
+      .header('Cache-Control', 'public, max-age=3600')
+      .send(await fs.promises.readFile(path.join(config.assetsDir, req.params.file)));
+  });
+
+  const gone = (reply: FastifyReply, req: FastifyRequest) => {
+    badTokens.fail(clientIp(req));
+    return sendPage(reply, 404, messagePage('Not found', 'This link is not valid.'));
+  };
+
+  function findShare(token: string): Share | undefined {
+    return store.data.shares.find((s) => s.token === token);
+  }
+  function findPass(token: string): Pass | undefined {
+    return store.data.passes.find((p) => p.token === token);
+  }
+
+  async function handleShare(req: FastifyRequest<{ Params: { token: string; '*'?: string }; Querystring: { raw?: string; download?: string; list?: string } }>, reply: FastifyReply) {
+    const share = findShare(req.params.token);
+    if (!share) return gone(reply, req);
+    if (share.expiresAt !== null && share.expiresAt <= Date.now()) {
+      return sendPage(reply, 410, messagePage('Link expired', 'This link is no longer active. Ask the owner for a new one.'));
+    }
+    const shareRoot = await resolveSafe(root, share.path).catch(() => null);
+    if (!shareRoot?.stat) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
+
+    const urlPath = req.url.split('?')[0]!;
+    const suffix = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const rest = req.params['*'] ?? '';
+    const shareName = shareRoot.segments.at(-1)!;
+
+    if (shareRoot.stat.isFile()) {
+      if (rest === '') return reply.redirect(`${urlPath.replace(/\/?$/, '/')}${encodeURIComponent(shareName)}${suffix}`, 302);
+      if (rest !== shareName) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
+      return serveFile(req, reply, shareRoot.abs, shareRoot.stat, shareName);
+    }
+
+    const target = await resolveSafe(root, joinRel(share.path, rest)).catch(() => null);
+    if (!target?.stat) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
+
+    if (target.stat.isDirectory()) {
+      if (!urlPath.endsWith('/')) return reply.redirect(`${urlPath}/${suffix}`, 302);
+      if (req.query.list === undefined) {
+        const indexAbs = path.join(target.abs, 'index.html');
+        const indexStat = await fs.promises.lstat(indexAbs).catch(() => null);
+        if (indexStat?.isFile()) return serveFile(req, reply, indexAbs, indexStat, 'index.html');
+      }
+      const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
+      const entries: ListEntry[] = [];
+      for (const d of dirents) {
+        if (d.name.startsWith('.') || (!d.isDirectory() && !d.isFile())) continue;
+        const st = await fs.promises.stat(path.join(target.abs, d.name));
+        entries.push({ name: d.name, isDir: d.isDirectory(), size: st.size, mtime: st.mtimeMs });
+      }
+      entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.isDir ? -1 : 1));
+      const inner = target.segments.slice(shareRoot.segments.length);
+      const base = `/s/${req.params.token}/`;
+      const crumbs = [{ name: shareName, href: base }];
+      inner.forEach((seg, i) => crumbs.push({ name: seg, href: base + inner.slice(0, i + 1).map(encodeURIComponent).join('/') + '/' }));
+      return sendPage(reply, 200, listingPage(share.label || shareName, crumbs, entries));
+    }
+
+    return serveFile(req, reply, target.abs, target.stat, target.segments.at(-1)!);
+  }
+
+  function serveFile(
+    req: FastifyRequest<{ Querystring: { raw?: string; download?: string } }>,
+    reply: FastifyReply,
+    abs: string,
+    stat: fs.Stats,
+    name: string,
+  ) {
+    baseHeaders(reply);
+    const mime = mimeFor(name);
+    const download = req.query.download !== undefined;
+    if (!mime) {
+      return sendFile(req, reply, abs, stat, { mime: 'application/octet-stream', download: true, fileName: name });
+    }
+    if (mime.startsWith('video/') && req.query.raw === undefined && !download) {
+      return sendPage(reply, 200, playerPage(name));
+    }
+    const headers: Record<string, string> = {
+      'Cache-Control': mime.startsWith('text/html') ? 'no-cache' : 'private, max-age=60',
+    };
+    if (mime.startsWith('text/plain') || mime.startsWith('image/')) headers['Content-Security-Policy'] = RAW_CSP;
+    return sendFile(req, reply, abs, stat, { mime, download, fileName: name, headers });
+  }
+
+  app.get('/s/:token', async (req, reply) => reply.redirect(`${req.url.split('?')[0]}/`, 302));
+  app.get('/s/:token/', handleShare);
+  app.get('/s/:token/*', handleShare);
+
+  // ---- Time-limited upload passes ----
+  function activePass(req: FastifyRequest, token: string, continuing: boolean): Pass {
+    const pass = findPass(token);
+    if (!pass) {
+      badTokens.fail(clientIp(req));
+      throw new HttpError(404, 'This upload link is not valid.');
+    }
+    const limit = pass.expiresAt + (continuing ? config.passGraceMs : 0);
+    if (limit <= Date.now()) throw new HttpError(410, 'This upload window has closed.');
+    return pass;
+  }
+
+  app.get<{ Params: { token: string } }>('/u/:token', async (req, reply) => {
+    const pass = findPass(req.params.token);
+    if (!pass) return gone(reply, req);
+    if (pass.expiresAt <= Date.now()) return sendPage(reply, 410, messagePage('Upload window closed', 'Ask the owner for a new upload link.'));
+    const dir = await resolveSafe(root, pass.path).catch(() => null);
+    if (!dir?.stat?.isDirectory()) return sendPage(reply, 404, messagePage('Not found', 'This folder is no longer available.'));
+    return sendPage(
+      reply,
+      200,
+      uploadPage({
+        folderName: dir.segments.at(-1) ?? 'the folder',
+        label: pass.label,
+        base: `/u/${pass.token}`,
+        chunkSize: config.chunkSize,
+        maxFileBytes: config.maxPassFileBytes,
+        closesAt: pass.expiresAt,
+        extensions: allowedExtensions('pass'),
+      }),
+    );
+  });
+
+  app.register(async (api) => {
+    async function ctxFor(req: FastifyRequest, token: string, continuing: boolean) {
+      const pass = activePass(req, token, continuing);
+      const dir = await resolveSafe(root, pass.path);
+      if (!dir.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+      return {
+        owner: `pass:${pass.id}`,
+        ctx: {
+          owner: `pass:${pass.id}`,
+          kind: 'pass' as const,
+          dirAbs: dir.abs,
+          maxFileBytes: config.maxPassFileBytes,
+          maxFolderBytes: config.maxFolderBytes,
+        },
+      };
+    }
+
+    api.post<{ Params: { token: string }; Body: { name?: string; size?: number } }>('/u/:token/api', async (req) => {
+      const { ctx } = await ctxFor(req, req.params.token, false);
+      return uploads.init(ctx, req.body?.name, req.body?.size);
+    });
+
+    api.get<{ Params: { token: string; id: string } }>('/u/:token/api/:id', async (req) => {
+      const { owner } = await ctxFor(req, req.params.token, true);
+      return uploads.status(req.params.id, owner);
+    });
+
+    api.put<{ Params: { token: string; id: string }; Querystring: { offset?: string } }>('/u/:token/api/:id', { bodyLimit: CHUNK_BODY_LIMIT }, async (req) => {
+      const { owner } = await ctxFor(req, req.params.token, true);
+      const offset = Number(req.query.offset);
+      if (!Number.isInteger(offset) || offset < 0) throw new HttpError(400, 'Invalid offset');
+      return uploads.append(req.params.id, owner, offset, req.body as Readable);
+    });
+
+    api.post<{ Params: { token: string; id: string } }>('/u/:token/api/:id/complete', async (req) => {
+      const { owner } = await ctxFor(req, req.params.token, true);
+      return uploads.complete(req.params.id, owner);
+    });
+  });
+}
