@@ -92,14 +92,6 @@ footer{margin-top:60px;color:var(--muted);font-size:14px}
 .shots2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .shot.phone{max-width:240px;margin:0 auto}
 .cap{font-size:13px;color:var(--muted);margin-top:-6px}
-.sim{padding:16px;border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:16px;background:var(--bg);position:relative;min-width:0}
-.sim>.lbl{position:absolute;top:-11px;left:14px;background:var(--accent);color:#06121f;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 10px;border-radius:999px}
-.sim small,.sim .hint{color:var(--muted);font-size:13px}
-.sim input[type=text],.sim input[type=search]{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;width:100%}
-.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-.pane{display:none}.pane.on{display:block}
-pre.cmd{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 14px 14px;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace;margin:10px 0;white-space:pre-wrap;word-break:break-word}
-pre.cmd button{position:sticky;float:right;top:0;margin:-6px -6px 0 8px;min-height:30px;padding:2px 10px;font-size:12px}
 #toTop{position:fixed;right:22px;bottom:22px;z-index:40;width:52px;height:52px;border-radius:50%;border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent);color:#06121f;display:grid;place-items:center;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s,filter .15s}
 #toTop.on{opacity:1;transform:none;pointer-events:auto}
 #toTop:hover{filter:brightness(1.1);transform:translateY(-2px)}
@@ -123,7 +115,7 @@ pre.cmd button{position:sticky;float:right;top:0;margin:-6px -6px 0 8px;min-heig
   <div class="hero">
     <span class="eyebrow">Private cloud drive · self-hosted</span>
     <h2>Your files. Your hardware. Your rules.</h2>
-    <p>Files is a small app you run yourself. Drop files in, find anything in a blink, edit documents in the browser, and hand out secure links, QR codes and upload passes. This page is a <b>guided tour</b> with real screenshots, then a card for every feature, then everything you need to run it on your own hardware.</p>
+    <p>Files is a small app you run yourself. Drop files in, find anything in a blink, edit documents in the browser, and hand out secure links, QR codes and upload passes. This page is a <b>guided tour</b> with real screenshots, then a card for every feature, then instructions a coding agent can follow to run your own copy.</p>
         <div class="cta"><a class="btn primary" href="#tour">Start the tour</a><a class="btn" href="#run">Run it yourself</a><a class="btn" href="#explorer">Browse every feature</a></div>
     <div class="stats" id="stats"></div>
   </div>
@@ -190,54 +182,7 @@ pre.cmd button{position:sticky;float:right;top:0;margin:-6px -6px 0 8px;min-heig
   </section>
 
   <section class="area" id="run">
-    <header><div class="badge-big">🚀</div><div><h3>Run it yourself</h3><p>Five minutes, one container. Pick where you want to use it.</p></div></header>
-    <div class="note" style="border-left-color:var(--accent)"><b>Why two web addresses?</b> One is your private <i>admin</i> site. The other serves the links you share. Keeping them apart is what stops a shared page from ever reaching your login.</div>
-    <div class="tabs" role="tablist" id="runTabs">
-      <button class="chip on" data-p="pg" role="tab">🤖 Your coding agent</button>
-      <button class="chip" data-p="pa" role="tab">A · This computer</button>
-      <button class="chip" data-p="pb" role="tab">B · Home network</button>
-      <button class="chip" data-p="pc" role="tab">C · Anywhere (HTTPS)</button>
-    </div>
-    <div class="pane on" id="pg">
-      <p>Already use a coding agent such as GitHub Copilot, Claude Code, Cursor or Codex? Open it in an empty folder and paste this. It installs and starts everything, asks only the questions that matter, and leaves the sign-in (scanning the QR code with your phone) to you.</p>
-      <pre class="cmd">I want to run "Files", a private self-hosted file host, from https://github.com/bac2day1/files. Please set it up for me and walk me through the last steps.
-
-1. Check that Docker is installed and running. If not, help me install Docker Desktop.
-2. Clone the repo, then read README.md ("Run it yourself") and docker-compose.selfhost.yml.
-3. Ask me where I want to use it: only on this computer, on other devices on my home Wi-Fi, or anywhere on the internet with HTTPS. For Wi-Fi, find this computer's local IP address and create .env from .env.example using the nip.io addresses. For the internet, ask for my two domain names and help me set up Caddy or a Cloudflare Tunnel.
-4. Start it with: docker compose -f docker-compose.selfhost.yml up -d --build
-   Then wait until http://localhost:8080/healthz answers.
-5. Show me the FIRST-TIME SETUP key from the container logs and the exact address to open. I will sign in myself and scan the QR code with my authenticator app.
-6. Do not open router ports, change firewall rules, or expose anything to the internet without asking me first. Keep all changes inside the project folder and Docker.
-7. Finish by telling me how to back up (the /data volume), how to update, and how to add Files to my phone's home screen.</pre>
-      <p class="hint">Your agent needs access to the repository. While it is private, sign in to GitHub first (<code>gh auth login</code>) or hand the agent the unzipped folder.</p>
-    </div>
-    <div class="pane" id="pa">
-      <p>Needs <a href="https://www.docker.com/products/docker-desktop/">Docker</a>. Works with no settings, in Chrome or Edge on the same computer.</p>
-      <pre class="cmd">git clone https://github.com/bac2day1/files.git
-cd files
-docker compose -f docker-compose.selfhost.yml up -d --build
-docker compose -f docker-compose.selfhost.yml logs files</pre>
-      <p>Find the line starting <code>FIRST-TIME SETUP</code> and copy the setup key. Open <b>http://admin.localhost:8080</b>, paste the key, scan the QR code with your authenticator app, type the code. Save your backup codes. Then open <b>Settings → Security</b> and add a passkey, so next time you sign in with a touch.</p>
-    </div>
-    <div class="pane" id="pb">
-      <p>Use it from your phone and other computers on your Wi-Fi. Type the address of the computer running Files, and the two lines are written for you:</p>
-      <div class="sim"><span class="lbl">Your two lines</span><label for="ipin" class="hint">Computer’s address on your network</label><input id="ipin" type="text" value="192.168.1.20" inputmode="decimal" autocomplete="off">
-        <pre class="cmd" id="envout"></pre>
-        <p class="hint">Save these two lines in a file named <code>.env</code> next to <code>docker-compose.selfhost.yml</code>, run the same <code>up -d --build</code> command, then open the first address on any device. <a href="https://nip.io">nip.io</a> is a free service that turns those names into your computer’s address, so there is nothing to change in your router.</p></div>
-      <p class="hint">If the page will not load, some routers block names that point at private addresses. Allow <code>nip.io</code> in the router, or use option C. Plain <code>http</code> means no passkeys and no “Install app” button, so you sign in with the authenticator code, which works fine.</p>
-    </div>
-    <div class="pane" id="pc">
-      <p>Point two names at your server, for example <code>files.example.com</code> and <code>drive.example.com</code>, and put a reverse proxy in front. With <a href="https://caddyserver.com">Caddy</a> the certificates are automatic:</p>
-      <pre class="cmd">files.example.com, drive.example.com {
-    reverse_proxy files:8080
-}</pre>
-      <pre class="cmd">ADMIN_ORIGIN=https://files.example.com
-CONTENT_ORIGIN=https://drive.example.com</pre>
-      <p>A Cloudflare Tunnel with two public hostnames pointing at <code>http://files:8080</code> works just as well. HTTPS unlocks passkeys and the installable phone app.</p>
-    </div>
-    <p class="hint"><b>Backups:</b> everything lives in the <code>/data</code> volume. Copy it and you have it all. <b>Updates:</b> <code>git pull</code>, then run the <code>up -d --build</code> command again. <b>On a phone:</b> open your Files address in the phone’s browser and choose <b>Add to Home screen</b> (the browser menu on Android, the Share button on iPhone). It then opens full screen like an app.</p>
-
+    <header><div class="badge-big">🚀</div><div><h3>Run it yourself</h3><p>Hand the instructions below to a coding agent and it builds your own copy.</p></div></header>
     <details class="recreate" id="recreate">
     <summary><span>🤖</span><span>Recreate this tool somewhere else<small>Detailed instructions for a coding agent. Open it, copy, and paste into a fresh agent session.</small></span></summary>
     <div class="inner">
@@ -503,7 +448,7 @@ function render(){
     });
     host.appendChild(sec);
   });
-  $('#navLinks').innerHTML='<a href="#tour"><span>🎬</span>Guided tour</a><a href="#run"><span>🚀</span>Run it yourself</a><a href="#recreate"><span>🤖</span>Recreate it</a><a href="#explorer"><span>🗺️</span>All features</a>'+navHtml+'<a href="#limits"><span>🧭</span>Honest limits</a>';
+  $('#navLinks').innerHTML='<a href="#tour"><span>🎬</span>Guided tour</a><a href="#run"><span>🚀</span>Run it yourself</a><a href="#explorer"><span>🗺️</span>All features</a>'+navHtml+'<a href="#limits"><span>🧭</span>Honest limits</a>';
   $('#empty').style.display=shown?'none':'block';
   wire();spy();
 }
@@ -517,26 +462,9 @@ function spy(){
   document.querySelectorAll('section.area').forEach(function(s){obs.observe(s)});
 }
 
-/* run-it tabs, copy buttons, address helper */
-function addCopy(pre){
-  var txt=pre.textContent;pre.textContent='';
-  var b=document.createElement('button');b.type='button';b.className='btn';b.textContent='Copy';
-  var s=document.createElement('span');s.textContent=txt;pre.appendChild(b);pre.appendChild(s);
-  b.onclick=function(){var t=s.textContent;var ok=function(){b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},1800)};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){b.textContent='Select + copy'});else b.textContent='Select + copy'};
-  return s;
-}
-(function(){
-  var envOut=$('#envout'),ipin=$('#ipin');
-  var setEnv=function(){var ip=ipin.value.trim();var ok=/^(\d{1,3}\.){3}\d{1,3}$/.test(ip);envText.textContent=ok?'ADMIN_ORIGIN=http://files.'+ip+'.nip.io:8080\nCONTENT_ORIGIN=http://drive.'+ip+'.nip.io:8080':'Type an address like 192.168.1.20'};
-  envOut.textContent='x';var envText=addCopy(envOut);
-  ipin.addEventListener('input',setEnv);setEnv();
-  document.querySelectorAll('pre.cmd').forEach(function(p){if(p!==envOut)addCopy(p)});
-  document.querySelectorAll('#runTabs .chip').forEach(function(b){b.onclick=function(){document.querySelectorAll('#runTabs .chip').forEach(function(x){x.classList.toggle('on',x===b)});document.querySelectorAll('#run .pane').forEach(function(p){p.classList.toggle('on',p.id===b.dataset.p)})}});
-})();
-
 /* open the folded "recreate" box when its link is used */
 (function(){
-  var open=function(){if(location.hash==='#recreate'){var d=document.getElementById('recreate');if(d)d.open=true}};
+  var open=function(){if(location.hash==='#recreate'||location.hash==='#run'){var d=document.getElementById('recreate');if(d)d.open=true}};
   window.addEventListener('hashchange',open);open();
 })();
 
