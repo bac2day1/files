@@ -32,15 +32,11 @@ const WORDS: Record<string, string> = {
   'passkey-login': 'Signed in with a passkey',
 };
 
-export function ActivityView({ onExpired, onChanged, notify }: { onExpired: () => void; onChanged: () => void; notify: (text: string, tone?: 'ok' | 'error') => void }) {
+export function ActivityView({ onExpired, notify }: { onExpired: () => void; notify: (text: string, tone?: 'ok' | 'error') => void }) {
   const [feed, setFeed] = useState<{ items: Item[]; health: Health } | null>(null);
-  const [incoming, setIncoming] = useState<IncomingFile[]>([]);
-
   const load = useCallback(async () => {
     try {
-      const [a, i] = await Promise.all([api<{ items: Item[]; health: Health }>('GET', '/api/activity'), api<{ items: IncomingFile[] }>('GET', '/api/incoming')]);
-      setFeed(a);
-      setIncoming(i.items);
+      setFeed(await api<{ items: Item[]; health: Health }>('GET', '/api/activity'));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onExpired();
       notify((err as Error).message, 'error');
@@ -51,59 +47,11 @@ export function ActivityView({ onExpired, onChanged, notify }: { onExpired: () =
     void load();
   }, [load]);
 
-  const decide = async (ids: string[], verdict: 'approve' | 'reject') => {
-    try {
-      const r = await api<{ approved?: number; failed?: unknown[] }>('POST', `/api/incoming/${verdict}`, { ids });
-      if (verdict === 'approve') notify(`${r.approved ?? ids.length} file${(r.approved ?? ids.length) === 1 ? '' : 's'} added to the folder`);
-      else notify('Rejected and removed');
-      onChanged();
-    } catch (err) {
-      notify((err as Error).message, 'error');
-    }
-    await load();
-  };
-
   const h = feed?.health;
   const allClear = h && h.expiringSoon.length === 0 && h.missing.length === 0;
 
   return (
     <>
-      {incoming.length > 0 && (
-        <section className="panel pad approvals">
-          <div className="search-head">
-            <h2 className="section tight">Waiting for your OK ({incoming.length})</h2>
-            {incoming.some((f) => f.canApprove) && (
-              <button className="primary small" onClick={() => void decide(incoming.filter((f) => f.canApprove).map((f) => f.id), 'approve')}>
-                Approve all
-              </button>
-            )}
-          </div>
-          {incoming.map((f) => (
-            <div className="item" key={f.id}>
-              <span className="name">
-                {f.name}
-                <span className="muted tiny block">
-                  {formatSize(f.size)} · for {f.folder || 'Home'}
-                  {f.label ? ` · “${f.label}”` : ''} · {formatAgo(f.at)}
-                </span>
-              </span>
-              <span className="row-actions always">
-                {f.canApprove ? (
-                  <button className="btn primary small icon-text" onClick={() => void decide([f.id], 'approve')}>
-                    <I.check size={18} /> Approve
-                  </button>
-                ) : (
-                  <span className="muted tiny">Its upload link was removed</span>
-                )}
-                <button className="btn ghost small icon-text" onClick={() => void decide([f.id], 'reject')}>
-                  <I.close size={18} /> Reject
-                </button>
-              </span>
-            </div>
-          ))}
-        </section>
-      )}
-
       <h2 className="section">Link health</h2>
       <div className="health">
         {allClear && (

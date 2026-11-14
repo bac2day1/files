@@ -221,6 +221,21 @@ export function VideoPlayer({
     return () => window.removeEventListener('keydown', onArrow, true);
   }, [jump, say]);
 
+  // Space plays or pauses instead of closing the viewer. On a focused button it keeps its normal "press" meaning.
+  useEffect(() => {
+    const onSpace = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const t = e.target as HTMLElement;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable) return;
+      if (/^(BUTTON|A|SUMMARY)$/.test(t.tagName)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) toggle();
+    };
+    window.addEventListener('keydown', onSpace, true);
+    return () => window.removeEventListener('keydown', onSpace, true);
+  }, [toggle]);
+
   const setVol = (n: number) => {
     const v = video.current;
     setVolume(n);
@@ -281,7 +296,7 @@ export function VideoPlayer({
       <div className="vp-row">
         <button className="vp-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>
           {playing ? <Pause /> : <Play />}
-          <Tip>{playing ? 'Pause' : 'Play'} (K)</Tip>
+          <Tip>{playing ? 'Pause' : 'Play'} (Space)</Tip>
         </button>
         <span className="vp-time">
           {clockTime(time)} / {clockTime(duration)}

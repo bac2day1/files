@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { ApprovalInbox, ApprovalToasts, useApprovals } from './Approvals';
 import { Login, Setup } from './AuthViews';
 import { ConfirmModal, Toasts, useToasts } from './Dialogs';
 import { pageTitle } from './fileTypes';
@@ -8,13 +9,18 @@ import { FilesView, goTo } from './FilesView';
 import { I } from './Icons';
 import { SearchView } from './SearchView';
 import { SettingsView, type SettingsTab } from './SettingsView';
-import { useTheme } from './theme';
+import { THEME_NAMES, useTheme, type ThemeMode } from './theme';
 import { TrashView } from './TrashView';
 
 type SessionState = 'loading' | 'needs-setup' | 'logged-out' | 'logged-in';
 type Tab = 'files' | 'trash' | 'settings';
 
 const SETTINGS_NAMES: Record<SettingsTab, string> = { links: 'Shared links', activity: 'Activity', security: 'Security', general: 'General' };
+
+const ThemeIcon = ({ mode, size }: { mode: ThemeMode; size: number }) => {
+  const Icon = mode === 'auto' ? I.auto : mode === 'light' ? I.sun : I.moon;
+  return <Icon size={size} />;
+};
 
 export function App() {
   const [state, setState] = useState<SessionState>('loading');
@@ -23,13 +29,13 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('links');
   const [path, setPath] = useState('');
   const [query, setQuery] = useState('');
-  const [waiting, setWaiting] = useState(0);
   const [trashCount, setTrashCount] = useState(0);
   const [version, setVersion] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const compact = useMedia(COMPACT);
-  const [theme, toggleTheme] = useTheme();
+  const { mode: themeMode, next: nextTheme, cycle: cycleTheme } = useTheme();
   const searchBox = useRef<HTMLInputElement>(null);
   const { toasts, push, dismiss } = useToasts();
 
@@ -47,6 +53,12 @@ export function App() {
     void refresh();
   }, [refresh]);
 
+  const notify = useCallback((text: string, tone?: 'ok' | 'error') => push(text, tone ? { tone } : {}), [push]);
+  const bump = useCallback(() => setVersion((v) => v + 1), []);
+  const showError = useCallback((m: string) => push(m, { tone: 'error' }), [push]);
+  const approvals = useApprovals({ enabled: state === 'logged-in', onExpired: refresh, notify, onChanged: bump });
+  const waiting = approvals.items.length;
+
   const searching = query.trim().length > 0;
 
   useEffect(() => {
@@ -54,21 +66,18 @@ export function App() {
       document.title = 'Files';
       return;
     }
-    document.title = searching
+    const where = searching
       ? pageTitle('', `Search: ${query.trim()}`)
       : tab === 'files'
         ? pageTitle(path)
         : pageTitle('', tab === 'trash' ? 'Trash' : `Settings · ${SETTINGS_NAMES[settingsTab]}`);
-  }, [state, tab, settingsTab, path, searching, query]);
+    document.title = waiting > 0 ? `(${waiting}) ${where}` : where;
+  }, [state, tab, settingsTab, path, searching, query, waiting]);
 
   useEffect(() => {
     if (state !== 'logged-in') return;
     let live = true;
     const poll = () => {
-      api<{ items: unknown[] }>('GET', '/api/incoming').then(
-        (r) => live && setWaiting(r.items.length),
-        () => {},
-      );
       api<{ items: unknown[] }>('GET', '/api/trash').then(
         (r) => live && setTrashCount(r.items.length),
         () => {},
@@ -106,11 +115,7 @@ export function App() {
     };
   }, [moreOpen]);
 
-  const notify = useCallback((text: string, tone?: 'ok' | 'error') => push(text, tone ? { tone } : {}), [push]);
-  const bump = useCallback(() => setVersion((v) => v + 1), []);
-  const showError = useCallback((m: string) => push(m, { tone: 'error' }), [push]);
-
-  if (state === 'loading') return <div className="center muted">Loading…</div>;
+  if (state === 'loading') return <div className="center muted">Loading…</div>;
   if (state === 'needs-setup') return <Setup onDone={refresh} />;
   if (state === 'logged-out') return <Login onDone={refresh} passkeys={passkeys} />;
 
@@ -162,22 +167,22 @@ export function App() {
             }}
           />
         </label>
+        <ApprovalInbox items={approvals.items} decide={approvals.decide} open={inboxOpen} setOpen={setInboxOpen} />
         <div className="hdr-icons">
           <button
             className="icon-btn"
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-            onClick={toggleTheme}
+            aria-label={`Theme: ${THEME_NAMES[themeMode]}. Switch to ${THEME_NAMES[nextTheme]}`}
+            title={`Theme: ${THEME_NAMES[themeMode]} (click for ${THEME_NAMES[nextTheme]})`}
+            onClick={cycleTheme}
           >
-            {theme === 'dark' ? <I.sun size={22} /> : <I.moon size={22} />}
+            <ThemeIcon mode={themeMode} size={22} />
           </button>
           <button className={`icon-btn has-badge${!searching && tab === 'trash' ? ' on' : ''}`} aria-label={trashCount ? `Trash, ${trashCount} items` : 'Trash'} title="Trash" onClick={() => pick('trash')}>
             <I.trash size={22} />
             {trashCount > 0 && <span className="badge-dot">{trashCount > 99 ? '99+' : trashCount}</span>}
           </button>
-          <button className={`icon-btn has-badge${!searching && tab === 'settings' ? ' on' : ''}`} aria-label="Settings" title="Settings" onClick={() => pick('settings')}>
+          <button className={`icon-btn${!searching && tab === 'settings' ? ' on' : ''}`} aria-label="Settings" title="Settings" onClick={() => pick('settings')}>
             <I.gear size={22} />
-            {waiting > 0 && <span className="badge-dot">{waiting}</span>}
           </button>
           <button className="icon-btn" aria-label="Sign out" title="Sign out" onClick={() => setSigningOut(true)}>
             <I.logout size={22} />
@@ -185,15 +190,14 @@ export function App() {
         </div>
         <div className="hdr-more">
           <button
-            className={`icon-btn has-badge${moreOpen ? ' on' : ''}`}
-            aria-label={waiting ? `Menu, ${waiting} waiting for approval` : 'Menu'}
+            className={`icon-btn${moreOpen ? ' on' : ''}`}
+            aria-label="Menu"
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => setMoreOpen((o) => !o)}
           >
             <I.more size={24} />
-            {waiting > 0 && <span className="badge-dot">{waiting}</span>}
           </button>
           {moreOpen && (
             <div className="hdr-menu" role="menu" onMouseDown={(e) => e.stopPropagation()}>
@@ -203,10 +207,9 @@ export function App() {
               </button>
               <button role="menuitem" onClick={() => inMenu(() => pick('settings'))}>
                 <I.gear size={22} /> Settings
-                {waiting > 0 && <span className="pip">{waiting}</span>}
               </button>
-              <button role="menuitem" onClick={() => inMenu(toggleTheme)}>
-                {theme === 'dark' ? <I.sun size={22} /> : <I.moon size={22} />} {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+              <button role="menuitem" onClick={() => inMenu(cycleTheme)}>
+                <ThemeIcon mode={themeMode} size={22} /> Theme: {THEME_NAMES[themeMode]}
               </button>
               <hr />
               <button role="menuitem" onClick={() => inMenu(() => setSigningOut(true))}>
@@ -228,11 +231,13 @@ export function App() {
             }}
             onExpired={refresh}
             onError={showError}
+            onChanged={bump}
+            push={push}
           />
         ) : tab === 'files' ? (
           <FilesView onExpired={refresh} onPath={setPath} />
         ) : tab === 'settings' ? (
-          <SettingsView tab={settingsTab} onTab={setSettingsTab} waiting={waiting} onExpired={refresh} onChanged={bump} notify={notify} />
+          <SettingsView tab={settingsTab} onTab={setSettingsTab} onExpired={refresh} notify={notify} />
         ) : (
           <TrashView onExpired={refresh} onChanged={bump} notify={notify} />
         )}
@@ -250,6 +255,7 @@ export function App() {
           You will need your passkey or authenticator code to get back in.
         </ConfirmModal>
       )}
+      {!inboxOpen && <ApprovalToasts items={approvals.items} announced={approvals.announced} decide={approvals.decide} dismiss={approvals.dismiss} onReview={() => setInboxOpen(true)} />}
       {tab !== 'files' || searching ? <Toasts toasts={toasts} dismiss={dismiss} /> : null}
     </div>
   );

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import type { Config } from './config.js';
+import { docxText } from './docx.js';
 import { kindOf, type Kind } from './kinds.js';
 import { extOf } from './paths.js';
 import { walkFiles } from './tree.js';
@@ -12,6 +13,7 @@ import { walkFiles } from './tree.js';
  */
 
 const MAX_FILE_TEXT = 1024 * 1024;
+const MAX_DOCX_TEXT = 10 * 1024 * 1024;
 const MAX_TOTAL_TEXT = 24 * 1024 * 1024;
 const TEXT_EXTS = new Set(['txt', 'md', 'csv', 'json', 'log', 'html', 'htm', 'css', 'js', 'svg']);
 const MARKUP_EXTS = new Set(['html', 'htm', 'svg']);
@@ -257,6 +259,18 @@ export class SearchIndex {
             doc.textLower = normalise(text);
             totalText += text.length;
           }
+        }
+      }
+      if (ext === 'docx' && f.size <= MAX_DOCX_TEXT && totalText < MAX_TOTAL_TEXT) {
+        const text = await fs.promises
+          .readFile(f.abs)
+          .then((raw) => docxText(raw))
+          .catch(() => '');
+        if (text) {
+          const clipped = text.slice(0, MAX_FILE_TEXT);
+          doc.text = clipped;
+          doc.textLower = normalise(clipped);
+          totalText += clipped.length;
         }
       }
       if (existing?.text !== doc.text) this.textChanged = true;

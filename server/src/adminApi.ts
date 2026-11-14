@@ -9,6 +9,7 @@ import type { Config } from './config.js';
 import type { Pass, Share, Store } from './db.js';
 import type { Library } from './library.js';
 import { isTextual } from './kinds.js';
+import type { DocNode } from './docx.js';
 import { HttpError, allowedExtensions, cleanName, isAllowedUpload, resolveSafe } from './paths.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
@@ -69,7 +70,7 @@ export function registerAdminApi(
 
   app.register(async (api) => {
     api.addHook('onRequest', auth.requireLogin);
-    registerAdminExtras(api, { config, search: deps.search });
+    registerAdminExtras(api, { config, search: deps.search, favorites: () => store.data.favorites });
 
     /** Resolves starred paths, quietly forgetting ones that no longer exist. */
     async function liveFavorites() {
@@ -316,6 +317,22 @@ export function registerAdminApi(
       if (typeof text !== 'string' || typeof rev !== 'string') throw new HttpError(400, 'Nothing to save');
       const target = await resolveSafe(root, rel);
       const out = await library.writeText(target.segments.join('/'), text, rev, force === true);
+      if (out.changed) changed();
+      return out;
+    });
+
+    api.get<{ Querystring: { path?: string } }>('/api/docx', async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const target = await resolveSafe(root, req.query.path);
+      return library.readDocx(target.segments.join('/'));
+    });
+
+    api.put<{ Body: { path?: string; doc?: DocNode; rev?: string; force?: boolean } }>('/api/docx', { bodyLimit: 12 * 1024 * 1024 }, async (req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const { path: rel, doc, rev, force } = req.body ?? {};
+      if (!doc || typeof doc !== 'object' || typeof rev !== 'string') throw new HttpError(400, 'Nothing to save');
+      const target = await resolveSafe(root, rel);
+      const out = await library.writeDocx(target.segments.join('/'), doc, rev, force === true);
       if (out.changed) changed();
       return out;
     });

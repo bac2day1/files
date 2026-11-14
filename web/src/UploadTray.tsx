@@ -12,6 +12,8 @@ export interface UploadItem {
   progress: number;
   status: 'queued' | 'uploading' | 'done' | 'skipped' | 'cancelled' | 'error';
   error?: string;
+  /** When the status last changed (added, started, finished, failed, retried). The tray lists the newest first. */
+  at: number;
   startedAt?: number;
   savedAs?: string;
   replaced?: boolean;
@@ -29,7 +31,7 @@ export function useUploads(onFinished: (dir: string) => void) {
   finishedRef.current = onFinished;
 
   const patch = useCallback((id: number, change: Partial<UploadItem>) => {
-    setItems((list) => list.map((i) => (i.id === id ? { ...i, ...change } : i)));
+    setItems((list) => list.map((i) => (i.id === id ? { ...i, ...change, ...(change.status && change.status !== i.status ? { at: Date.now() } : {}) } : i)));
   }, []);
 
   const add = useCallback((files: File[], dir: string, conflict: Conflict = 'rename') => {
@@ -41,6 +43,7 @@ export function useUploads(onFinished: (dir: string) => void) {
       conflict,
       progress: 0,
       status: 'queued',
+      at: Date.now(),
     }));
     setItems((list) => [...list, ...added]);
   }, []);
@@ -147,6 +150,11 @@ function stateText(i: UploadItem): string {
   }
 }
 
+/** Newest activity first; files added together keep the latest-added on top. */
+export function newestFirst(items: UploadItem[]): UploadItem[] {
+  return [...items].sort((a, b) => b.at - a.at || b.id - a.id);
+}
+
 export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads> }) {
   const { items, leaving, cancel, retry, remove, clear, dismissAll, busy } = uploads;
   if (items.length === 0) return null;
@@ -174,7 +182,7 @@ export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads>
         )}
       </div>
       <div className="tray-list">
-        {items.map((i) => (
+        {newestFirst(items).map((i) => (
           <div className={`up ${i.status}`} key={i.id}>
             <div className="up-top">
               <span className="up-name" title={i.name}>

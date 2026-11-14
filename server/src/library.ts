@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from './config.js';
 import type { Store, TrashItem, VersionRecord } from './db.js';
-import { isTextual } from './kinds.js';
+import { docToDocx, docxToHtml, type DocNode, type WordPage } from './docx.js';
+import { isDocx, isTextual } from './kinds.js';
 import { HttpError, cleanSegments, dirSize, resolveSafe } from './paths.js';
 import { baseOf, exists, isInside, moveAcross, parentOf, rebase, uniqueName } from './tree.js';
 
 const MAX_VERSIONS_PER_FILE = 10;
 const MAX_TEXT_VERSIONS = 51; // the original upload plus the 50 most recent
 export const MAX_EDIT_BYTES = 1024 * 1024;
+const MAX_DOCX_BYTES = 10 * 1024 * 1024;
 const newId = () => crypto.randomBytes(6).toString('hex');
 const revOf = (st: fs.Stats) => `${Math.round(st.mtimeMs)}-${st.size}`;
 
@@ -214,6 +216,46 @@ export class Library {
     const bytes = Buffer.from(text, 'utf8');
     if (bytes.length > MAX_EDIT_BYTES) throw new HttpError(413, 'This file is too big to save here (limit 1 MB)');
     if (bytes.includes(0)) throw new HttpError(400, 'Text cannot contain null characters');
+    return this.commitBytes(target, rel, bytes, rev, force);
+  }
+
+  /** Reads a Word file as simple HTML for the lite editor. */
+  async readDocx(rel: string): Promise<WordPage & { rev: string; size: number; mtime: number }> {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+    if (!isDocx(target.segments.at(-1)!)) throw new HttpError(415, 'This kind of file cannot be edited here');
+    if (target.stat.size > MAX_DOCX_BYTES) throw new HttpError(413, 'This document is too big to edit here (limit 10 MB)');
+    try {
+      const page = await docxToHtml(await fs.promises.readFile(target.abs));
+      return { ...page, rev: revOf(target.stat), size: target.stat.size, mtime: target.stat.mtimeMs };
+    } catch {
+      throw new HttpError(422, 'This Word file could not be read. It may be damaged or password protected.');
+    }
+  }
+
+  /** Saves the lite editor's document back as a Word file. The previous file stays in version history. */
+  async writeDocx(rel: string, doc: DocNode, rev: string, force = false): Promise<{ rev: string; size: number; mtime: number; changed: boolean }> {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+    if (!isDocx(target.segments.at(-1)!)) throw new HttpError(415, 'This kind of file cannot be edited here');
+    if (!force && revOf(target.stat) !== rev) throw new HttpError(409, 'This file was changed somewhere else since you opened it');
+    let bytes: Buffer;
+    try {
+      bytes = await docToDocx(doc);
+    } catch (err) {
+      throw new HttpError(413, (err as Error).message);
+    }
+    return this.commitBytes(target, rel, bytes, rev, true);
+  }
+
+  private async commitBytes(
+    target: Awaited<ReturnType<typeof resolveSafe>>,
+    rel: string,
+    bytes: Buffer,
+    rev: string,
+    force: boolean,
+  ): Promise<{ rev: string; size: number; mtime: number; changed: boolean }> {
+    if (!target.stat) throw new HttpError(404, 'File not found');
     if (!force && revOf(target.stat) !== rev) throw new HttpError(409, 'This file was changed somewhere else since you opened it');
 
     const current = await fs.promises.readFile(target.abs);

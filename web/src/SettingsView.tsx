@@ -156,16 +156,12 @@ const TABS: { id: SettingsTab; label: string; icon: keyof typeof I }[] = [
 export function SettingsView({
   tab,
   onTab,
-  waiting,
   onExpired,
-  onChanged,
   notify,
 }: {
   tab: SettingsTab;
   onTab: (t: SettingsTab) => void;
-  waiting: number;
   onExpired: () => void;
-  onChanged: () => void;
   notify: (text: string, tone?: 'ok' | 'error') => void;
 }) {
   return (
@@ -177,18 +173,13 @@ export function SettingsView({
           return (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => onTab(t.id)}>
               <Icon size={20} /> {t.label}
-              {t.id === 'activity' && waiting > 0 && (
-                <span className="pip" aria-label={`${waiting} waiting for approval`}>
-                  {waiting}
-                </span>
-              )}
             </button>
           );
         })}
       </div>
       <div role="tabpanel">
         {tab === 'links' && <LinksView onExpired={onExpired} />}
-        {tab === 'activity' && <ActivityView onExpired={onExpired} onChanged={onChanged} notify={notify} />}
+        {tab === 'activity' && <ActivityView onExpired={onExpired} notify={notify} />}
         {tab === 'security' && <Security />}
         {tab === 'general' && <General />}
       </div>

@@ -1,0 +1,28 @@
+# The easy way to run Files on your own computer or home network.
+#
+#   docker compose -f docker-compose.selfhost.yml up -d --build
+#   docker compose -f docker-compose.selfhost.yml logs     <- look for "setup key"
+#
+# With no settings it works on this computer only: open http://admin.localhost:8080 in Chrome or Edge.
+# To use it from a phone or another computer, copy .env.example to .env and set the two addresses (see the README).
+services:
+  files:
+    build: .
+    image: simple-web-host:local
+    container_name: files
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-http://admin.localhost:8080}
+      CONTENT_ORIGIN: ${CONTENT_ORIGIN:-http://content.localhost:8080}
+    volumes:
+      # Your files, the login secret and the link list live here. Back this volume up.
+      - files-data:/data
+    ports:
+      - "8080:8080"
+
+volumes:
+  files-data:

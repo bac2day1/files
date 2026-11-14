@@ -3,6 +3,20 @@ import { base32Decode, base32Encode, hotp, totp, verifyTotp } from '../src/totp.
 import { parseRange } from '../src/range.js';
 import { cleanName, cleanSegments, isAllowedUpload } from '../src/paths.js';
 import { FailureLimiter } from '../src/auth.js';
+import { groupTypes } from '../src/pages.js';
+
+describe('groupTypes', () => {
+  it('sorts allowed extensions into labelled groups and keeps unknown ones under Other', () => {
+    const groups = groupTypes(['docx', 'pdf', 'png', 'jpg', 'zzz']);
+    expect(groups.map((g) => g.title)).toEqual(expect.arrayContaining(['Documents', 'Pictures', 'Other']));
+    expect(groups.find((g) => g.title === 'Documents')!.chips.flatMap((c) => c.exts)).toEqual(expect.arrayContaining(['docx', 'pdf']));
+    expect(groups.find((g) => g.title === 'Other')!.chips).toEqual([{ label: 'ZZZ', exts: ['zzz'] }]);
+  });
+
+  it('shows nothing for groups that have no allowed types', () => {
+    expect(groupTypes(['mp4']).map((g) => g.title)).toEqual(['Video']);
+  });
+});
 
 describe('totp', () => {
   const secret = base32Encode(Buffer.from('12345678901234567890'));

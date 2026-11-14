@@ -30,7 +30,7 @@ async function readHead(abs: string, bytes: number, size: number) {
 }
 
 /** Read-only helpers for looking at things without downloading them: previews, pictures, video, ZIP and QR codes. */
-export function registerAdminExtras(api: FastifyInstance, deps: { config: Config; search: SearchIndex }) {
+export function registerAdminExtras(api: FastifyInstance, deps: { config: Config; search: SearchIndex; favorites: () => string[] }) {
   const { config, search } = deps;
   const root = config.filesDir;
 
@@ -147,10 +147,9 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
       type,
       scope: scope.segments.join('/'),
     });
-    return out;
+    const starred = new Set(deps.favorites());
+    return { ...out, hits: out.hits.map((h) => ({ ...h, favorite: starred.has(h.path) })) };
   });
-
-  api.get('/api/search/status', async () => search.status());
 
   api.post<{ Body: { text?: string } }>('/api/qr', async (req) => {
     const text = req.body?.text;

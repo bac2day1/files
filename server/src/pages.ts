@@ -87,6 +87,72 @@ export function playerPage(fileName: string): string {
   );
 }
 
+const TYPE_GROUPS: { title: string; items: [label: string, exts: string[]][] }[] = [
+  {
+    title: 'Documents',
+    items: [
+      ['PDF', ['pdf']],
+      ['Word', ['docx']],
+      ['Text', ['txt']],
+      ['Markdown', ['md']],
+      ['Log', ['log']],
+    ],
+  },
+  {
+    title: 'Data',
+    items: [
+      ['CSV', ['csv']],
+      ['JSON', ['json']],
+    ],
+  },
+  {
+    title: 'Pictures',
+    items: [
+      ['PNG', ['png']],
+      ['JPEG', ['jpg', 'jpeg']],
+      ['GIF', ['gif']],
+      ['WebP', ['webp']],
+      ['AVIF', ['avif']],
+      ['HEIC', ['heic', 'heif']],
+      ['Paint.NET', ['pdn']],
+    ],
+  },
+  {
+    title: 'Video',
+    items: [
+      ['MP4', ['mp4']],
+      ['WebM', ['webm']],
+    ],
+  },
+  {
+    title: 'Web and code',
+    items: [
+      ['HTML', ['html', 'htm']],
+      ['CSS', ['css']],
+      ['JavaScript', ['js']],
+      ['SVG', ['svg']],
+      ['Icon', ['ico']],
+    ],
+  },
+];
+
+/** Sorts the accepted file extensions into tidy groups for the upload page. Anything unrecognised lands in "Other". */
+export function groupTypes(extensions: string[]): { title: string; chips: { label: string; exts: string[] }[] }[] {
+  const allowed = new Set(extensions);
+  const used = new Set<string>();
+  const out: { title: string; chips: { label: string; exts: string[] }[] }[] = [];
+  for (const g of TYPE_GROUPS) {
+    const chips = g.items
+      .map(([label, exts]) => ({ label, exts: exts.filter((e) => allowed.has(e)) }))
+      .filter((c) => c.exts.length > 0);
+    chips.forEach((c) => c.exts.forEach((e) => used.add(e)));
+    if (chips.length) out.push({ title: g.title, chips });
+  }
+  const rest = extensions.filter((e) => !used.has(e));
+  if (rest.length) out.push({ title: 'Other', chips: rest.map((e) => ({ label: e.toUpperCase(), exts: [e] })) });
+  return out;
+}
+
 export function uploadPage(opts: {
   folderName: string;
   label: string;
@@ -99,7 +165,14 @@ export function uploadPage(opts: {
   extensions: string[];
 }): string {
   const heading = opts.label || `Upload to ${opts.folderName}`;
-  const chips = opts.extensions.map((e) => `<span class="chip">.${esc(e)}</span>`).join('');
+  const groups = groupTypes(opts.extensions)
+    .map(
+      (g) =>
+        `<div class="tg"><div class="tg-title">${esc(g.title)}</div><div class="chips">${g.chips
+          .map((c) => `<span class="chip" title="${esc(c.exts.map((e) => `.${e}`).join(', '))}">${esc(c.label)}<small>${esc(c.exts.map((e) => `.${e}`).join(' '))}</small></span>`)
+          .join('')}</div></div>`,
+    )
+    .join('');
   const accept = opts.extensions.map((e) => `.${e}`).join(',');
   return layout(
     heading,
@@ -108,8 +181,10 @@ export function uploadPage(opts: {
 ${opts.message ? `<p class="note">${esc(opts.message)}</p>` : ''}
 <div class="crumbs" id="countdown"></div>
 <div class="drop" id="drop" tabindex="0" role="button"><strong>Drop files here</strong>or click to choose</div>
-<div class="hint">Up to ${fmtSize(opts.maxFileBytes)} each. Accepted types:</div>
-<div class="chips">${chips}</div>
+<section class="types" aria-label="Accepted file types">
+<div class="types-head"><strong>What you can upload</strong><span>Up to ${fmtSize(opts.maxFileBytes)} each</span></div>
+${groups}
+</section>
 ${opts.approval ? '<div class="hint">The owner looks over uploads before they are added.</div>' : ''}
 <div class="uploads" id="list"></div>
 <div class="thanks" id="thanks" hidden><strong>All done, thank you!</strong><span>${opts.approval ? 'Your files were sent for the owner to review.' : 'Your files were delivered.'}</span></div>

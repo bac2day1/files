@@ -34,6 +34,7 @@ const TYPES: Record<string, TypeInfo> = {
   mp4: { mime: 'video/mp4', pass: true },
   webm: { mime: 'video/webm', pass: true },
   pdf: { mime: 'application/pdf', pass: true },
+  docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pass: true },
   html: { mime: 'text/html; charset=utf-8', pass: false },
   htm: { mime: 'text/html; charset=utf-8', pass: false },
   css: { mime: 'text/css; charset=utf-8', pass: false },

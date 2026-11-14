@@ -343,7 +343,7 @@ export function PassModal({ path, onClose }: { path: string; onClose: () => void
           intro={
             <>
               Send this link to the people you trust. They can add files (not see or change anything else) until <strong>{new Date(result.expiresAt).toLocaleString()}</strong>.
-              {approval && ' Uploads wait for your approval in Settings → Activity before they appear in the folder.'}
+              {approval && ' Uploads wait for your approval before they appear in the folder. You will get an Approve/Deny pop-up and a mail icon in the header.'}
             </>
           }
           onClose={onClose}

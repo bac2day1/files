@@ -92,6 +92,7 @@ export interface SearchHit {
   mtime: number;
   via: 'name' | 'words' | 'meaning';
   snippet?: { t: string; m: boolean }[];
+  favorite?: boolean;
 }
 
 export interface TrashEntry {

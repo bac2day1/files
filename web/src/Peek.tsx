@@ -276,7 +276,7 @@ export function QuickLook({
     const s = swipe.current;
     const t = e.changedTouches[0];
     swipe.current = null;
-    if (!s || !t || peek?.kind === 'text') return;
+    if (!s || !t || peek?.kind === 'text' || item?.name.toLowerCase().endsWith('.docx')) return;
     const dx = t.clientX - s.x;
     if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(t.clientY - s.y) * 1.5) return;
     if (dx < 0 && index < items.length - 1) leave(() => onIndex(index + 1));
@@ -326,7 +326,8 @@ export function QuickLook({
   const q = encodeURIComponent(item.path);
   const ext = extOf(item.name);
   const svg = isSvgName(item.name);
-  const showCode = peek?.kind === 'text' || (svg && peek?.kind === 'image' && code);
+  const word = ext === 'docx';
+  const showCode = peek?.kind === 'text' || (word && !!peek) || (svg && peek?.kind === 'image' && code);
   const editing = showCode;
   const watching = peek?.kind === 'video' && isVideoName(item.name);
   theaterRef.current = theater && watching;
@@ -382,6 +383,7 @@ export function QuickLook({
               path={item.path}
               name={item.name}
               isMarkdown={ext === 'md'}
+              isWord={word}
               onDirty={setDirty}
               onSaved={() => {
                 setSvgRev((r) => r + 1);
@@ -389,10 +391,19 @@ export function QuickLook({
               }}
               onHistory={() => setHistory(true)}
               fallback={
-                <pre className="look-text" tabIndex={0}>
-                  {peek?.text}
-                  {peek?.truncated ? '\n\n… (showing the beginning of this file)' : ''}
-                </pre>
+                word ? (
+                  <div className="look-none">
+                    <FileTile name={item.name} size={72} />
+                    <button className="primary" onClick={() => onDownload(item)}>
+                      Download
+                    </button>
+                  </div>
+                ) : (
+                  <pre className="look-text" tabIndex={0}>
+                    {peek?.text}
+                    {peek?.truncated ? '\n\n… (showing the beginning of this file)' : ''}
+                  </pre>
+                )
               }
             />
           )}
@@ -413,7 +424,7 @@ export function QuickLook({
               ))}
             </div>
           )}
-          {peek && ['pdf', 'other'].includes(peek.kind) && (
+          {peek && ['pdf', 'other'].includes(peek.kind) && !word && (
             <div className="look-none">
               <FileTile name={item.name} size={72} />
               <p>{peek.kind === 'pdf' ? 'PDFs open in their own tab for a safe, full-size view.' : `No built-in preview for .${ext || 'this'} files.`}</p>

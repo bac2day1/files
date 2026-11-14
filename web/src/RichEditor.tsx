@@ -16,6 +16,8 @@ interface Props {
   onReadyMarkdown?: (markdown: string) => void;
   label: string;
   readOnly?: boolean;
+  /** Word mode: value is HTML, and changes are reported as a JSON string of the document instead of Markdown. */
+  word?: boolean;
 }
 
 const SAFE_URL = /^(https?:|mailto:|\/|\.\/|\.\.\/|#)/i;
@@ -29,13 +31,14 @@ function cleanUrl(raw: string): string | null {
 }
 
 /** Rich Markdown editing. What you see is the formatted page; saving writes Markdown back. */
-const RichEditor = forwardRef<EditorApi, Props>(function RichEditor({ value, onChange, onState, onReadyMarkdown, label, readOnly }, ref) {
+const RichEditor = forwardRef<EditorApi, Props>(function RichEditor({ value, onChange, onState, onReadyMarkdown, label, readOnly, word }, ref) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState('');
+  const serialise = (ed: { getMarkdown: () => string; getJSON: () => unknown }) => (word ? JSON.stringify(ed.getJSON()) : ed.getMarkdown());
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ underline: false, link: { openOnClick: false, autolink: false, HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
+      StarterKit.configure({ underline: word ? {} : false, link: { openOnClick: false, autolink: false, HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
       Markdown,
       Placeholder.configure({ placeholder: 'Start writing…' }),
       Table,
@@ -47,18 +50,19 @@ const RichEditor = forwardRef<EditorApi, Props>(function RichEditor({ value, onC
       Image.configure({ inline: true, allowBase64: false }),
     ],
     content: value,
-    contentType: 'markdown',
+    contentType: word ? 'html' : 'markdown',
     editable: !readOnly,
     editorProps: { attributes: { 'aria-label': label, 'aria-multiline': 'true', role: 'textbox', class: 'prose' } },
     // Only real edits count, so opening a file never marks it as changed.
-    onUpdate: ({ editor: ed }) => onChange(ed.getMarkdown()),
+    onUpdate: ({ editor: ed }) => onChange(serialise(ed)),
   });
 
   const reported = useRef(false);
   useEffect(() => {
     if (!editor || reported.current) return;
     reported.current = true;
-    onReadyMarkdown?.(editor.getMarkdown());
+    onReadyMarkdown?.(serialise(editor));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, onReadyMarkdown]);
 
   useEffect(() => {
@@ -103,6 +107,7 @@ const RichEditor = forwardRef<EditorApi, Props>(function RichEditor({ value, onC
           <span className="rt-sep" />
           {btn('Bold', 'B', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run(), 'Bold (Ctrl+B)')}
           {btn('Italic', 'I', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run(), 'Italic (Ctrl+I)')}
+          {word && btn('Underline', 'U', editor.isActive('underline'), () => editor.chain().focus().toggleUnderline().run(), 'Underline (Ctrl+U)')}
           {btn('Strikethrough', 'S', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
           {btn('Code', '</>', editor.isActive('code'), () => editor.chain().focus().toggleCode().run(), 'Inline code')}
           <span className="rt-sep" />

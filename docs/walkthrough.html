@@ -1,0 +1,860 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files · The interactive tour</title>
+<meta name="description" content="A guided, hands-on tour of Files, a private cloud drive you run yourself.">
+<style>
+:root{--bg:#0d1117;--panel:#151b24;--panel2:#1c2430;--line:#263041;--text:#e8edf5;--muted:#8d99ab;--accent:#5aa2ff;--ok:#3fb97a;--warn:#f0b341;--bad:#ef6b73;--shield:#9b7bff;--bolt:#f5b83d}
+@media (prefers-color-scheme:light){:root{--bg:#f5f7fb;--panel:#fff;--panel2:#eef2f8;--line:#d9e0ec;--text:#18202c;--muted:#5d6b80;--accent:#1f6feb}}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input{font:inherit;color:inherit}
+a{color:var(--accent)}
+.shell{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}
+nav.side{position:sticky;top:0;height:100vh;overflow:auto;padding:22px 16px;border-right:1px solid var(--line);background:var(--panel)}
+nav.side h1{font-size:18px;margin:0 0 2px}nav.side .sub{color:var(--muted);font-size:13px;margin-bottom:16px}
+nav.side a{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:15px}
+nav.side a:hover{background:var(--panel2);color:var(--text)}
+nav.side a.on{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--text);font-weight:600}
+nav.side .count{margin-left:auto;font-size:12px;color:var(--muted)}
+nav.side .legend{margin:14px 0;padding:12px;border-radius:14px;background:var(--panel2);font-size:13px;color:var(--muted);display:grid;gap:6px}
+nav.side .legend div{display:flex;gap:8px;align-items:center}
+main{padding:34px clamp(18px,4vw,56px) 120px;max-width:1100px}
+.hero{padding:30px;border-radius:22px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 22%,var(--panel)),var(--panel));border:1px solid var(--line)}
+.hero h2{font-size:clamp(26px,4vw,40px);line-height:1.15;margin:0 0 10px}
+.hero p{color:var(--muted);max-width:62ch;margin:6px 0}
+.stats{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:10px 16px}.stat b{display:block;font-size:24px}.stat span{color:var(--muted);font-size:13px}
+.tools{position:sticky;top:0;z-index:6;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 0;margin-top:10px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px)}
+.tools input[type=search]{flex:1;min-width:200px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:8px 14px;cursor:pointer;min-height:40px}
+.chip.on{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
+section.area{margin-top:44px}
+section.area>header{display:flex;gap:14px;align-items:flex-start;margin-bottom:14px}
+.badge-big{font-size:30px;width:52px;height:52px;display:grid;place-items:center;border-radius:16px;background:var(--panel2);flex:0 0 auto}
+section.area h3{margin:0;font-size:24px}section.area header p{margin:2px 0 0;color:var(--muted)}
+.cards{display:grid;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.card>button.head{all:unset;box-sizing:border-box;display:flex;gap:12px;align-items:center;width:100%;padding:14px 16px;cursor:pointer}
+.card>button.head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.card h4{margin:0;font-size:17px}.card .one{color:var(--muted);font-size:14.5px}
+.tag{font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.tags{margin-left:auto;display:grid;grid-template-columns:84px 76px 64px 64px;gap:8px;justify-items:center;align-items:center;flex:0 0 auto}
+.tag.v1{color:var(--muted)}
+.tag.v2{color:#06121f;background:var(--ok);border-color:var(--ok);font-weight:600}
+.tag.v12{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+.card>button.head>.ttl{flex:1 1 auto;min-width:0}
+@media(max-width:720px){.card>button.head{flex-wrap:wrap}.card>button.head>.ttl{flex-basis:calc(100% - 40px)}.tags{order:3;margin-left:0;grid-template-columns:repeat(4,auto);justify-items:start;flex:1 0 100%}.tags:empty{display:none}}
+.tag.ask{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.tag.sec{color:var(--shield);border-color:color-mix(in srgb,var(--shield) 45%,transparent)}
+.tag.fast{color:var(--bolt);border-color:color-mix(in srgb,var(--bolt) 45%,transparent)}
+.card .chev{margin-left:0;flex:0 0 auto;transition:transform .15s;color:var(--muted)}
+.card.open .chev{transform:rotate(90deg)}
+.body{display:none;padding:2px 18px 18px;border-top:1px solid var(--line)}
+.card.open .body{display:block}
+.body dl{display:grid;grid-template-columns:130px 1fr;gap:8px 14px;margin:14px 0 0}
+.body dt{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}.body dd{margin:0}
+.try{margin-top:14px;padding:10px 12px;background:var(--panel2);border-radius:12px;font-size:14.5px}
+.recreate{margin-top:56px;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.recreate>summary{cursor:pointer;list-style:none;display:flex;gap:14px;align-items:center;padding:18px 20px;font-size:19px;font-weight:700}
+.recreate>summary::-webkit-details-marker{display:none}
+.recreate>summary small{display:block;font-weight:400;color:var(--muted);font-size:14px}
+.recreate>summary::after{content:"›";margin-left:auto;font-size:26px;color:var(--muted);transition:transform .15s}
+.recreate[open]>summary::after{transform:rotate(90deg)}
+.recreate .inner{padding:4px 22px 24px;border-top:1px solid var(--line)}
+.recreate h4{margin:22px 0 6px;font-size:17px}
+.recreate pre{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.recreate code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}
+.recreate li{margin:4px 0}
+.copy{float:right}
+.demo{margin-top:14px;padding:16px;background:var(--bg);border:1px dashed var(--line);border-radius:14px}
+.demo small{color:var(--muted)}
+.codebox{display:flex;gap:8px;margin:10px 0}.codebox span{width:42px;height:52px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;font-size:22px;background:var(--panel)}
+.codebox.ok span{border-color:var(--ok);color:var(--ok)}
+.tray{width:min(360px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;transition:opacity .6s ease,transform .6s ease}
+.tray.gone{opacity:0;transform:translateY(10px)}
+.bar{height:6px;border-radius:6px;background:var(--panel2);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .6s}
+.pills{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.pill{padding:8px 12px;border-radius:12px;background:var(--panel);border:1px solid var(--line);font-family:ui-monospace,Consolas,monospace;font-size:13px;word-break:break-all}
+.pill b{color:var(--ok)}.pill.diff b{color:var(--bad)}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:9px 14px;cursor:pointer;min-height:40px}
+.btn.primary{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
+.table{width:100%;border-collapse:collapse;margin-top:8px}.table td,.table th{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.table th{color:var(--muted);font-weight:600;font-size:13px}
+.good{color:var(--ok)}.no{color:var(--bad)}.warn{color:var(--warn)}
+.note{padding:14px 16px;border-radius:14px;background:var(--panel);border-left:4px solid var(--warn);margin:12px 0}
+.sizes{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap}
+.sz{display:grid;gap:6px;justify-items:center;font-size:12px;color:var(--muted)}
+.sz i{display:grid;place-items:center;border-radius:10px;background:color-mix(in srgb,var(--bolt) 22%,transparent);color:var(--bolt);font-style:normal}
+.empty{display:none;text-align:center;color:var(--muted);padding:40px}
+footer{margin-top:60px;color:var(--muted);font-size:14px}
+@media (max-width:900px){.shell{grid-template-columns:1fr}nav.side{position:static;height:auto;border:0;border-bottom:1px solid var(--line)}nav.side .links{display:flex;flex-wrap:wrap;gap:4px}.body dl{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;scroll-behavior:auto!important}}
+@media print{nav.side,.tools{display:none}.shell{display:block}.card .body{display:block!important}}
+.tag.v3{color:#06121f;background:var(--accent);border-color:var(--accent);font-weight:600}
+.tag.v23{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
+/* tour */
+.eyebrow{display:inline-block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:6px}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.cta a{text-decoration:none}
+.step{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;padding:24px;border:1px solid var(--line);border-radius:22px;background:var(--panel);margin-bottom:22px}
+.step .num{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#06121f;font-weight:800;margin-bottom:10px}
+.step h4{font-size:21px;margin:0 0 6px}.step p{margin:6px 0;color:var(--muted)}
+.step ul{margin:8px 0;padding-left:20px;color:var(--muted)}
+.step .vis{display:grid;gap:14px;align-content:start;min-width:0}
+.shot{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.25);cursor:zoom-in;background:var(--panel2)}
+.shots2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.shot.phone{max-width:240px;margin:0 auto}
+.cap{font-size:13px;color:var(--muted);margin-top:-6px}
+.sim{padding:16px;border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:16px;background:var(--bg);position:relative;min-width:0}
+.sim>.lbl{position:absolute;top:-11px;left:14px;background:var(--accent);color:#06121f;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 10px;border-radius:999px}
+.sim small,.sim .hint{color:var(--muted);font-size:13px}
+.sim input[type=text],.sim input[type=search]{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;width:100%}
+.mini{display:grid;grid-template-columns:150px minmax(0,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);position:relative;font-size:14px}
+.mini aside{border-right:1px solid var(--line);padding:10px;background:var(--panel2);min-height:210px}
+.mini aside h6{margin:0 0 4px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.mini aside div{padding:4px 6px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini aside .fav{color:var(--bolt)}
+.mini table{width:100%;border-collapse:collapse}
+.mini th{font-size:12px;color:var(--muted);text-align:left;padding:8px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap}
+.mini th:hover{color:var(--text)}
+.mini td{padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.mini tr.sel td{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.mini tbody tr{cursor:pointer}
+.mini td.nm{max-width:130px;overflow:hidden;text-overflow:ellipsis}
+.mini td.nm span{border-bottom:1px dotted var(--muted)}
+.star{background:none;border:0;cursor:pointer;font-size:19px;line-height:1;color:var(--muted);padding:4px 6px;min-height:32px}
+.star.on{color:var(--bolt)}
+.peek{position:absolute;z-index:5;width:210px;padding:10px 12px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:12.5px;pointer-events:none;white-space:pre-wrap}
+.peek b{display:block;margin-bottom:4px;font-size:13px}
+.vid{position:relative;aspect-ratio:16/9;border-radius:12px;background:linear-gradient(135deg,#1f3b6b,#4b2a63 60%,#7a3b4d);overflow:hidden;outline:none;display:grid;place-items:center;cursor:pointer}
+.vid:focus-visible{box-shadow:0 0 0 3px var(--accent)}
+.vid .big{width:76px;height:76px;border-radius:50%;background:rgba(0,0,0,.5);color:#fff;display:grid;place-items:center;font-size:34px;transition:transform .2s,opacity .3s;opacity:.95}
+.vid.playing .big{opacity:0;transform:scale(1.3)}
+.vid .bar2{position:absolute;left:12px;right:12px;bottom:10px;height:6px;border-radius:6px;background:rgba(255,255,255,.3)}
+.vid .bar2 i{display:block;height:100%;border-radius:6px;background:#fff;width:0}
+.vid .tm{position:absolute;left:14px;bottom:20px;color:#fff;font-size:12px;text-shadow:0 1px 3px #000}
+.vid .flash{position:absolute;top:10px;right:12px;padding:3px 10px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:13px;opacity:0;transition:opacity .3s}
+.vid .flash.on{opacity:1}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.ctl .chip{min-height:34px;padding:4px 11px;font-size:13px}
+.ctl input[type=range]{width:100px}
+.status{min-height:22px;margin-top:8px;font-size:13.5px;color:var(--muted)}
+.res{display:grid;gap:8px;margin-top:10px}
+.hit{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:default;position:relative}
+.hit:hover{border-color:var(--accent)}
+.hit .why{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.hit .sn{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.hit .more{margin-left:auto;background:none;border:1px solid var(--line);border-radius:9px;min-height:32px;width:34px;cursor:pointer}
+.hit .menu{position:absolute;right:8px;top:44px;z-index:4;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:6px;display:grid;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.hit .menu button{all:unset;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:13.5px}
+.hit .menu button:hover{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+mark{background:#f5b83d;color:#1b1400;border-radius:3px;padding:0 2px}
+.bigpeek{margin-top:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);font-size:13.5px;min-height:70px;white-space:pre-wrap}
+.ed{border:1px solid var(--line);border-radius:12px;background:#fff;color:#1c2430;padding:14px 18px;min-height:130px;outline:none;font-family:Georgia,serif}
+.ed:focus{box-shadow:0 0 0 2px var(--accent)}
+.ed h5{font-size:20px;margin:0 0 6px}
+.tb{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.tb button{min-width:38px;min-height:36px;border:1px solid var(--line);border-radius:9px;background:var(--panel);cursor:pointer}
+.vers{margin:8px 0 0;padding:0;list-style:none;font-size:13px;color:var(--muted);display:grid;gap:4px}
+.vers li{padding:5px 9px;border-radius:8px;background:var(--panel)}
+.vers li b{color:var(--text)}
+.qrbox{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.qrbox canvas{width:128px;height:128px;image-rendering:pixelated;background:#fff;border-radius:10px;padding:6px}
+.toasts{position:absolute;right:10px;top:10px;display:grid;gap:8px;z-index:5;width:min(290px,calc(100% - 20px))}
+.toast{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:12px;padding:10px 12px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:13.5px;animation:pop .25s ease}
+.toast .row{display:flex;gap:8px;margin-top:8px}
+.toast .btn{min-height:32px;padding:3px 12px;font-size:13px}
+@keyframes pop{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.mailbtn{position:relative;font-size:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;width:46px;height:42px;cursor:pointer}
+.mailbtn b{position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;border-radius:10px;background:var(--bad);color:#fff;font-size:12px;display:grid;place-items:center;padding:0 5px}
+.inbox{margin-top:10px;display:grid;gap:6px}
+.inbox div{display:flex;gap:8px;align-items:center;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-size:13.5px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;background:var(--panel);padding:8px 14px;cursor:pointer;min-height:38px}
+.seg button.on{background:var(--accent);color:#06121f;font-weight:700}
+.themed{--m-bg:#0d1117;--m-panel:#151b24;--m-line:#263041;--m-text:#e8edf5;--m-muted:#8d99ab;margin-top:12px;border-radius:14px;border:1px solid var(--m-line);background:var(--m-bg);color:var(--m-text);padding:14px;transition:background .3s,color .3s}
+.themed[data-t=light]{--m-bg:#f5f7fb;--m-panel:#fff;--m-line:#d9e0ec;--m-text:#18202c;--m-muted:#5d6b80}
+.themed .row2{display:flex;gap:10px;align-items:center;padding:9px 11px;margin-top:8px;border-radius:10px;background:var(--m-panel);border:1px solid var(--m-line)}
+.themed small{color:var(--m-muted)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.pane{display:none}.pane.on{display:block}
+pre.cmd{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 14px 14px;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace;margin:10px 0;white-space:pre-wrap;word-break:break-word}
+pre.cmd button{position:sticky;float:right;top:0;margin:-6px -6px 0 8px;min-height:30px;padding:2px 10px;font-size:12px}
+.phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;align-items:start}
+.os{padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}
+.os h4{margin:0 0 6px}.os ol{margin:6px 0;padding-left:20px;color:var(--muted)}.os li{margin:4px 0}
+#lb{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:none;place-items:center;padding:20px;cursor:zoom-out}
+#lb.on{display:grid}#lb img{max-width:100%;max-height:100%;border-radius:12px}
+.kbd{font:12px ui-monospace,Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px;background:var(--panel)}
+@media(max-width:900px){.step{grid-template-columns:1fr}.mini{grid-template-columns:1fr}.mini aside{display:none}.shots2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="shell">
+<nav class="side" aria-label="Feature areas">
+  <h1>Files</h1><div class="sub">The interactive tour</div>
+  <div class="legend" aria-label="What the version chips mean"><div><span class="tag v1">v1</span> first release</div><div><span class="tag v2">v2</span> second round</div><div><span class="tag v3">v3</span> newest</div><div><span class="tag v12">v1→v2</span> <span class="tag v23">v2→v3</span> improved later</div></div>
+  <div class="links" id="navLinks"></div>
+</nav>
+
+<main>
+  <div class="hero">
+    <span class="eyebrow">Private cloud drive · self-hosted</span>
+    <h2>Your files. Your hardware. Your rules.</h2>
+    <p>Files is a small app you run yourself. Drop files in, find anything in a blink, edit documents in the browser, and hand out secure links, QR codes and upload passes. This page is a <b>hands-on tour</b>: real screenshots, plus little working simulations you can click, type into and press keys on.</p>
+    <div class="cta"><a class="btn primary" href="#tour">Start the tour</a><a class="btn" href="#run">Run it yourself</a><a class="btn" href="#phone">Put it on your phone</a><a class="btn" href="#explorer">Browse every feature</a></div>
+    <div class="stats" id="stats"></div>
+  </div>
+
+  <section class="area" id="tour">
+    <header><div class="badge-big">🎬</div><div><h3>The guided tour</h3><p>Eight stops. Click any screenshot to enlarge it. The dashed boxes are live simulations, so touch everything.</p></div></header>
+
+    <article class="step" id="t1">
+      <div class="txt"><div class="num">1</div><h4>Sign in with a blink</h4>
+        <p>Your login is a 6-digit code from an authenticator app, or a passkey (fingerprint, face or device PIN). There is no password to steal.</p>
+        <ul><li>The page signs you in the moment the sixth digit lands. No button.</li><li>Lost your phone? A one-time backup code works instead.</li><li>Too many wrong guesses pause the door for 15 minutes.</li></ul></div>
+      <div class="vis"><div class="sim" data-sim="code"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t2">
+      <div class="txt"><div class="num">2</div><h4>Browse, sort, star and peek</h4>
+        <p>Folders live on the left. Favorites sit above them. Click a column header to sort, click a row to select it, and rest the pointer on a file name to peek inside without opening it.</p>
+        <ul><li>Big, easy-to-hit icons and a file-type column.</li><li>Drag rows onto folders, or drag files from your desktop onto the page to upload.</li></ul></div>
+      <div class="vis"><img class="shot" src="screenshots/home.png" alt="The home screen with favorites and folders on the left and the file list on the right" loading="lazy">
+        <div class="sim" data-sim="browse"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t3">
+      <div class="txt"><div class="num">3</div><h4>Hover for a peek, Space for Quick Look</h4>
+        <p>Text, pictures, PDFs, video and even web pages show what is inside. Web pages are drawn as they will look, inside a locked box with no network. Press <span class="kbd">Space</span> for a big viewer, then the arrow keys flip through your files.</p>
+        <p><b>Video is a first-class citizen:</b> speed buttons, volume, theater mode, picture-in-picture and download are right on the surface. While a video plays, <span class="kbd">→</span> jumps ahead 10 seconds and <span class="kbd">←</span> back 5. When it is paused, the arrows change files.</p></div>
+      <div class="vis"><div class="shots2"><img class="shot" src="screenshots/hover-preview.png" alt="Hover preview of a web page file" loading="lazy"><img class="shot" src="screenshots/quick-look-picture.png" alt="Quick Look showing a picture" loading="lazy"></div>
+        <div class="sim" data-sim="video"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t4">
+      <div class="txt"><div class="num">4</div><h4>Find anything, even inside files</h4>
+        <p>One search box covers file names <i>and</i> what is written inside, including Word documents. It also finds similar meanings, so “invoice” can surface a file full of costs.</p>
+        <ul><li>Rest on a result for a larger preview that jumps to the first match.</li><li>Every result has the full options menu, plus <b>Go to folder</b>.</li><li>Everything runs on your own server. Nothing is sent anywhere.</li></ul></div>
+      <div class="vis"><div class="shots2"><img class="shot" src="screenshots/search-preview.png" alt="Search results with a large preview highlighting the first match" loading="lazy"><img class="shot" src="screenshots/search-menu.png" alt="The options menu on a search result" loading="lazy"></div>
+        <div class="sim" data-sim="search"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t5">
+      <div class="txt"><div class="num">5</div><h4>Edit in place, with a safety net</h4>
+        <p>Text, code and Markdown open ready to type in. <b>Word documents (.docx)</b> get a light editor too: headings, lists, tables, bold, italic, underline and links.</p>
+        <p>Every save keeps the one before it, back to the original upload. Pick any version to compare side by side and restore it with one click. If the file changed somewhere else, Files stops and asks instead of overwriting.</p>
+        <p class="hint">Honest note: the Word editor simplifies pictures, headers, footers and fancy layout. Your original is always kept in History.</p></div>
+      <div class="vis"><div class="shots2"><img class="shot" src="screenshots/quick-look-editor.png" alt="Editing a Markdown file" loading="lazy"><img class="shot" src="screenshots/quick-look-word.png" alt="Editing a Word document" loading="lazy"></div>
+        <div class="sim" data-sim="word"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t6">
+      <div class="txt"><div class="num">6</div><h4>Share safely, with a QR code</h4>
+        <p>One Share panel holds the link, a QR code, how long it lasts, and which file types are allowed. Every file in a folder shares the same secure address, so relative links like <code>./photo.png</code> just work.</p>
+        <p>Shared pages come from a <b>second web address</b> that has no idea who you are, so a shared page can never touch your login.</p></div>
+      <div class="vis"><div class="sim" data-sim="share"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t7">
+      <div class="txt"><div class="num">7</div><h4>Let others send you files, with your approval</h4>
+        <p>Give someone a pass and they get a clean upload page with the accepted file types grouped and easy to read. Their files wait in a private holding area. You are told straight away: a pop-up with <b>Approve</b> and <b>Deny</b>, and a mail icon with a badge.</p></div>
+      <div class="vis"><div class="shots2"><img class="shot" src="screenshots/upload-page.png" alt="The upload page guests see" loading="lazy"><img class="shot" src="screenshots/approval-toast.png" alt="A toast with Approve and Deny" loading="lazy"></div>
+        <img class="shot" src="screenshots/approval-inbox.png" alt="The approvals inbox" loading="lazy">
+        <div class="sim" data-sim="approve" style="min-height:250px"><span class="lbl">Try it</span></div></div>
+    </article>
+
+    <article class="step" id="t8">
+      <div class="txt"><div class="num">8</div><h4>Looks right everywhere</h4>
+        <p>Light, dark, or <b>Auto</b> (the default) which follows your device, so it flips whenever your device does. Your choice is remembered, and applied before the page paints, so there is no flash.</p>
+        <p>On a phone the header slims down, file actions slide up into a menu, and every target is thumb-sized.</p></div>
+      <div class="vis"><div class="shots2"><img class="shot" src="screenshots/light-theme.png" alt="The light theme" loading="lazy"><img class="shot phone" src="screenshots/phone-files.png" alt="The phone layout" loading="lazy"></div>
+        <div class="sim" data-sim="theme"><span class="lbl">Try it</span></div></div>
+    </article>
+  </section>
+
+  <section class="area" id="run">
+    <header><div class="badge-big">🚀</div><div><h3>Run it yourself</h3><p>Five minutes, one container. Pick where you want to use it.</p></div></header>
+    <div class="note" style="border-left-color:var(--accent)"><b>Why two web addresses?</b> One is your private <i>admin</i> site. The other serves the links you share. Keeping them apart is what stops a shared page from ever reaching your login.</div>
+    <div class="tabs" role="tablist" id="runTabs">
+      <button class="chip on" data-p="pa" role="tab">A · This computer</button>
+      <button class="chip" data-p="pb" role="tab">B · Home network</button>
+      <button class="chip" data-p="pc" role="tab">C · Anywhere (HTTPS)</button>
+    </div>
+    <div class="pane on" id="pa">
+      <p>Needs <a href="https://www.docker.com/products/docker-desktop/">Docker</a>. Works with no settings, in Chrome, Edge or Firefox on the same computer.</p>
+      <pre class="cmd">git clone https://github.com/bac2day1/files.git
+cd files
+docker compose -f docker-compose.selfhost.yml up -d --build
+docker compose -f docker-compose.selfhost.yml logs files</pre>
+      <p>Find the line starting <code>FIRST-TIME SETUP</code> and copy the setup key. Open <b>http://admin.localhost:8080</b>, paste the key, scan the QR code with your authenticator app, and type the code. Save your backup codes.</p>
+    </div>
+    <div class="pane" id="pb">
+      <p>Use it from your phone and other computers on your Wi-Fi. Type the address of the computer running Files, and the two lines are written for you:</p>
+      <div class="sim"><span class="lbl">Try it</span><label for="ipin" class="hint">Computer’s address on your network</label><input id="ipin" type="text" value="192.168.1.20" inputmode="decimal" autocomplete="off">
+        <pre class="cmd" id="envout"></pre>
+        <p class="hint">Save these two lines in a file named <code>.env</code> next to <code>docker-compose.selfhost.yml</code>, run the same <code>up -d --build</code> command, then open the first address on any device. <a href="https://nip.io">nip.io</a> is a free service that turns those names into your computer’s address, so there is nothing to change in your router.</p></div>
+      <p class="hint">If the page will not load, some routers block names that point at private addresses. Allow <code>nip.io</code> in the router, or use option C. Plain <code>http</code> means no passkeys and no “Install app” button, but the authenticator code works fine.</p>
+    </div>
+    <div class="pane" id="pc">
+      <p>Point two names at your server, for example <code>files.example.com</code> and <code>drive.example.com</code>, and put a reverse proxy in front. With <a href="https://caddyserver.com">Caddy</a> the certificates are automatic:</p>
+      <pre class="cmd">files.example.com, drive.example.com {
+    reverse_proxy files:8080
+}</pre>
+      <pre class="cmd">ADMIN_ORIGIN=https://files.example.com
+CONTENT_ORIGIN=https://drive.example.com</pre>
+      <p>A Cloudflare Tunnel with two public hostnames pointing at <code>http://files:8080</code> works just as well. HTTPS unlocks passkeys and the installable phone app.</p>
+    </div>
+    <p class="hint"><b>Backups:</b> everything lives in the <code>/data</code> volume. Copy it and you have it all. <b>Updates:</b> <code>git pull</code>, then run the <code>up -d --build</code> command again.</p>
+  </section>
+
+  <section class="area" id="phone">
+    <header><div class="badge-big">📱</div><div><h3>On your phone</h3><p>Until there is a store app, add Files to your home screen and it opens full screen like one.</p></div></header>
+    <div class="phones">
+      <div class="os"><h4>Android · Chrome</h4><ol><li>Open your Files address and sign in.</li><li>Tap <b>⋮</b>, then <b>Add to Home screen</b> (or <b>Install app</b> on HTTPS).</li><li>Tap <b>Add</b>.</li></ol></div>
+      <div class="os"><h4>iPhone / iPad · Chrome or Safari</h4><ol><li>Open your Files address and sign in.</li><li>Tap <b>Share</b>, then <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li></ol><p class="hint">Had an old grey “T” icon? Delete it and add it again.</p></div>
+      <div><img class="shot phone" src="screenshots/phone-menu.png" alt="The phone layout with the file options sheet" loading="lazy"></div>
+    </div>
+  </section>
+
+  <h2 id="explorer" style="margin:56px 0 0;font-size:30px">Every feature, in detail</h2>
+  <p style="color:var(--muted);margin:4px 0 0">Search, filter and open any card. Some have mini demos.</p>
+
+  <div class="tools" role="search">
+    <input type="search" id="q" placeholder="Search this guide (e.g. QR, trash, passkey)…" aria-label="Search this guide">
+    <button class="chip on" data-f="all">Everything</button>
+    <button class="chip" data-f="v2">Added in v2</button>
+    <button class="chip" data-f="v3">Newest (v3)</button>
+    <button class="chip" data-f="ask">You asked for</button>
+    <button class="chip" data-f="sec">Security</button>
+    <button class="chip" data-f="fast">Speed</button>
+    <button class="chip" id="toggleAll">Open all</button>
+  </div>
+
+  <div id="areas"></div>
+  <div class="empty" id="empty">Nothing matches that. Try a simpler word.</div>
+
+  <section class="area" id="limits">
+    <header><div class="badge-big">🧭</div><div><h3>Honest limits</h3><p>What it does not do, so nothing surprises you.</p></div></header>
+    <div class="note"><b>“Smart” search is lightweight, not an AI chatbot.</b> It learns word relationships from your own files and uses a small synonym list, all on your server. It finds “budget.csv” when you search “invoice”, but it won’t answer questions or understand paragraphs the way a large AI model would.</div>
+    <div class="note"><b>Only text-like files and Word documents are searched by contents:</b> txt, md, csv, json, log, html, css, js, svg (up to 1 MB each, 24 MB total) plus .docx (up to 10 MB each). PDFs, images and videos are searchable by <i>name</i> only. Reading inside them needs separate text-recognition tooling.</div>
+    <div class="note"><b>The Word editor is deliberately simple.</b> Headings, lists, tables, links, bold, italic and underline survive. Pictures, headers, footers, columns and other fancy layout are dropped from the edited copy. The untouched original is always kept in Version history (original plus the 10 most recent versions for Word files).</div>
+    <div class="note"><b>HEIC and Paint.NET (.pdn) are shown as converted copies.</b> Downloads always return the original file. Public share pages serve the original too (a HEIC may not display in every browser, and a .pdn downloads). The .pdn reader flattens layers with eight common blend modes and was built from the file format, so a rare file may show “could not be shown”.</div>
+    <div class="note"><b>HTML hover previews run in a locked box.</b> Scripts work inside it, but it has no network, no cookies, and cannot load outside pictures, styles or CDN files. Double-click or the view icon opens the real editor.</div>
+    <div class="note"><b>The editor handles files up to 1 MB.</b> Markdown opened in the formatted editor can tidy its own formatting; raw HTML or unusual Markdown opens as source instead. Text files keep the original plus the 50 most recent saved versions.</div>
+    <div class="note"><b>Public shared pages keep their own titles.</b> “Files · [folder]” is the title of your private app. Visitors see the title of the page they were sent.</div>
+    <div class="note"><b>Approval alerts are not instant-instant.</b> The app checks for new guest uploads every few seconds, so a pop-up can take a moment to appear. <b>Deny</b> deletes the file permanently.</div>
+    <div class="note"><b>Phones use the home-screen shortcut for now.</b> It is the same site, opened full screen. There is no store app yet.</div>
+    <div class="note"><b>Trashing turns a file’s links off for good.</b> Restoring from Trash brings the file back but not its old links, passes or favorite star. Share it again if you want a new link.</div>
+    <div class="note"><b>Renaming a file can break links written inside your own web pages</b> (for example an <code>&lt;img src="photo.png"&gt;</code> inside an HTML file). The share link itself keeps working.</div>
+    <h3 style="margin-top:28px">Skipped on purpose (your call)</h3>
+    <table class="table"><tr><td>Saved smart folders</td><td>Not built.</td></tr><tr><td>Duplicate &amp; near-duplicate review</td><td>Not built.</td></tr><tr><td>Visual storage-health page</td><td>Not built. Free space still shows at the bottom of the file list.</td></tr><tr><td>Backup &amp; restore</td><td>Not built. Trash and version history cover accidents, not disk failure. Keep an outside backup of your data folder.</td></tr><tr><td>Image &amp; document galleries</td><td>Not built.</td></tr><tr><td>Mini-website draft / publish / rollback</td><td>Not built. Folder sharing with <code>index.html</code> still works as before.</td></tr></table>
+  </section>
+
+  <section class="area" id="start">
+    <header><div class="badge-big">🚀</div><div><h3>First ten minutes</h3><p>A good order to try things, with the biggest “wow” first.</p></div></header>
+    <ol>
+      <li>Sign in: type your six digits and watch it submit itself.</li>
+      <li>Drag a few files from your desktop anywhere onto the page.</li>
+      <li>Hover a file’s <b>icon or name</b> for a small preview, then click the row and press <b>Space</b> for a big one.</li>
+      <li>Open a text or Markdown file, edit it, press <b>Save</b>, then open <b>History</b> to see the side-by-side diff.</li>
+      <li>Press <b>F</b> on a selected file: it lands in <b>Favorites</b> at the top of the left sidebar.</li>
+      <li>Drag a file onto a folder in the sidebar.</li>
+      <li>Select two files and press <b>Share</b>: the picked files become their own informal shared folder, with a QR code in the same panel.</li>
+      <li>Press <b>/</b> and search for a word you know is inside a text file.</li>
+      <li>Delete something (it asks first), then check the <b>trash icon</b> in the header.</li>
+      <li>Send a file to yourself through an upload link from another tab, and watch the Approve / Deny pop-up appear.</li>
+      <li>Open Settings (gear) and add a passkey.</li>
+    </ol>
+  </section>
+
+  <details class="recreate" id="recreate">
+    <summary><span>🤖</span><span>Recreate this tool somewhere else<small>Detailed instructions for a coding agent. Open it, copy, and paste into a fresh agent session.</small></span></summary>
+    <div class="inner">
+      <p><button class="btn primary copy" id="copyRecipe" type="button">Copy all instructions</button>Hand this to a coding agent (Copilot, Claude Code, etc.) in an empty folder. It is written so the agent can work without asking questions.</p>
+      <div id="recipe">
+      <h4>1. Source</h4>
+      <p>The finished project lives at <a href="https://github.com/bac2day1/files">https://github.com/bac2day1/files</a> (<code>git clone https://github.com/bac2day1/files.git</code>). The simplest way to “create the same tool” is to clone it, run it, then change what you want. To rebuild from scratch, follow the rest of this recipe and use the repo as the reference. The README in the repo root has the quick start.</p>
+      <h4>2. Goal in one paragraph</h4>
+      <p>A self-hosted private file drive for one owner. A React web app (admin) plus a Fastify server. The owner signs in with an authenticator app code (TOTP) or a passkey. Files are plain folders on disk. The owner can browse, search, preview, edit text and Markdown, favorite, trash, version, and share files by secret links, QR codes and upload links. Shared content is served from a second hostname so it can never see the admin session.</p>
+      <h4>3. Stack and commands</h4>
+      <ul>
+        <li>Node 22+, TypeScript, ES modules. Fastify 5, <code>@fastify/cookie</code>, <code>@simplewebauthn/server</code> and <code>/browser</code>, <code>qrcode</code>, <code>yazl</code> (ZIP), <code>heic-decode</code>, <code>jpeg-js</code>, <code>mammoth</code> (read Word) and <code>docx</code> (write Word).</li>
+        <li>Web: React 19 and Vite. TipTap (<code>@tiptap/react</code>, <code>starter-kit</code>, <code>markdown</code>, <code>table</code>, <code>image</code>, <code>placeholder</code>) for the Markdown editor.</li>
+        <li>Tests: Vitest over <code>server/test/**</code> and <code>web/test/**</code>.</li>
+        <li>One <code>package.json</code> at the root. Scripts: <code>dev:server</code> (tsx watch), <code>dev:web</code> (vite), <code>build</code> (vite build to <code>dist/web</code> and tsc to <code>dist/server</code>), <code>start</code>, <code>typecheck</code> (both tsconfigs), <code>test</code>.</li>
+        <li>Layout: <code>server/src</code> (app, config, auth, passkeys, totp, db, library, paths, kinds, uploads, search, tree, zip, range, sendFile, pages, adminApi, adminExtras, contentRoutes, convert, pdn, pixels, animated), <code>server/test</code>, <code>web/src</code>, <code>web/test</code>, <code>docs</code>, <code>Dockerfile</code>, <code>docker-compose.yml</code>.</li>
+      </ul>
+      <h4>4. Hosts, environment and storage</h4>
+      <ul>
+        <li><code>ADMIN_ORIGIN</code> and <code>CONTENT_ORIGIN</code> are required and must have <b>different hostnames</b> (refuse to start otherwise). Cookie <code>secure</code> follows the admin scheme.</li>
+        <li>Optional: <code>DATA_DIR</code> (default <code>./data</code>), <code>PORT</code> 8080, <code>BIND_HOST</code> 0.0.0.0, <code>MAX_ADMIN_FILE_GB</code> 20, <code>MAX_PASS_FILE_GB</code> 2, <code>MAX_FOLDER_GB</code> 20, <code>MAX_ZIP_GB</code> 20, <code>MIN_FREE_GB</code> 1, <code>SESSION_DAYS</code> 7.</li>
+        <li>Data folder: <code>files/</code>, <code>trash/</code>, <code>versions/</code>, <code>incoming/</code> (guest uploads awaiting approval), <code>tmp/</code>, <code>previews/</code> (converted-image cache, pruned to 400 MB) and a JSON database <code>db.json</code> written atomically.</li>
+        <li>Routing is by <code>Host</code> header: the admin host serves the SPA (<code>dist/web</code>) and <code>/api/*</code>; the content host serves only shared links and upload pages. Local testing: <code>admin.localhost</code> and <code>content.localhost</code> on one port.</li>
+      </ul>
+      <h4>5. Security rules to keep (do not weaken)</h4>
+      <ul>
+        <li>First run prints a one-time setup key to the log. Enrollment: begin (returns TOTP secret) then confirm with a code, which creates the session. Session id in an httpOnly <code>sid</code> cookie. State-changing admin requests require an <code>Origin</code> equal to the admin origin.</li>
+        <li>TOTP is RFC 6238 (SHA-1, 6 digits, 30 s), each code usable once. Rate limit: 5 failures per address or 30 globally triggers a 15-minute pause. Backup codes are stored hashed and are single-use. Passkeys use WebAuthn with user verification required, tied to the admin host.</li>
+        <li>Admin CSP: <code>default-src 'self'</code>, <code>frame-ancestors 'none'</code> plus <code>X-Frame-Options: DENY</code>. Only the HTML preview route may relax this, and it answers with <code>sandbox allow-scripts; default-src 'none'</code> plus inline script and style only, <code>connect-src 'none'</code>.</li>
+        <li>Every path from the client is resolved against the files root: no <code>..</code>, no symlinks, no hidden or system names. ZIPs skip links and hidden files. Public files are served with <code>nosniff</code> and sandboxing. Guests can never upload web pages, scripts, styles, SVG or icons.</li>
+        <li>Share tokens are 256-bit random, can expire, and are revocable. Trashing an item deletes its shares and passes and clears its favorite.</li>
+        <li>Docker: read-only filesystem, <code>cap_drop: [ALL]</code>, <code>no-new-privileges</code>.</li>
+      </ul>
+      <h4>6. Features to build (match the cards above)</h4>
+      <ul>
+        <li><b>Sign-in</b>: auto-submit on the sixth digit, passkeys, backup codes, setup screen.</li>
+        <li><b>Browse</b>: folder tree sidebar (also a drag target), sortable Name/Type/Size/Modified columns (folders first, natural sort, remembered), file-type tiles, 44 px tiles and 42 px action buttons, checkboxes and click/Ctrl/Shift selection, a selection bar whose space is reserved and that fades in and out, breadcrumbs, logo as home, page titles that follow the folder, light/dark toggle saved to the device, mobile drawer under 900 px.</li>
+        <li><b>Favorites</b>: star or press <code>F</code>; a collapsible Favorites panel at the top of the left sidebar. Stars follow renames and moves.</li>
+        <li><b>Organize</b>: rename (F2), move by drag and drop or a picker, warn before moving into a shared folder, new folder. Links, favorites and versions follow renames and moves.</li>
+        <li><b>Preview</b>: hover card after 0.4 s only over the file icon or name (text excerpt, thumbnail, folder summary, rendered HTML page in a scaled sandboxed iframe), Quick Look with arrow keys, keyboard shortcuts that act on the row under the pointer even while a preview is open (<code>/</code>, Space, Enter, F, F2, Delete, Ctrl+A, Esc, ?). Shortcuts ignore typing fields and dialogs.</li>
+        <li><b>Pictures</b>: serve PNG/JPEG/GIF/WebP/AVIF directly. Convert HEIC/HEIF (<code>heic-decode</code>, downscale to 2560 px, JPEG or PNG when transparent) and Paint.NET <code>.pdn</code> (own bounded .NET-BinaryFormatter parser, flatten layers) into cached previews, one conversion at a time, source limit 80 MB. Flag animated GIF/WebP/APNG. In Quick Look, show a dark checkerboard behind a picture only while the pointer is over it (transparent otherwise). Downloads return the original.</li>
+        <li><b>SVG</b>: <code>/api/image</code> serves <code>.svg</code> as <code>image/svg+xml</code> with <code>default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox</code> (8 MB cap), and the app only ever shows it through an <code>&lt;img&gt;</code>. The server reports SVG as a picture; Quick Look has a Code/Drawing toggle that opens the same text editor (guests still cannot upload SVG). Drawings without a size get a fixed stage (<code>object-fit: contain</code>).</li>
+        <li><b>Video</b>: Quick Look uses a custom player (<code>VideoPlayer.tsx</code>) with a control bar below the picture: seek, play, time, mute plus an always-visible volume slider (remembered), speed chips 0.5/1/1.25/1.5/2× (remembered), picture-in-picture, download, theater (enlarges the Quick Look box to the window; the video is absolutely positioned inside a <code>minmax(0,1fr)</code> grid row so controls never overflow) and full screen. A 96 px centered play/pause overlay pulses on change. Keys: K, J/L (∓10 s), M, T, P, <code>[ ]</code> speed. A capture-phase key handler makes → +10 s and ← −5 s <i>only while playing</i> and stops file navigation; when paused the arrows navigate files. The public page (<code>server/assets/player.js</code>) mirrors speed, volume, PiP, download, overlay and arrows (always on); no theater there.</li>
+        <li><b>Edit</b>: plain editor for text and code, formatted/Markdown toggle for <code>.md</code>, save, undo, redo, revert, 1 MB limit, a stale-revision check that returns 409 and offers “Reload (lose my edits)” or “Save mine anyway”, an unsaved-changes guard. Keep the original plus the 50 most recent versions for text files with a side-by-side diff and restore. Writes retry on Windows rename errors.</li>
+        <li><b>Transfer</b>: drag-and-drop anywhere to upload with Replace / Keep both / Skip, 8 MB resumable chunks, a progress tray that fades when done and offers Try again, a remove ✕ per failed row, Clear finished and Close. Download any file; ZIP folders and selections as a stream (already-compressed files stored as-is).</li>
+        <li><b>Safety</b>: confirmed deletes and sign-out, Trash (icon with a count badge, restore never overwrites, empty), Undo toast, auto-pruning trash (7/30/90 days or never), replacement versions (10 per file).</li>
+        <li><b>Word</b>: <code>GET/PUT /api/docx</code>. Read with <code>mammoth</code> to HTML, edit in the TipTap editor (underline enabled), write back with <code>docx</code> from a JSON document tree. The edited copy is lossy (no pictures, headers or footers), so archive the original as a version first; 415 for non-docx, 422 for unreadable files. Index docx text for search (10 MB cap).</li>
+        <li><b>Approvals</b>: poll <code>/api/incoming</code> every 4 s; show a toast with Approve/Deny per new file and a mail icon with a count badge. Deny deletes permanently.</li>
+        <li><b>Theme</b>: Auto (default, follows <code>prefers-color-scheme</code>), Light, Dark; remembered; applied by a tiny script before first paint.</li>
+        <li><b>Search</b>: one box for names and contents; Smart (word matches plus similar-meaning matches from a small on-server model and synonyms) or Exact; type filters; this-folder scope; honest coverage line; incremental index.</li>
+        <li><b>Sharing</b>: one merged Share panel with link, QR (PNG and SVG), expiry (never/1 h/1 day/7 days/30 days), a private note, an accepted-type filter, optional video start time. One secure address per folder so relative links work, or a per-file link. Share from a selection: whole folder shares the folder, otherwise it creates an informal folder of just those files. QR only encodes links of this site.</li>
+        <li><b>Collecting</b>: upload links (15 minutes to 7 days) with accepted-type groups, welcome message, optional approval queue, and a phone-friendly upload page.</li>
+        <li><b>Phones</b>: one media rule, <code>(max-width: 900px), (hover: none)</code>. Header becomes logo, search and a ⋯ menu (Trash, Settings, Theme, Sign out). Rows become two lines (name, then “Type · size · date”) with a 44 px checkbox and a single ⋯ button that opens a bottom sheet of every action; tap opens or toggles selection; sort becomes a dropdown; no hover preview on <code>(hover: none)</code>; Quick Look is full screen with swipe left/right; inputs are 16 px (no iOS zoom); grid columns use <code>minmax(0, 1fr)</code> so nothing scrolls sideways; long names ellipsize (also in the upload tray).</li>
+        <li><b>Home-screen icon</b>: <code>scripts/make-icons.mjs</code> (dependency-free) writes <code>web/public/apple-touch-icon.png</code> (180 px, opaque, full-bleed), <code>icon-192.png</code>, <code>icon-512.png</code>. <code>index.html</code> links the touch icon and <code>/site.webmanifest</code> (name “Files”, standalone) and sets <code>apple-mobile-web-app-capable</code>. The server serves <code>.webmanifest</code> as <code>application/manifest+json</code> with no login. After deploying, delete and re-add the iOS shortcut.</li>
+        <li><b>Settings</b> (gear) with sub-tabs: Shared links, Activity (plain-language feed, link health, approvals with a count badge), Security (passkeys, backup codes), General (trash retention).</li>
+      </ul>
+      <h4>7. Build order that works</h4>
+      <ol>
+        <li>Config, JSON db, path safety helpers, TOTP and sessions, setup flow. Tests for each.</li>
+        <li>Listing, uploads (chunked), download, rename, move, trash, ZIP. Then shares and the content host.</li>
+        <li>Search, versions, text API with revisions, image conversion, HTML preview route.</li>
+        <li>Web app: login, files view, sidebar, selection, preview, editor, share panel, settings.</li>
+        <li>Docker image and compose file, README, setup guide.</li>
+      </ol>
+      <h4>8. Definition of done</h4>
+      <ul>
+        <li><code>npm run typecheck</code>, <code>npm test</code> and <code>npm run build</code> all pass (the reference has 93 tests).</li>
+        <li>Browser check on two <code>*.localhost</code> hosts: sign in, upload, hover preview, edit and save, share link opens on the content host, and a share link never works on the admin host.</li>
+        <li>Keep tests meaningful: path traps, token reuse per folder, trash restore, approvals, passkey rules, search and ZIP limits, 409 on stale edits, HTML sandbox headers.</li>
+      </ul>
+      </div>
+    </div>
+  </details>
+
+  <footer>Everything above is in the app now, grouped by what you do. <a href="#limits">Limits</a> are listed honestly. Source: <a href="https://github.com/bac2day1/files">github.com/bac2day1/files</a>.</footer>
+</main>
+</div>
+
+<div id="lb" role="dialog" aria-label="Enlarged screenshot" aria-hidden="true"><img alt=""></div>
+<script>
+/* One entry per feature. area keys match AREAS. tags: ask = you requested it, sec = security-relevant, fast = speed-relevant. */
+var AREAS=[
+ {id:'signin',icon:'🔑',name:'Signing in',blurb:'Quick for you, hard for everyone else.'},
+ {id:'browse',icon:'🗂️',name:'Browsing your files',blurb:'The main screen: calm, big, and clear.'},
+ {id:'organize',icon:'🧩',name:'Organizing',blurb:'Rename, move, pin, and arrange without friction.'},
+ {id:'preview',icon:'👀',name:'Previewing',blurb:'See what a file is before you open it.'},
+ {id:'edit',icon:'✏️',name:'Editing & history',blurb:'Change text and Markdown right in the page, with a safety net.'},
+ {id:'transfer',icon:'📦',name:'Getting files in and out',blurb:'Uploading, downloading, and ZIPs.'},
+ {id:'safety',icon:'🛟',name:'Safety net',blurb:'Trash, undo, and older versions.'},
+ {id:'search',icon:'🔎',name:'Search',blurb:'Find by name, by words inside, or by meaning.'},
+ {id:'sharing',icon:'🔗',name:'Sharing',blurb:'Links that make sense and carry a QR code.'},
+ {id:'collect',icon:'📥',name:'Collecting from others',blurb:'Upload links, with guardrails and approval.'},
+ {id:'activity',icon:'📰',name:'Activity & link health',blurb:'What happened, and what needs attention.'},
+ {id:'app',icon:'🧰',name:'Header, Settings & phone',blurb:'The top bar, the Settings page, themes and the phone layout.'},
+ {id:'security',icon:'🛡️',name:'Security under the hood',blurb:'The protections you never have to think about.'},
+ {id:'speed',icon:'⚡',name:'Speed & efficiency',blurb:'Why it stays quick as the library grows.'}
+];
+var F=[
+/* Signing in */
+{a:'signin',t:'Auto-submit the code',tags:['ask'],one:'Type six digits and you are in.',what:'As soon as the sixth digit is entered the form submits itself. No button press. It is guarded so it can never send twice, and the first-time setup confirmation works the same way.',ux:'Backup codes contain letters, so they still use the Sign in button. That keeps the fast path fast without breaking the fallback.',try:'Sign out, then sign back in without touching the mouse.',demo:'code'},
+{a:'signin',t:'Passkeys (Face ID, Touch ID, security key)',v:12,tags:['sec'],one:'One-tap sign-in, no code to type.',what:'In Settings → Security you can add, list and remove passkeys. When at least one exists the login page shows “Sign in with a passkey”. The authenticator code remains as a fallback. A phone guide walks through adding one from your phone or via “use a phone” on a laptop.',sec:'The device must verify <i>you</i> (face, finger or PIN), not just be present. Each passkey is bound to your private address, so a look-alike site cannot use it. Adding and removing passkeys is logged.',try:'Settings (gear) → Security → Add this device, then sign out and use it.'},
+{a:'signin',t:'Rate limits and one-time codes',tags:['sec'],one:'Guessing is pointless.',what:'Each authenticator code works once. Five wrong tries from one address, or thirty from anywhere, triggers a 15-minute pause.',sec:'Replaying a code you just used is rejected, including the one from setup.'},
+/* Browsing */
+{a:'browse',t:'Folder sidebar',tags:['ask'],one:'Your folders on the left, always visible.',what:'A tree you can expand and collapse. Click to jump anywhere. It is also a drop target: drag files onto any folder in it to move them. On phones it becomes a slide-out drawer behind a folder button.',ux:'The current folder is highlighted, folder icons are warm yellow, and Home is neutral grey so the tree reads at a glance.',try:'Expand a folder, then drag a file onto it.'},
+{a:'browse',t:'Bigger icons and 44-pixel tap targets',tags:['ask'],one:'Everything is easy to hit, by mouse or thumb.',what:'Folders, files (colored by type), Trash and every action use larger icons. Rows are 60 px tall with 44 px tiles. Action buttons are 42 px, and every one has a text label for screen readers and a hover tooltip.',ux:'Frequent actions (star, quick look, share, download) sit in the row. Less frequent ones (rename, move, version history, open in tab, link &amp; QR, trash) live behind a ⋯ menu so rows stay calm. On small screens only star and ⋯ show.',try:'Compare the row actions on desktop and on a narrow window.',demo:'sizes'},
+{a:'browse',t:'File type column and colored tiles',tags:['ask'],one:'See what each thing is at a glance.',what:'A Type column (“PDF document”, “MP4 video”, “Web page”) plus a colored tile per kind: folders amber, images pink, video blue, PDF red, data green, web orange. Unknown types get a neutral tile.'},
+{a:'browse',t:'Sortable column headers',tags:['ask'],one:'Click Name, Type, Size or Modified to sort.',what:'Click again to flip the direction. Folders always stay above files. Names sort naturally, so file2 comes before file10. Your choice is remembered next time.',try:'Click Size twice in a folder with mixed files.'},
+{a:'browse',t:'Click to select, with checkboxes',v:12,tags:['ask'],one:'Select like a desktop file manager.',what:'Click a row to select it. Ctrl/Cmd-click adds, Shift-click selects a range, the checkbox toggles one, and the header checkbox selects all. An action bar with Move, Share, Download ZIP, Star, Delete and Clear appears for the selection.',ux:'In v2 the bar’s space is reserved above the list and the bar quickly fades in and out, so the page no longer jumps when you select. Single-click selects, double-click opens, so nothing opens by accident.'},
+{a:'browse',t:'Keyboard shortcuts',v:12,tags:[],one:'Fast for people who like keys.',what:'<b>/</b> search · <b>Space</b> or <b>Enter</b> quick look · <b>F</b> favorite or unfavorite · <b>F2</b> rename · <b>Delete</b> to Trash (asks first) · <b>Ctrl+A</b> select all · <b>Esc</b> clear · <b>?</b> shows this list. They act on the selected files, or the row under your pointer. Shortcuts never fire while you are typing in a text box, and they keep working while a hover preview is showing.',try:'Press ? on the Files page.'},
+{a:'browse',t:'Page title shows where you are',tags:['ask'],one:'“Files · docs / reports”.',what:'The browser tab title follows your folder trail, or the section name (Trash, Settings), or your search. Handy with many tabs and in your history.'},
+{a:'browse',t:'Favorites in the sidebar',v:12,tags:['ask'],one:'Pinned items sit above your folders, always in reach.',what:'Star any file or folder (the star in its row, or press <b>F</b> on selected files). A collapsible <b>Favorites</b> panel at the top of the left sidebar lists each pinned item; click to open it, hover its name for a preview, or remove it with the ✕. Unstarring only unpins, it never deletes. Stars follow renames and moves. In v1 favorites were a strip on the Home page.',try:'Star a file inside a folder; it appears in the sidebar from any folder.'},
+{a:'app',t:'Made for phones',v:12,tags:['ask'],one:'A real phone layout, not a squeezed desktop.',what:'On phones and tablets (or any touch screen) the header is one tidy row: logo, search, and a <b>⋯ menu</b> holding Trash, Settings, Theme and Sign out. Each file is a two-line row (name, then “Type · size · date”) with a big checkbox and one <b>⋯</b> button; tapping it slides up a <b>bottom sheet</b> with every action (Quick Look, favorite, share, download, rename, move…). Tapping a row opens it, or toggles it if you are already selecting. Sorting moves into a dropdown. There is <b>no hover preview</b> on touch, and in Quick Look you <b>swipe</b> left and right. All buttons are at least 44 px and text boxes are 16 px so iPhones never zoom in.',ux:'On a narrow desktop window you still get hover previews; only real touch screens lose them.',try:'Open the site on your phone, or shrink a desktop window below 900 px.'},
+{a:'app',t:'Home-screen icon on iPhone',v:2,tags:['ask'],one:'“Add to Home Screen” now shows the Files icon, not a gray T.',what:'iPhones ignore the old vector icon and need a PNG. Files now ships a 180 px touch icon plus a small web-app manifest, so the home-screen shortcut shows the blue folder, is named “Files”, and opens full screen without browser bars.',ux:'Remove the old shortcut and add it again after the update; iOS saves the icon at the moment you add it. The home-screen app keeps its own sign-in, so you sign in once there.'},
+{a:'app',t:'Logo and title go home',v:2,tags:['ask'],one:'Click the logo (or name) to return to all files.',what:'From anywhere (Settings, Trash, a search) the logo takes you back to the Home folder.'},
+{a:'app',t:'Trash icon with a count badge',v:2,tags:['ask'],one:'Trash lives in the header.',what:'A trash icon beside Settings shows a small badge with how many items are inside, so you can see at a glance whether something is waiting.',ux:'Sign out, Settings, Theme and Trash all share one button style, so the header looks even.'},
+{a:'app',t:'Settings with sub-tabs',v:2,tags:['ask'],one:'One Settings page: Shared links, Activity, Security, General.',what:'The gear opens a page (not a pop-up). <b>Shared links</b> lists every share and upload link, <b>Activity</b> holds the recent-changes feed, link health and approvals, <b>Security</b> manages passkeys, and <b>General</b> sets how long Trash keeps things (7, 30 or 90 days, or until you empty it). A dot on the gear and a count on Activity show when something is waiting.'},
+{a:'app',t:'Automatic light and dark themes',v:23,tags:['ask'],one:'Auto is the default, and your choice is remembered.',what:'The theme button cycles <b>Auto → Light → Dark</b> and its icon changes to match. Auto follows your device, and switches whenever your device does. The choice is applied before the page paints, so there is no flash.',demo:'themecard'},
+{a:'app',t:'Confirmed sign-out and deletes',v:2,tags:['ask','sec'],one:'No accidents from a stray click or key.',what:'Sign out and every delete (button, menu or the Delete key) ask “Are you sure?” first. Deleting still goes to Trash, and the Undo toast stays.'},
+{a:'app',t:'Renamed back to “Files”',v:2,tags:['ask'],one:'Simple name, everywhere.',what:'The “TaG” branding is gone from the title, login, header, docs and README. Your saved settings (theme, sort, favorites panel) keep working because their internal names were left alone.'},
+/* Editing */
+{a:'edit',t:'Edit text and Markdown in place',v:2,tags:['ask'],one:'Open a text file and just type.',what:'Quick Look opens text, Markdown, JSON, CSV and similar files ready to edit. Markdown gets a friendly editor with a toolbar (bold, headings, lists, links); other text uses a plain editor. Save with the button or Ctrl/⌘+S. There is undo, redo and a “Saved” indicator.',ux:'Markdown that uses unusual HTML or exotic syntax opens as plain source instead, so nothing is silently rewritten.',sec:'Rendered Markdown is cleaned of scripts and unsafe links before it is shown. The editor limit is 1 MB per file.',try:'Select a .md file and press Space.'},
+{a:'edit',t:'Word documents (.docx)',v:3,tags:['ask'],one:'Open, read, search and lightly edit Word files.',what:'Quick Look shows a Word document as a readable page, and you can edit it in the same friendly editor used for Markdown: headings, bold, italic, underline, lists, links and tables. Saving writes a real .docx back to the same name. Word text is also searchable.',ux:'The editor tells you plainly that it is a simplified editor.',sec:'The untouched original upload is always kept in Version history, so nothing is lost if the simplified copy drops something. Documents the reader cannot understand fall back to a Download button.',try:'Upload a .docx, press Space, edit and press Ctrl+S, then open History.',demo:'wordcard'},
+{a:'edit',t:'PDFs',v:3,tags:['ask'],one:'Previewed, opened, searched by name, and accepted from guests.',what:'PDFs show in hover peek and open in their own tab at full size. Guests may upload them, and they are listed under Documents on the upload page.'},
+{a:'edit',t:'Conflict protection',v:2,tags:['sec'],one:'Two edits can’t silently overwrite each other.',what:'If the file changed since you opened it (another tab, a replaced upload) saving stops, tells you your edits were not saved, and lets you decide, instead of overwriting the newer version.'},
+{a:'edit',t:'Version history with side-by-side compare',v:2,tags:['ask'],one:'Every save is kept; see exactly what changed.',what:'The history window lists saved versions with time and size. Pick one to see a side-by-side comparison with the current text (added lines in green, removed in red), then restore it or download it. Text files keep the original plus the 50 most recent versions; replaced pictures and other files keep 10.',fast:'Restoring keeps the version you are leaving, so it can itself be undone.'},
+/* Organizing */
+{a:'organize',t:'Rename',tags:['ask'],one:'Change a name in place.',what:'From the ⋯ menu or press F2. If the name is taken it tells you plainly instead of overwriting. Links, favorites and version history follow the new name.'},
+{a:'organize',t:'Move with drag and drop',tags:['ask'],one:'Drag rows onto folders, the sidebar or the breadcrumbs.',what:'Drag one row or the whole selection. Drop on a folder row, a sidebar folder, or a breadcrumb (to go up). There is also a Move picker for keyboard and touch users. Partial failures are listed, never glossed over.',ux:'A drop target lights up with a dashed outline so you know where it will land.',try:'Drag a file onto a breadcrumb to move it up a level.'},
+{a:'organize',t:'Warning before exposing a file',tags:['sec'],one:'Moving into a shared folder asks first.',what:'If the destination folder is shared, you see a confirmation that says so, because moving a file there makes it visible to anyone with that link.',sec:'Without this, a drag-and-drop could silently publish something private.'},
+{a:'organize',t:'Everything follows the file',tags:[],one:'Links, stars and versions track moves and renames.',what:'Share links, upload links, favorites and version history are all updated when a file or folder is renamed or moved, so nothing is orphaned.'},
+{a:'organize',t:'New folder',tags:[],one:'A single button, current location.',what:'Creates a folder where you are, with name checks (no slashes, no hidden names).'},
+/* Previewing */
+{a:'preview',t:'Hover peek',v:12,tags:['ask'],one:'Hover a file’s icon or name for a preview card.',what:'After a short pause (about 0.4 s) over the <b>file icon or the file name</b> (not the rest of the row), a card appears: the first lines of a text file, a thumbnail for a picture, a <b>rendered page for HTML files</b>, or a summary for a folder (“3 folders · 12 files” plus a few names). Other types show a small info card. It disappears when you move away.',sec:'Pictures shown are restricted to safe raster formats (PNG, JPEG, GIF, WebP, AVIF, and converted HEIC/PDN) and sent with locked-down headers. SVG drawings are shown through an image tag with a no-scripts, no-network policy. HTML previews run in a sandbox with no network and no cookies.',fast:'Peeks are fetched on demand and remembered, so hovering the same file again is instant.'},
+{a:'preview',t:'Quick Look',v:12,tags:['ask'],one:'Press Space for a big preview, arrows to flip through.',what:'A large viewer for text, pictures, video (with controls) and folder summaries, with next and previous through the files in view and a Download button. Text and Markdown open ready to edit (see Editing). PDFs open in their own tab for a safe full-size view. Esc closes it and returns focus to where you were. Double-click or the eye icon on HTML files opens this viewer, not the hover page.',try:'Select a file and press Space, then ←/→.'},
+{a:'preview',t:'HEIC and Paint.NET pictures',v:2,tags:['ask'],one:'Apple photos and Paint.NET files just show up.',what:'HEIC/HEIF photos (from iPhones) and Paint.NET <code>.pdn</code> files are accepted as uploads and shown in hover peek and Quick Look as pictures. They are converted on the server into a cached preview (up to 2560 px). Downloading gives you the original file untouched.',ux:'A “Converted preview” chip tells you it is a converted copy.',sec:'Files are decoded with strict size and memory limits, and a bad file shows “could not be shown” instead of crashing anything.'},
+{a:'preview',t:'Animated pictures and transparency',v:2,tags:['ask'],one:'GIF and WebP move; see-through pictures show a checkerboard on hover.',what:'Animated GIF, WebP and PNG play in the preview and carry an “Animated” chip. In Quick Look, pictures with see-through areas show the page behind them, and a dark checkerboard appears only while your pointer is over the picture, so you can see exactly which parts are transparent.'},
+{a:'preview',t:'SVG drawings',v:2,tags:['ask','sec'],one:'Logos and vector art now show as pictures.',what:'SVG files appear in the hover peek and Quick Look as real drawings (with a “Vector drawing” chip) and get the same hover checkerboard as other transparent pictures. A <b>Code</b> button in Quick Look flips to the editable source; saving refreshes the drawing, and <b>Drawing</b> flips back.',sec:'The drawing is displayed as an image with a policy that blocks scripts, outside loads and everything else, so even a booby-trapped SVG cannot do anything. Guests still cannot upload SVG.',try:'Upload a .svg, hover its name, then press Space and try the Code button.'},
+{a:'preview',t:'Video player: speed, volume, theater',v:2,tags:['ask'],one:'The controls you need are right under the video.',what:'Speed buttons (0.5×–2×, remembered next time), a volume slider with mute, picture-in-picture, download, <b>theater mode</b> (fills the browser window) and full screen. Large play/pause icons sit in the middle of the picture. Keys: <b>K</b> play/pause, <b>J / L</b> back/forward 10 s, <b>M</b> mute, <b>T</b> theater, <b>P</b> picture-in-picture, <b>[ ]</b> change speed.',ux:'Phones get a tidy two-row layout without theater.',try:'Space on an MP4, press ] a couple of times, then T.'},
+{a:'preview',t:'Arrow keys and Space while a video plays',v:23,tags:['ask'],one:'Right = +10 s, Left = −5 s, Space = play/pause.',what:'While a video plays, → jumps forward 10 seconds and ← back 5 seconds instead of changing file. When it is paused, the arrows flip to the next/previous file as before. Space plays and pauses the video in Quick Look, instead of closing it.',demo:'videocard'},
+{a:'sharing',t:'Same player on shared video pages',v:2,tags:['ask'],one:'Direct video links get speed, volume, picture-in-picture and download too.',what:'The public video page has the speed buttons, volume memory, picture-in-picture, a Download button, big play/pause icons and the same arrow-key skipping (always on, since that page has no file list). Theater is left out because the page is already full-window.'},
+/* Transfer */
+{a:'transfer',t:'Drop files anywhere to upload',tags:['ask'],one:'Drag from your desktop onto any part of the page.',what:'A soft veil appears saying where the files will land (the folder you are in). Before uploading, name clashes are checked and you choose Replace, Keep both, or Skip.',try:'Drag two files onto the page.'},
+{a:'transfer',t:'Upload progress tray that fades away',tags:['ask'],one:'Shows progress, then tidies itself up.',what:'Each file has its own bar and a ✕ to cancel it, and the newest uploads are listed first so you always see what just happened. When the last one finishes the tray waits three seconds, fades out, then clears. If anything failed it stays open with the reason; you can retry a file, remove it, “Clear finished”, or Close the whole tray. Long file names are cut with “…” so the tray never scrolls sideways.',ux:'Reduced-motion users get the fade without sliding.',demo:'tray'},
+{a:'transfer',t:'Big files, resumable',tags:[],one:'Pieces of 8 MB, so a flaky connection does not start over.',what:'Uploads go up in chunks, which also fits through Cloudflare’s per-request limit. Up to 20 GB per file for you and 2 GB per guest.',fast:'Space is checked before the upload starts so a full disk fails early and clearly.'},
+{a:'transfer',t:'Download any file',tags:['ask'],one:'A download button in every row.',what:'One click saves the original file with its real name. Search results and Quick Look have it too.'},
+{a:'transfer',t:'Download folders and selections as ZIP',tags:[],one:'One file from many.',what:'Download a whole folder, or select several things and press Download ZIP. It streams as it builds, so even big folders start instantly and never fill memory.',sec:'ZIPs are size-capped, refuse links and hidden files, and never include anything outside the chosen folders.',fast:'Files that are already compressed (video, images, zip) are stored as-is instead of being squeezed again.'},
+/* Safety */
+{a:'safety',t:'Trash instead of permanent delete',v:12,tags:['ask'],one:'Delete is never final.',what:'Everything you delete goes to Trash, reached from the trash icon in the header (with a count badge). Each item shows where it came from, when, its size and how many days it has left. Put it back, delete it forever (asks first), or Empty trash.',ux:'Restoring never overwrites: if the original name is taken you get “name (restored)”. A trashed item’s share links are switched off for good, even if you restore it.'},
+{a:'safety',t:'Undo after delete',tags:[],one:'A friendly “Undo” toast.',what:'Deleting shows a message with an Undo button for several seconds. Press it and the files return exactly where they were.'},
+{a:'safety',t:'Auto-pruning Trash',tags:['ask'],one:'Old trash clears itself.',what:'Settings lets you choose 7, 30 or 90 days, or keep forever. The default is 30. A tidy-up runs about once an hour and only touches items past their deadline.',sec:'Pruning only ever removes things inside the Trash folder.'},
+{a:'safety',t:'Version history',v:12,tags:[],one:'Replace or edit a file and the old one is kept.',what:'When an upload replaces a file, or you save an edit, the previous version is kept: the original plus the 50 most recent for text files and 10 for everything else. The ⋯ menu shows the list; download, restore or delete any version. Restoring itself keeps the version you are leaving.',fast:'Older versions are hard-linked where the disk allows, so they cost almost no extra space until the file actually changes.'},
+/* Search */
+{a:'search',t:'Names and contents together',v:23,tags:['ask'],one:'Search finds the file and the words inside it.',what:'Press / and type. Results show a highlighted snippet of the matching passage, the folder it is in, and a label for why it matched (“Name”, “Found inside”, “Similar meaning”). Text files and Word documents are read for their contents.'},
+{a:'search',t:'Full options and a bigger preview on each result',v:3,tags:['ask'],one:'Act on a file without leaving the results.',what:'Each result has the same ⋯ menu as the file list (Quick Look, favorite, share, download, rename, move, history, trash) plus <b>Go to folder</b>. Rest the pointer on the result, anywhere except the action buttons, and a larger preview opens at the first match with every hit highlighted.',try:'Search a word, then hover a result’s text.',demo:'searchcard'},
+{a:'search',t:'Smart or Exact',tags:['ask'],one:'Choose how literal to be.',what:'<b>Smart</b> blends word matches with similar-meaning matches, so “invoice” can surface a file full of costs. <b>Exact words</b> is strict matching only. Smart results are merged so strong exact matches still come first.'},
+{a:'search',t:'Type filters and “only this folder”',v:12,tags:[],one:'Two labeled rows: SHOW and WHERE.',what:'Under the search box, <b>SHOW</b> has chips for Documents, Pictures, Videos, PDFs and Folders, and <b>WHERE</b> switches between <b>Everywhere</b> and <b>Only in “&lt;folder&gt;”</b>. The folder option needs you to be inside a folder (at Home it is greyed with a hint). Open the folder first, then search.',try:'Open a folder, press /, then choose Only in “folder”.'},
+{a:'search',t:'Honest coverage line',tags:[],one:'It tells you what was searched.',what:'A footer says how many files are indexed and how many are readable as text, and when it is still working. See Honest limits for what is not read.',fast:'The index updates incrementally when files are added, renamed, moved or deleted, and large or oversized files are skipped rather than slowing things.'},
+{a:'search',t:'Private to this server',tags:['sec'],one:'Nothing is sent anywhere.',what:'Indexing and the similar-meaning model run on your server. No third-party service sees your files. Search is for you only; shared links can never search your library.'},
+/* Sharing */
+{a:'sharing',t:'One secure address per folder',tags:['ask','sec'],one:'Every file in a folder shares the same link base.',what:'When you share, you choose <b>“Just this file”</b> (its own private link) or <b>“Use the folder’s link”</b>. With the folder link, two files from one folder get addresses that differ only in the file name, so pages can link to each other with ordinary relative links like <code>./photo.png</code>. Preview from the app uses a reusable folder link that quietly renews while in use.',ux:'You asked for “Let me choose each time”, so the Share window always asks, with a plain-language sentence under each option about who can see what.',sec:'A folder link opens that folder and below only. A file-only link opens just that file. The wording makes the difference clear before you create it.',demo:'tokens'},
+{a:'sharing',t:'One Share panel with QR',v:12,tags:['ask'],one:'Link, QR and options together.',what:'One Share window shows the link with Copy, the QR code (PNG and SVG downloads for printing), the lifetime, a note and, for video, a start time. You can also share several selected items at once; the link then lists only the items you picked.',sec:'The QR service only encodes links that belong to this site, so it cannot be used to make codes for arbitrary addresses.'},
+{a:'sharing',t:'Link duration and notes',tags:[],one:'Expire links and remember why you made them.',what:'Choose never, 1 hour, 1 day, 7 days or 30 days, and add a note to yourself (“Sent to Sam”). The note is only visible to you.'},
+{a:'sharing',t:'Video links with a start time',tags:[],one:'Send someone straight to the good part.',what:'For MP4/WebM shares you can set a start time (type 1:30 or 90s). The link opens the player at that moment. The player has play, scrub, volume, fullscreen and keyboard controls.'},
+{a:'sharing',t:'Shared links page',v:12,tags:[],one:'See and switch off every link (Settings → Shared links).',what:'Every share and upload link in one list with file-type icons, expiry, notes and badges, plus Link and QR buttons, and one click to turn a link off.'},
+{a:'sharing',t:'Open in a new tab',tags:[],one:'See the page as a visitor would.',what:'The ⋯ menu opens the public view in a new tab using the folder’s reusable link, so previews never pile up temporary links.'},
+/* Collect */
+{a:'collect',t:'Upload links',tags:['ask'],one:'Let someone send you files without an account.',what:'From any folder, create an upload link that closes by itself (15 minutes to 7 days). Visitors can only add files. They cannot see, change or delete anything.'},
+{a:'collect',t:'Choose which file types are accepted',tags:['ask','sec'],one:'Limit a link to certain kinds of file.',what:'When creating an upload link, tick type groups (Pictures, Videos, PDFs, Text &amp; data). Anything else is refused with a clear message, both in the browser and on the server.',sec:'Even with no limit chosen, web pages, scripts, styles, SVG and icon files are never accepted from guests.'},
+{a:'collect',t:'A welcome message',tags:[],one:'Tell guests what you want.',what:'Add a short message that appears on the upload page (“Please send photos from Saturday”).'},
+{a:'collect',t:'Approve before it lands',v:23,tags:['sec','ask'],one:'Optional review step, with instant alerts.',what:'Turn on approval and guest files wait in a private holding area. The moment something arrives a pop-up appears with <b>Approve</b> and <b>Deny</b>, and a <b>mail icon with a badge</b> in the header counts what is waiting. Open it to approve or deny one file or all of them. Approved files move into the folder. Denied ones are deleted for good, and the activity feed records what you decided.',sec:'Held files are not reachable by any link and are not searchable until you approve them.',ux:'New uploads are noticed within a few seconds, since the app checks quietly in the background.',demo:'approvecard'},
+{a:'collect',t:'A clearer list of accepted file types',v:3,tags:['ask'],one:'The upload page groups types so they are easy to scan.',what:'People opening your upload link see the accepted types grouped by kind (Documents including PDF and Word, Data, Pictures, Video, and Web and code) with plain-language labels instead of one long run of extensions.'},
+{a:'collect',t:'A phone-friendly upload page',tags:[],one:'Made to be opened from a QR code.',what:'Large buttons, clear accepted-types text, per-file progress and a friendly done message. Pair it with the link’s QR code for in-person collection.'},
+/* Activity */
+{a:'activity',t:'Recent changes feed',tags:[],one:'A plain-language history.',what:'Uploads, guest uploads, deletes, restores, replacements, renames, moves, new links, approvals and passkey changes, each with a friendly sentence and a relative time (“3 min ago”) that shows the exact time on hover.'},
+{a:'activity',t:'Link health',tags:[],one:'Problems before anyone complains.',what:'Cards warn about links expiring within a week, links pointing at a file that no longer exists, and links already expired. When all is well it says so.'},
+{a:'activity',t:'Waiting-for-approval badge',v:23,tags:[],one:'You will not miss a guest upload.',what:'A mail icon in the header shows a badge with how many files are waiting, and the Activity tab carries the same count. The app checks every few seconds, so a new upload shows up almost immediately. Once you decide, the decision appears in the activity feed.'},
+/* Security */
+{a:'security',t:'Two separate addresses',tags:['sec'],one:'Visitors never touch your login.',what:'The private app and the public shared pages live on different hostnames. The shared side has no cookies and no knowledge of your session.'},
+{a:'security',t:'Hardened file serving',tags:['sec'],one:'Shared files cannot run code in your context.',what:'Public files are served with locked-down security headers, no content sniffing and sandboxing. Uploaded web pages shown to visitors cannot reach back into the app.'},
+{a:'security',t:'Path safety everywhere',tags:['sec'],one:'No escaping the folder.',what:'Every path from every feature (move, rename, ZIP, search, trash, versions, QR) is validated: no <code>../</code>, no shortcuts or symlinks, no hidden or system files.'},
+{a:'security',t:'Unguessable links',tags:['sec'],one:'256-bit random codes.',what:'Link codes are long random strings, expire on schedule, and can be turned off in one click.'},
+{a:'security',t:'Limits that protect the disk',tags:['sec'],one:'Caps on everything that grows.',what:'Per-file, per-folder, ZIP and minimum-free-space limits. Version count is capped (original + 50 recent for text, 10 otherwise). Search skips giant files. Trash is capped by its retention window.'},
+{a:'security',t:'Read-only, minimal container',tags:['sec'],one:'Even if something goes wrong, there is little to reach.',what:'The Docker setup runs read-only with extra privileges removed and only this app inside.'},
+{a:'security',t:'Tests guard all of it',tags:[],one:'93 automated checks.',what:'Server and interface logic are covered by tests, including path traps, token reuse per folder, trash restore, approvals, passkey rules, Word editing, search and ZIP limits, themes and the upload tray.'},
+/* Speed */
+{a:'speed',t:'Streaming everywhere',tags:['fast'],one:'Big things never load fully into memory.',what:'Uploads, downloads, video and ZIPs stream. A 10 GB file costs the server almost the same as a 10 KB one.'},
+{a:'speed',t:'Incremental search index',tags:['fast'],one:'Only changed files are re-read.',what:'The index remembers each file’s size and time, so a re-scan skips what has not changed. It runs in the background and never blocks uploads or video.'},
+{a:'speed',t:'Hard-linked versions and cheap trash',tags:['fast'],one:'Safety without doubling the disk.',what:'Deleting moves files rather than copying them, and old versions share disk blocks where possible.'},
+{a:'speed',t:'Smart ZIP and peek caching',tags:['fast'],one:'Do less work.',what:'Already-compressed files are stored, not recompressed. Peeks and folder lists are fetched on demand and reused.'},
+{a:'speed',t:'Small, tidy front end',tags:['fast'],one:'The heavy parts load only when needed.',what:'The text and Word editor loads only when you open a document, so browsing stays light.'}
+];
+
+var $=function(s,r){return (r||document).querySelector(s)};
+var filter='all',query='';
+function esc(s){return s.replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function tagHtml(k){var m={ask:['ask','You asked'],sec:['sec','Security'],fast:['fast','Speed']};return m[k]?'<span class="tag '+m[k][0]+'">'+m[k][1]+'</span>':'<span></span>'}
+function verHtml(f){var v=f.v||1;return v===3?'<span class="tag v3">v3</span>':v===23?'<span class="tag v23">v2→v3</span>':v===2?'<span class="tag v2">v2</span>':v===12?'<span class="tag v12">v1→v2</span>':'<span class="tag v1">v1</span>'}
+function tagSlots(f){var has=function(k){return f.tags.indexOf(k)>-1};return ['ask','sec','fast'].map(function(k){return has(k)?tagHtml(k):'<span></span>'}).join('')+verHtml(f)}
+function id(f,i){return f.a+'-'+i}
+
+function render(){
+  var host=$('#areas');host.innerHTML='';var shown=0;
+  var navHtml='';
+  AREAS.forEach(function(ar){
+    var items=F.map(function(f,i){return {f:f,i:i}}).filter(function(x){return x.f.a===ar.id});
+    var vis=items.filter(function(x){
+      var f=x.f;
+      if(filter==='v2'){if(!(f.v===2||f.v===12))return false}
+      else if(filter==='v3'){if(!(f.v===3||f.v===23))return false}
+      else if(filter!=='all'){var hit=f.tags.indexOf(filter)>-1||(filter==='fast'&&!!f.fast)||(filter==='sec'&&!!f.sec);if(!hit)return false}
+      if(query){var hay=(f.t+' '+f.one+' '+f.what+' '+(f.ux||'')+' '+(f.sec||'')+' '+(f.fast||'')).toLowerCase();if(hay.indexOf(query)<0)return false}
+      return true});
+    navHtml+='<a href="#'+ar.id+'" data-a="'+ar.id+'"><span>'+ar.icon+'</span>'+ar.name+'<span class="count">'+vis.length+'</span></a>';
+    if(!vis.length)return;
+    shown+=vis.length;
+    var sec=document.createElement('section');sec.className='area';sec.id=ar.id;
+    sec.innerHTML='<header><div class="badge-big">'+ar.icon+'</div><div><h3>'+ar.name+'</h3><p>'+ar.blurb+'</p></div></header><div class="cards"></div>';
+    var cards=$('.cards',sec);
+    vis.forEach(function(x){
+      var f=x.f,key=id(f,x.i),card=document.createElement('div');card.className='card';card.id=key;
+      var dl='<dt>What it does</dt><dd>'+f.what+'</dd>';
+      if(f.ux)dl+='<dt>Design choice</dt><dd>'+f.ux+'</dd>';
+      if(f.sec)dl+='<dt>Security</dt><dd>'+f.sec+'</dd>';
+      if(f.fast)dl+='<dt>Speed</dt><dd>'+f.fast+'</dd>';
+      var tryHtml=f.try?'<div class="try"><span>Try: '+f.try+'</span></div>':'';
+      card.innerHTML='<button class="head" aria-expanded="false"><div class="ttl"><h4>'+f.t+'</h4><div class="one">'+f.one+'</div></div><span class="tags">'+tagSlots(f)+'</span><span class="chev" aria-hidden="true">›</span></button><div class="body"><dl>'+dl+'</dl>'+(f.demo?'<div class="demo" data-demo="'+f.demo+'"></div>':'')+tryHtml+'</div>';
+      cards.appendChild(card);
+    });
+    host.appendChild(sec);
+  });
+  $('#navLinks').innerHTML='<a href="#tour"><span>🎬</span>Guided tour</a><a href="#run"><span>🚀</span>Run it yourself</a><a href="#phone"><span>📱</span>On your phone</a><a href="#explorer"><span>🗺️</span>All features</a>'+navHtml+'<a href="#start"><span>✅</span>First ten minutes</a><a href="#limits"><span>🧭</span>Honest limits</a>';
+  $('#empty').style.display=shown?'none':'block';
+  wire();spy();
+}
+
+function wire(){
+  document.querySelectorAll('.card .head').forEach(function(b){b.onclick=function(){var c=b.parentElement;var o=c.classList.toggle('open');b.setAttribute('aria-expanded',o);if(o)mountDemo(c)}});
+}
+function spy(){
+  var links=document.querySelectorAll('nav.side a[data-a]');
+  var obs=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){links.forEach(function(l){l.classList.toggle('on',l.dataset.a===e.target.id)})}})},{rootMargin:'-20% 0px -70% 0px'});
+  document.querySelectorAll('section.area').forEach(function(s){obs.observe(s)});
+}
+
+/* live demos */
+function mountDemo(card){
+  var d=$('.demo',card);if(!d||d.dataset.ready)return;d.dataset.ready=1;var k=d.dataset.demo;
+  var M={themecard:'theme',approvecard:'approve',searchcard:'search',videocard:'video',wordcard:'word'};
+  if(M[k]){d.style.position='relative';if(k==='approvecard')d.style.minHeight='260px';SIMS[M[k]](d);return}
+  if(k==='code'){
+    d.innerHTML='<b>Try it:</b> type any six digits.<div class="codebox" id="cb"></div><input id="ci" inputmode="numeric" maxlength="6" placeholder="123456" aria-label="Demo code" style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:20px;letter-spacing:.3em;width:200px"> <small id="cs"></small>';
+    var cb=$('#cb',d),ci=$('#ci',d),cs=$('#cs',d);
+    var draw=function(v){cb.innerHTML='';for(var i=0;i<6;i++){var s=document.createElement('span');s.textContent=v[i]||'';cb.appendChild(s)}};draw('');
+    ci.oninput=function(){var v=ci.value.replace(/\D/g,'').slice(0,6);ci.value=v;draw(v);cb.classList.remove('ok');cs.textContent='';if(v.length===6){cs.textContent='Checking…';setTimeout(function(){cb.classList.add('ok');cs.textContent='Signed in ✓ (no button needed)'},500)}};
+  }
+  if(k==='tray'){
+    d.innerHTML='<div class="tray" id="tr"><b id="tt">Ready</b><div class="bar"><i id="tb"></i></div><small id="tl"></small></div><p><button class="btn primary" id="tg">Replay upload</button> <small>Finishes, waits 3 s, fades, clears.</small></p>';
+    var tr=$('#tr',d),tt=$('#tt',d),tb=$('#tb',d),tl=$('#tl',d),tg=$('#tg',d),timers=[];
+    tg.onclick=function(){timers.forEach(clearTimeout);timers=[];tr.classList.remove('gone');tr.style.display='block';tb.style.width='0';tt.textContent='Uploading 2 files…';tl.textContent='';
+      timers.push(setTimeout(function(){tb.style.width='55%'},60),setTimeout(function(){tb.style.width='100%'},900),setTimeout(function(){tt.textContent='2/2 finished';tl.textContent='All done'},1500),setTimeout(function(){tr.classList.add('gone');tl.textContent='Fading…'},4500),setTimeout(function(){tr.style.display='none'},5200))};
+  }
+  if(k==='tokens'){
+    d.innerHTML='<div class="pills" id="pl"></div><p><button class="btn primary" id="bf">Use the folder’s link</button> <button class="btn" id="bo">Just this file</button></p><small id="pn"></small>';
+    var pl=$('#pl',d),pn=$('#pn',d);
+    var show=function(mode){var t1='k9Qx…vT2',t2='Zp3a…Lm8';pl.innerHTML=mode==='folder'?'<div class="pill">drive.example/s/<b>k9Qx…vT2</b>/notes.md</div><div class="pill">drive.example/s/<b>k9Qx…vT2</b>/budget.csv</div>':'<div class="pill">drive.example/s/<b>'+t1+'</b>/notes.md</div><div class="pill diff">drive.example/s/<b>'+t2+'</b>/budget.csv</div>';
+      pn.textContent=mode==='folder'?'Same base address, so ./budget.csv works from notes.md. Anyone with the link can open the whole folder.':'Each file has its own private address. Nothing else in the folder can be opened.'};
+    $('#bf',d).onclick=function(){show('folder')};$('#bo',d).onclick=function(){show('file')};show('folder');
+  }
+  if(k==='sizes'){
+    var mk=function(px,l){return '<div class="sz"><i style="width:'+px+'px;height:'+px+'px;font-size:'+Math.round(px*.5)+'px">★</i>'+l+'</div>'};
+    d.innerHTML='<div class="sizes">'+mk(24,'Before: 24 px')+mk(36,'Small: 36 px')+mk(42,'Now: 42 px buttons')+mk(44,'Now: 44 px tiles')+'</div><small>Roughly what a fingertip needs to hit a target without missing.</small>';
+  }
+}
+
+/* ---------- tour simulations ---------- */
+var SIMS={};
+function qs(r,s){return r.querySelector(s)}
+function fmtT(t){t=Math.max(0,Math.floor(t));return Math.floor(t/60)+':'+('0'+t%60).slice(-2)}
+function reEsc(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}
+
+SIMS.code=function(r){
+  r.insertAdjacentHTML('beforeend','<p style="margin-top:6px"><b>Type any six digits.</b> There is no button to press.</p><div class="codebox"></div><input type="text" class="ci" inputmode="numeric" maxlength="6" placeholder="123456" aria-label="Demo sign-in code" autocomplete="off" style="font-size:20px;letter-spacing:.3em;max-width:220px"> <small class="cs"></small>');
+  var cb=qs(r,'.codebox'),ci=qs(r,'.ci'),cs=qs(r,'.cs');
+  var draw=function(v){cb.innerHTML='';for(var i=0;i<6;i++){var s=document.createElement('span');s.textContent=v[i]||'';cb.appendChild(s)}};draw('');
+  ci.oninput=function(){var v=ci.value.replace(/\D/g,'').slice(0,6);ci.value=v;draw(v);cb.classList.remove('ok');cs.textContent='';if(v.length===6){cs.textContent='Checking…';setTimeout(function(){cb.classList.add('ok');cs.textContent='Signed in ✓'},450)}};
+};
+
+SIMS.browse=function(r){
+  var files=[
+    {n:'Trip plan.docx',t:'Word document',s:48,p:'Day 1: Arrive in Lisbon\nDay 2: Sintra and the coast\nDay 3: Train to Porto'},
+    {n:'Budget.csv',t:'Spreadsheet data',s:12,p:'category,amount\nFlights,420\nHotel,610\nFood,230'},
+    {n:'Logo.svg',t:'Vector drawing',s:4,p:'A vector drawing, shown as a picture. Transparent areas get a checkerboard on hover.'},
+    {n:'Notes.md',t:'Markdown',s:2,p:'# Packing\n- Passport\n- Charger\n- Sunscreen'},
+    {n:'Beach.heic',t:'Picture',s:2900,p:'A converted preview of the iPhone photo appears here. Downloads give the original.'},
+    {n:'Intro.mp4',t:'Video',s:18400,p:'A video, with speed, volume and theater controls in Quick Look.'}];
+  var sort={k:'n',d:1},fav={'Notes.md':1},sel=null;
+  r.insertAdjacentHTML('beforeend','<div class="mini"><aside></aside><div style="overflow:auto"><table><thead><tr><th data-k="n">Name</th><th data-k="t">Type</th><th data-k="s">Size</th><th></th></tr></thead><tbody></tbody></table></div><div class="peek" hidden></div></div><div class="status">Click a header to sort, a row to select, ★ to favorite. Rest on a name to peek inside.</div>');
+  var mini=qs(r,'.mini'),peek=qs(r,'.peek'),status=qs(r,'.status');
+  var size=function(s){return s>=1024?(s/1024).toFixed(1)+' MB':s+' KB'};
+  function render(){
+    peek.hidden=true;
+    var arr=files.slice().sort(function(a,b){var x=a[sort.k],y=b[sort.k];var c=typeof x==='number'?x-y:String(x).localeCompare(String(y),undefined,{numeric:true});return c*sort.d});
+    qs(r,'tbody').innerHTML=arr.map(function(f){return '<tr data-n="'+esc(f.n)+'" class="'+(sel===f.n?'sel':'')+'"><td class="nm"><span tabindex="0">'+esc(f.n)+'</span></td><td>'+f.t+'</td><td>'+size(f.s)+'</td><td><button type="button" class="star '+(fav[f.n]?'on':'')+'" aria-label="Favorite '+esc(f.n)+'" aria-pressed="'+!!fav[f.n]+'">'+(fav[f.n]?'★':'☆')+'</button></td></tr>'}).join('');
+    qs(r,'thead').querySelectorAll('th[data-k]').forEach(function(th){th.textContent=th.textContent.replace(/ [▲▼]$/,'');if(th.dataset.k===sort.k)th.textContent+=sort.d>0?' ▲':' ▼'});
+    var fl=files.filter(function(f){return fav[f.n]});
+    qs(r,'aside').innerHTML='<h6>Favorites</h6>'+(fl.length?fl.map(function(f){return '<div class="fav">★ '+esc(f.n)+'</div>'}).join(''):'<div style="color:var(--muted)">None yet</div>')+'<h6 style="margin-top:10px">Folders</h6><div>📁 Trips</div><div>📁 Work</div><div>📁 Pictures</div><div>🗑 Trash</div>';
+  }
+  mini.addEventListener('click',function(e){
+    var th=e.target.closest('th[data-k]');
+    if(th){sort=sort.k===th.dataset.k?{k:sort.k,d:-sort.d}:{k:th.dataset.k,d:1};render();return}
+    var st=e.target.closest('.star');
+    if(st){var n=st.closest('tr').dataset.n;if(fav[n])delete fav[n];else fav[n]=1;render();status.textContent=fav[n]?'Added to Favorites: it now shows at the top of the sidebar.':'Removed from Favorites (the file itself is untouched).';return}
+    var tr=e.target.closest('tbody tr');
+    if(tr){sel=sel===tr.dataset.n?null:tr.dataset.n;render();status.textContent=sel?'Selected “'+sel+'”. In the real app, Space opens Quick Look and F favorites it.':'Selection cleared.'}
+  });
+  function showPeek(sp){var f=files.filter(function(x){return x.n===sp.textContent})[0];if(!f)return;var a=sp.getBoundingClientRect(),m=mini.getBoundingClientRect();peek.innerHTML='<b>'+esc(f.n)+'</b>'+esc(f.p);peek.style.left=Math.min(a.left-m.left,m.width-220)+'px';peek.style.top=(a.bottom-m.top+4)+'px';peek.hidden=false}
+  mini.addEventListener('mouseover',function(e){var sp=e.target.closest('td.nm span');if(sp)showPeek(sp)});
+  mini.addEventListener('mouseout',function(e){if(e.target.closest('td.nm span'))peek.hidden=true});
+  mini.addEventListener('focusin',function(e){var sp=e.target.closest('td.nm span');if(sp)showPeek(sp)});
+  mini.addEventListener('focusout',function(){peek.hidden=true});
+  render();
+};
+
+SIMS.video=function(r){
+  var names=['Intro.mp4','Beach day.mp4','Demo.mp4'];
+  var st={play:false,t:0,dur:120,sp:1,i:0};
+  r.insertAdjacentHTML('beforeend','<div class="vid" tabindex="0" role="application" aria-label="Demo video. Space plays or pauses. Arrow keys skip."><div class="big">▶</div><span class="tm"></span><div class="flash"></div><div class="bar2"><i></i></div></div><div class="ctl"><button type="button" class="chip pp">Play</button><span class="hint">Speed</span>'+[0.5,1,1.5,2].map(function(s){return '<button type="button" class="chip sp'+(s===1?' on':'')+'" data-s="'+s+'">'+s+'×</button>'}).join('')+'<span class="hint">🔊</span><input type="range" min="0" max="100" value="80" aria-label="Volume"><span class="hint vl">80%</span></div><div class="status" aria-live="polite">Click the video, then press Space, → and ←. Try them while playing and while paused.</div>');
+  var vid=qs(r,'.vid'),big=qs(r,'.big'),tm=qs(r,'.tm'),fl=qs(r,'.flash'),bar=qs(r,'.bar2 i'),pp=qs(r,'.pp'),status=qs(r,'.status'),ft;
+  function draw(){big.textContent=st.play?'❚❚':'▶';vid.classList.toggle('playing',st.play);pp.textContent=st.play?'Pause':'Play';tm.textContent=fmtT(st.t)+' / '+fmtT(st.dur)+'  ·  '+names[st.i];bar.style.width=(st.t/st.dur*100)+'%'}
+  function flash(m){fl.textContent=m;fl.classList.add('on');clearTimeout(ft);ft=setTimeout(function(){fl.classList.remove('on')},900)}
+  function toggle(){st.play=!st.play;if(st.t>=st.dur)st.t=0;draw();flash(st.play?'Playing':'Paused')}
+  setInterval(function(){if(!r.isConnected||!st.play)return;st.t=Math.min(st.dur,st.t+0.2*st.sp);if(st.t>=st.dur)st.play=false;draw()},200);
+  vid.addEventListener('click',toggle);
+  pp.onclick=function(){toggle();vid.focus()};
+  r.querySelectorAll('.sp').forEach(function(b){b.onclick=function(){st.sp=+b.dataset.s;r.querySelectorAll('.sp').forEach(function(x){x.classList.toggle('on',x===b)});flash(st.sp+'×')}});
+  qs(r,'input[type=range]').oninput=function(){qs(r,'.vl').textContent=this.value+'%'};
+  vid.addEventListener('keydown',function(e){
+    var k=e.key;
+    if(k===' '||k==='k'||k==='K'){e.preventDefault();toggle();status.textContent=st.play?'Space plays and pauses the video.':'Paused. Now the arrow keys change files.';return}
+    if(k==='ArrowRight'||k==='ArrowLeft'){
+      e.preventDefault();var fwd=k==='ArrowRight';
+      if(st.play){st.t=Math.max(0,Math.min(st.dur,st.t+(fwd?10:-5)));draw();flash(fwd?'+10 s':'−5 s');status.textContent='Playing, so the arrow skips inside the video ('+(fwd?'forward 10 s':'back 5 s')+').'}
+      else{st.i=(st.i+(fwd?1:names.length-1))%names.length;st.t=0;draw();status.textContent='Paused, so the arrow moves to the '+(fwd?'next':'previous')+' file: '+names[st.i]+'.'}
+    }
+  });
+  draw();
+};
+
+SIMS.search=function(r){
+  var docs=[
+    {n:'Budget.csv',d:'Reports',b:'category,amount\nFlights,420\nHotel,610\nInvoice 1042,230\nFood,180'},
+    {n:'Trip plan.docx',d:'Trips',b:'Day 1 arrive in Lisbon. Day 2 Sintra and the coast. Book the hotel before Friday.'},
+    {n:'Hotel receipt.pdf',d:'Trips',b:'Receipt for three nights at the hotel in Lisbon, total 610.'},
+    {n:'Notes.md',d:'Home',b:'Packing list: passport, charger, sunscreen. Remember to email the hotel.'},
+    {n:'Logo.svg',d:'Brand',b:'A blue folder logo.'}];
+  var syn={invoice:['receipt','bill'],bill:['invoice','receipt'],receipt:['invoice','bill'],stay:['hotel'],lodging:['hotel']};
+  r.insertAdjacentHTML('beforeend','<input type="search" class="q" value="hotel" aria-label="Demo search" placeholder="Try: hotel, invoice, lisbon"><div class="res"></div><div class="bigpeek" aria-live="polite">Rest the pointer on a result’s text for a bigger preview.</div><div class="status"></div>');
+  var q=qs(r,'.q'),res=qs(r,'.res'),bp=qs(r,'.bigpeek'),status=qs(r,'.status');
+  function mark(text,term){return esc(text).replace(new RegExp('('+reEsc(esc(term))+')','gi'),'<mark>$1</mark>')}
+  function find(){
+    var t=q.value.trim().toLowerCase();if(!t)return [];
+    var terms=[t].concat(syn[t]||[]);var out=[];
+    docs.forEach(function(d,i){
+      if(d.n.toLowerCase().indexOf(t)>-1){out.push({i:i,why:'Name',term:t});return}
+      if(d.b.toLowerCase().indexOf(t)>-1){out.push({i:i,why:'Found inside',term:t});return}
+      for(var j=1;j<terms.length;j++){if(d.b.toLowerCase().indexOf(terms[j])>-1||d.n.toLowerCase().indexOf(terms[j])>-1){out.push({i:i,why:'Similar meaning',term:terms[j]});return}}
+    });
+    return out;
+  }
+  function draw(){
+    var hits=find();
+    res.innerHTML=hits.length?hits.map(function(h){var d=docs[h.i],at=d.b.toLowerCase().indexOf(h.term),sn=d.b.replace(/\s+/g,' ');var s=at>-1?Math.max(0,at-18):0;return '<div class="hit" data-i="'+h.i+'" data-t="'+esc(h.term)+'"><div class="main" style="flex:1;min-width:0"><b>'+mark(d.n,h.term)+'</b> <span class="why">'+h.why+'</span><div class="sn">📁 '+d.d+' · '+(s?'…':'')+mark(sn.slice(s,s+80),h.term)+'</div></div><button type="button" class="more" aria-label="Options for '+esc(d.n)+'">⋯</button></div>'}).join(''):'<div class="hint">No matches. Try “hotel”, “invoice” or “lisbon”.</div>';
+    bp.textContent='Rest the pointer on a result’s text for a bigger preview.';
+  }
+  q.oninput=draw;
+  res.addEventListener('mouseover',function(e){
+    var hit=e.target.closest('.hit');if(!hit||e.target.closest('.more,.menu'))return;
+    var d=docs[+hit.dataset.i];bp.innerHTML='<b>'+esc(d.n)+'</b>\n'+mark(d.b,hit.dataset.t);
+    var m=bp.querySelector('mark');if(m)bp.scrollTop=0;
+  });
+  res.addEventListener('click',function(e){
+    var more=e.target.closest('.more'),act=e.target.closest('.menu button');
+    var old=res.querySelector('.menu');
+    if(act){var n=docs[+act.closest('.hit').dataset.i];status.textContent=act.textContent==='Go to folder'?'Would jump to the “'+n.d+'” folder with '+n.n+' selected.':'“'+act.textContent+'” on '+n.n+'. The real menu does exactly this.';if(old)old.remove();return}
+    if(old)old.remove();
+    if(more){var h=more.closest('.hit');var m=document.createElement('div');m.className='menu';m.innerHTML=['Quick Look','Favorite','Share','Rename','Move','Go to folder'].map(function(x){return '<button type="button">'+x+'</button>'}).join('');h.appendChild(m)}
+  });
+  draw();
+};
+
+SIMS.word=function(r){
+  var orig='<h5>Trip plan</h5><p>Day 1: arrive in <b>Lisbon</b>.</p><ul><li>Book the hotel</li><li>Buy train tickets</li></ul>';
+  var edits=[];
+  r.insertAdjacentHTML('beforeend','<div class="tb" role="toolbar" aria-label="Formatting"><button type="button" data-c="bold" aria-label="Bold"><b>B</b></button><button type="button" data-c="italic" aria-label="Italic"><i>I</i></button><button type="button" data-c="underline" aria-label="Underline"><u>U</u></button><button type="button" data-c="insertUnorderedList" aria-label="Bulleted list">•</button><button type="button" class="chip sv">Save</button><button type="button" class="chip rv">Revert</button></div><div class="ed" contenteditable="true" role="textbox" aria-label="Demo document" aria-multiline="true"></div><ul class="vers"></ul><div class="status"></div>');
+  var ed=qs(r,'.ed'),vers=qs(r,'.vers'),status=qs(r,'.status');
+  ed.innerHTML=orig;
+  function list(){vers.innerHTML=edits.slice().reverse().map(function(e){return '<li><b>Edited</b> · '+e+'</li>'}).join('')+'<li><b>Original upload</b> · always kept</li>'}
+  r.querySelectorAll('.tb [data-c]').forEach(function(b){b.onmousedown=function(e){e.preventDefault()};b.onclick=function(){ed.focus();document.execCommand(b.dataset.c)}});
+  qs(r,'.sv').onclick=function(){edits.push(new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}));if(edits.length>10)edits.shift();list();status.textContent='Saved as a .docx. The version before it is kept in History.'};
+  qs(r,'.rv').onclick=function(){ed.innerHTML=orig;status.textContent='Reverted to the last saved text.'};
+  status.textContent='Select some text and try B, I, U, or type anywhere, then Save.';
+  list();
+};
+
+SIMS.share=function(r){
+  var life=['1 hour','1 day','7 days','30 days','Never'],st={l:2,m:'folder'};
+  r.insertAdjacentHTML('beforeend','<div class="seg" role="group" aria-label="Link type"><button type="button" data-m="folder" class="on">Folder link</button><button type="button" data-m="file">Just this file</button></div><div class="pills"><div class="pill url"></div></div><div class="ctl"><span class="hint">Lasts</span>'+life.map(function(x,i){return '<button type="button" class="chip lf'+(i===2?' on':'')+'" data-i="'+i+'">'+x+'</button>'}).join('')+'</div><div class="qrbox"><canvas width="25" height="25" aria-label="Example QR code"></canvas><div style="flex:1;min-width:180px"><div class="sum"></div><div class="hint" style="margin-top:6px">The picture is illustrative. It is not a scannable code.</div></div></div>');
+  var url=qs(r,'.url'),sum=qs(r,'.sum');
+  function qr(c,seed){var x=c.getContext('2d'),n=25,h=seed;x.fillStyle='#fff';x.fillRect(0,0,n,n);x.fillStyle='#111';
+    var rnd=function(){h=(h*1664525+1013904223)>>>0;return h/4294967296};
+    var finder=function(ox,oy){for(var i=0;i<7;i++)for(var j=0;j<7;j++){var edge=i===0||j===0||i===6||j===6,core=i>=2&&i<=4&&j>=2&&j<=4;if(edge||core)x.fillRect(ox+i,oy+j,1,1)}};
+    for(var i=0;i<n;i++)for(var j=0;j<n;j++){var inF=(i<8&&j<8)||(i>16&&j<8)||(i<8&&j>16);if(!inF&&rnd()>.52)x.fillRect(i,j,1,1)}
+    finder(0,0);finder(18,0);finder(0,18)}
+  function draw(){
+    url.innerHTML=st.m==='folder'?'drive.example.com/s/<b>k9QxvT2</b>/budget.csv':'drive.example.com/s/<b>Zp3aLm8</b>/budget.csv';
+    sum.innerHTML=(st.m==='folder'?'<b>Anyone with this link can open the whole “Reports” folder.</b> Every file in it shares the same base address, so <code>./notes.md</code> works from a page inside.':'<b>Anyone with this link can open this one file.</b> Nothing else in the folder is reachable.')+' It switches off '+(st.l===4?'only when you turn it off':'in '+life[st.l])+'.';
+    qr(qs(r,'canvas'),st.m==='folder'?7:99);
+  }
+  r.querySelectorAll('[data-m]').forEach(function(b){b.onclick=function(){st.m=b.dataset.m;r.querySelectorAll('[data-m]').forEach(function(x){x.classList.toggle('on',x===b)});draw()}});
+  r.querySelectorAll('.lf').forEach(function(b){b.onclick=function(){st.l=+b.dataset.i;r.querySelectorAll('.lf').forEach(function(x){x.classList.toggle('on',x===b)});draw()}});
+  draw();
+};
+
+SIMS.approve=function(r){
+  r.style.position='relative';
+  var pool=[['Beach-photo.jpg','Sam'],['Menu.pdf','Priya'],['Team.png','Alex'],['Notes.docx','Jordan']],n=0,pend=[],open=false;
+  r.insertAdjacentHTML('beforeend','<div class="ctl" style="margin-top:0"><button type="button" class="btn primary go">Pretend someone uploads a file</button><button type="button" class="mailbtn" aria-label="Approvals inbox">✉<b hidden>0</b></button></div><div class="inbox" hidden></div><div class="status" aria-live="polite">Press the button, then Approve or Deny in the pop-up (or open the mail icon).</div><div class="toasts"></div>');
+  var go=qs(r,'.go'),mail=qs(r,'.mailbtn'),badge=qs(r,'.mailbtn b'),inbox=qs(r,'.inbox'),toasts=qs(r,'.toasts'),status=qs(r,'.status');
+  function sync(){badge.textContent=pend.length;badge.hidden=!pend.length;
+    inbox.hidden=!open;inbox.innerHTML=pend.length?pend.map(function(p){return '<div data-id="'+p.id+'"><span style="flex:1">📄 <b>'+esc(p.f)+'</b> from '+p.w+'</span><button type="button" class="btn ap">Approve</button><button type="button" class="btn dn">Deny</button></div>'}).join(''):'<div><span class="hint">Nothing waiting.</span></div>'}
+  function decide(id,ok){var p=pend.filter(function(x){return x.id===id})[0];if(!p)return;pend=pend.filter(function(x){return x!==p});var t=toasts.querySelector('[data-id="'+id+'"]');if(t)t.remove();status.textContent=ok?'Approved: '+p.f+' is now in the folder.':'Denied: '+p.f+' was deleted for good.';sync()}
+  go.onclick=function(){var d=pool[n++%pool.length],p={id:n,f:d[0],w:d[1]};pend.push(p);
+    var t=document.createElement('div');t.className='toast';t.dataset.id=p.id;t.innerHTML='<b>'+esc(p.w)+'</b> sent <b>'+esc(p.f)+'</b><div class="row"><button type="button" class="btn primary ap">Approve</button><button type="button" class="btn dn">Deny</button></div>';toasts.appendChild(t);
+    setTimeout(function(){if(t.parentNode)t.remove()},10000);sync();status.textContent='A pop-up appeared and the mail badge went up.'};
+  mail.onclick=function(){open=!open;sync()};
+  r.addEventListener('click',function(e){var b=e.target.closest('.ap,.dn');if(!b)return;var host=b.closest('[data-id]');decide(+host.dataset.id,b.classList.contains('ap'))});
+  sync();
+};
+
+SIMS.theme=function(r){
+  var mq=window.matchMedia('(prefers-color-scheme: dark)'),mode='auto';
+  r.insertAdjacentHTML('beforeend','<div class="seg" role="group" aria-label="Theme"><button type="button" data-m="auto" class="on">◐ Auto</button><button type="button" data-m="light">☀ Light</button><button type="button" data-m="dark">☾ Dark</button></div><div class="themed"><b>Trips</b><div class="row2">📄 <span>Trip plan.docx</span> <small style="margin-left:auto">48 KB</small></div><div class="row2">📊 <span>Budget.csv</span> <small style="margin-left:auto">12 KB</small></div><small class="why" style="display:block;margin-top:10px"></small></div>');
+  var card=qs(r,'.themed'),why=qs(r,'.why');
+  function apply(){var t=mode==='auto'?(mq.matches?'dark':'light'):mode;card.dataset.t=t;why.textContent=mode==='auto'?'Auto: your device is in '+t+' mode right now, so Files matches it.':'You picked '+t+'. Files remembers it on this device.'}
+  r.querySelectorAll('[data-m]').forEach(function(b){b.onclick=function(){mode=b.dataset.m;r.querySelectorAll('[data-m]').forEach(function(x){x.classList.toggle('on',x===b)});apply()}});
+  if(mq.addEventListener)mq.addEventListener('change',apply);
+  apply();
+};
+
+document.querySelectorAll('[data-sim]').forEach(function(el){if(SIMS[el.dataset.sim])SIMS[el.dataset.sim](el)});
+
+/* run-it tabs, copy buttons, address helper */
+function addCopy(pre){
+  var txt=pre.textContent;pre.textContent='';
+  var b=document.createElement('button');b.type='button';b.className='btn';b.textContent='Copy';
+  var s=document.createElement('span');s.textContent=txt;pre.appendChild(b);pre.appendChild(s);
+  b.onclick=function(){var t=s.textContent;var ok=function(){b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},1800)};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){b.textContent='Select + copy'});else b.textContent='Select + copy'};
+  return s;
+}
+(function(){
+  var envOut=$('#envout'),ipin=$('#ipin');
+  var setEnv=function(){var ip=ipin.value.trim();var ok=/^(\d{1,3}\.){3}\d{1,3}$/.test(ip);envText.textContent=ok?'ADMIN_ORIGIN=http://files.'+ip+'.nip.io:8080\nCONTENT_ORIGIN=http://drive.'+ip+'.nip.io:8080':'Type an address like 192.168.1.20'};
+  envOut.textContent='x';var envText=addCopy(envOut);
+  ipin.addEventListener('input',setEnv);setEnv();
+  document.querySelectorAll('pre.cmd').forEach(function(p){if(p!==envOut)addCopy(p)});
+  document.querySelectorAll('#runTabs .chip').forEach(function(b){b.onclick=function(){document.querySelectorAll('#runTabs .chip').forEach(function(x){x.classList.toggle('on',x===b)});document.querySelectorAll('#run .pane').forEach(function(p){p.classList.toggle('on',p.id===b.dataset.p)})}});
+})();
+
+/* screenshot lightbox */
+(function(){
+  var lb=$('#lb'),im=$('img',lb);
+  var close=function(){lb.classList.remove('on');lb.setAttribute('aria-hidden','true')};
+  document.addEventListener('click',function(e){var s=e.target.closest&&e.target.closest('img.shot');if(s){im.src=s.src;im.alt=s.alt;lb.classList.add('on');lb.setAttribute('aria-hidden','false');return}if(lb.classList.contains('on'))close()});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')close()});
+})();
+
+/* controls */
+$('#q').addEventListener('input',function(e){query=e.target.value.trim().toLowerCase();render()});
+document.querySelectorAll('.chip[data-f]').forEach(function(c){c.onclick=function(){filter=c.dataset.f;document.querySelectorAll('.chip[data-f]').forEach(function(x){x.classList.toggle('on',x===c)});render()}});
+var allOpen=false;$('#toggleAll').onclick=function(){allOpen=!allOpen;this.textContent=allOpen?'Close all':'Open all';document.querySelectorAll('.card').forEach(function(c){c.classList.toggle('open',allOpen);c.querySelector('.head').setAttribute('aria-expanded',allOpen);if(allOpen)mountDemo(c)})};
+$('#stats').innerHTML=[[F.length,'features'],[8,'tour stops'],[F.filter(function(f){return f.tags.indexOf('ask')>-1}).length,'from your wish list'],[F.filter(function(f){return f.sec||f.tags.indexOf('sec')>-1}).length,'security protections'],[93,'automated checks']].map(function(s){return '<div class="stat"><b>'+s[0]+'</b><span>'+s[1]+'</span></div>'}).join('');
+render();
+var cr=$('#copyRecipe');if(cr)cr.onclick=function(){var t=$('#recipe').innerText;var done=function(){cr.textContent='Copied ✓';setTimeout(function(){cr.textContent='Copy all instructions'},2000)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){cr.textContent='Select the text and copy it by hand'})}else{cr.textContent='Select the text and copy it by hand'}};
+</script>
+<noscript><p style="padding:24px">This guide needs JavaScript to show the feature cards and simulations.</p></noscript>
+</body>
+</html>

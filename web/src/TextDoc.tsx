@@ -23,6 +23,8 @@ interface Props {
   path: string;
   name: string;
   isMarkdown: boolean;
+  /** A Word document: edited in the formatted editor and saved back as .docx. */
+  isWord?: boolean;
   onDirty: (dirty: boolean) => void;
   onSaved: () => void;
   onHistory: () => void;
@@ -32,8 +34,9 @@ interface Props {
 
 type Mode = 'rich' | 'source';
 
-export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, name, isMarkdown, onDirty, onSaved, onHistory, fallback }, ref) {
+export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, name, isMarkdown, isWord = false, onDirty, onSaved, onHistory, fallback }, ref) {
   const [doc, setDoc] = useState<Loaded | null>(null);
+  const [pictures, setPictures] = useState(0);
   const [unavailable, setUnavailable] = useState('');
   const [loadError, setLoadError] = useState('');
   const [disk, setDisk] = useState('');
@@ -68,23 +71,30 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
   const load = useCallback(async () => {
     setLoadError('');
     try {
-      const d = await api<Loaded>('GET', `/api/text?path=${encodeURIComponent(path)}`);
+      let d: Loaded;
+      if (isWord) {
+        const w = await api<{ html: string; pictures: number; rev: string; size: number; mtime: number }>('GET', `/api/docx?path=${encodeURIComponent(path)}`);
+        d = { text: w.html, rev: w.rev, size: w.size, mtime: w.mtime };
+        setPictures(w.pictures);
+      } else {
+        d = await api<Loaded>('GET', `/api/text?path=${encodeURIComponent(path)}`);
+      }
       rev.current = d.rev;
       setDoc(d);
       setDisk(d.text);
       setDraft(d.text);
       setBaseline(d.text);
       const risk = isMarkdown ? richEditRisk(d.text) : null;
-      setMode(isMarkdown && !risk ? 'rich' : 'source');
+      setMode(isWord || (isMarkdown && !risk) ? 'rich' : 'source');
       setModeNote(risk ? `Opened as plain Markdown because ${risk}. The formatted editor would rewrite parts of it.` : '');
       setEditorKey((k) => k + 1);
       setConflict(false);
       setError('');
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 413 || err.status === 415)) setUnavailable(err.message);
+      if (err instanceof ApiError && (err.status === 413 || err.status === 415 || err.status === 422)) setUnavailable(err.message);
       else setLoadError((err as Error).message);
     }
-  }, [path, isMarkdown]);
+  }, [path, isMarkdown, isWord]);
 
   useEffect(() => {
     void load();
@@ -97,7 +107,9 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
       setSaving(true);
       setError('');
       try {
-        const out = await api<{ rev: string; size: number; mtime: number; changed: boolean }>('PUT', '/api/text', { path, text, rev: rev.current, force });
+        const out = isWord
+          ? await api<{ rev: string; size: number; mtime: number; changed: boolean }>('PUT', '/api/docx', { path, doc: JSON.parse(text), rev: rev.current, force })
+          : await api<{ rev: string; size: number; mtime: number; changed: boolean }>('PUT', '/api/text', { path, text, rev: rev.current, force });
         rev.current = out.rev;
         setDisk(text);
         setBaseline(text);
@@ -114,12 +126,16 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
         setSaving(false);
       }
     },
-    [path, onSaved],
+    [path, onSaved, isWord],
   );
 
   useImperativeHandle(ref, () => ({ save: () => save() }), [save]);
 
   const revert = () => {
+    if (isWord) {
+      void load();
+      return;
+    }
     setDraft(disk);
     setBaseline(disk);
     setEditorKey((k) => k + 1);
@@ -204,6 +220,12 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
         )}
       </div>
       {modeNote && mode === 'source' && <div className="note-bar">{modeNote}</div>}
+      {isWord && (
+        <div className="note-bar">
+          Simple Word editor: headings, bold, italic, underline, lists, links and tables are kept.
+          {pictures > 0 ? ` ${pictures} picture${pictures === 1 ? ' is' : 's are'} not shown and will be dropped when you save.` : ''} Headers, footers and fancy layout are dropped too. The original stays in History.
+        </div>
+      )}
       {conflict && (
         <div className="note-bar warn" role="alert">
           <span>This file was changed somewhere else after you opened it. Your edits have not been saved.</span>
@@ -225,6 +247,7 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
               key={`rich-${editorKey}`}
               ref={editor}
               value={draft}
+              word={isWord}
               label={`Editing ${name}`}
               onChange={onRichChange}
               onState={setState}

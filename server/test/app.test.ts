@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
+import { docToDocx } from '../src/docx.js';
 import { totp } from '../src/totp.js';
 
 const ADMIN = 'files.test';
@@ -466,6 +467,59 @@ describe('editing text files', () => {
   });
 });
 
+describe('editing Word documents', () => {
+  const text = (t: string, marks?: { type: string }[]) => ({ type: 'text', text: t, ...(marks ? { marks } : {}) });
+  const para = (...c: object[]) => ({ type: 'paragraph', content: c });
+  const doc = (...c: object[]) => ({ type: 'doc', content: c });
+  const save = (rev: string, d: object, force?: boolean) => admin('PUT', '/api/docx', { path: 'memo.docx', doc: d, rev, force });
+
+  it('opens, edits and saves a .docx, keeping the original as a version', async () => {
+    await enroll();
+    const original = await docToDocx(doc({ type: 'heading', attrs: { level: 1 }, content: [text('Trip plan')] }, para(text('Pack '), text('light', [{ type: 'bold' }]))));
+    await uploadAdmin('', 'memo.docx', original);
+
+    const opened = (await admin('GET', '/api/docx?path=memo.docx')).json();
+    expect(opened.html).toContain('<h1>Trip plan</h1>');
+    expect(opened.html).toContain('<strong>light</strong>');
+
+    const next = doc(
+      { type: 'heading', attrs: { level: 2 }, content: [text('Packing')] },
+      { type: 'bulletList', content: [{ type: 'listItem', content: [para(text('Socks', [{ type: 'italic' }]))] }, { type: 'listItem', content: [para(text('Charger'))] }] },
+      { type: 'orderedList', content: [{ type: 'listItem', content: [para(text('Leave early'))] }] },
+      { type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableHeader', content: [para(text('Day'))] }, { type: 'tableCell', content: [para(text('Mon'))] }] }] },
+    );
+    const saved = await save(opened.rev, next);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().changed).toBe(true);
+
+    const again = (await admin('GET', '/api/docx?path=memo.docx')).json();
+    expect(again.html).toContain('<h2>Packing</h2>');
+    expect(again.html).toContain('<em>Socks</em>');
+    expect(again.html).toMatch(/<ol>.*Leave early/s);
+    expect(again.html).toContain('<table>');
+
+    const versions = (await admin('GET', '/api/versions?path=memo.docx')).json();
+    expect(versions.versions.map((v: { reason: string }) => v.reason)).toEqual(['edit']);
+    const kept = await admin('GET', `/api/versions/download?path=memo.docx&id=${versions.versions[0].id}`);
+    expect(Buffer.from(kept.rawPayload).equals(original)).toBe(true);
+
+    expect((await save(opened.rev, next)).statusCode).toBe(409);
+    expect((await admin('GET', '/api/docx?path=page.html')).statusCode).toBeGreaterThanOrEqual(400);
+  });
+
+  it('refuses files that are not Word documents and finds words inside them', async () => {
+    await enroll();
+    await uploadAdmin('', 'notes.txt', Buffer.from('plain'));
+    expect((await admin('GET', '/api/docx?path=notes.txt')).statusCode).toBe(415);
+    await uploadAdmin('', 'broken.docx', Buffer.from('not really a zip'));
+    expect((await admin('GET', '/api/docx?path=broken.docx')).statusCode).toBe(422);
+
+    await uploadAdmin('', 'budget.docx', await docToDocx(doc(para(text('Quarterly zanzibar forecast')))));
+    const found = (await admin('GET', '/api/search?q=zanzibar')).json();
+    expect(found.hits.map((h: { name: string }) => h.name)).toContain('budget.docx');
+  });
+});
+
 describe('looking inside and getting things out', () => {
   it('previews text and folders, serves only safe pictures, and zips selections', async () => {
     await enroll();
@@ -616,6 +670,14 @@ describe('search', () => {
     expect((await find('tomato', '&path=Recipes')).hits).toHaveLength(1);
     expect((await find('basil', '&type=image')).hits).toHaveLength(0);
     expect((await admin('GET', '/api/search?q=x&type=bogus')).statusCode).toBe(400);
+  });
+
+  it('flags starred files and folders in the results', async () => {
+    await seed();
+    await admin('POST', '/api/favorites', { path: 'Recipes/soup.txt', favorite: true });
+    const hit = (await find('soup')).hits.find((h: { path: string }) => h.path === 'Recipes/soup.txt');
+    expect(hit.favorite).toBe(true);
+    expect((await find('choc')).hits[0].favorite).toBe(false);
   });
 
   it('understands everyday synonyms in smart mode but not in exact mode', async () => {

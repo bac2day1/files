@@ -32,6 +32,7 @@ const TYPES: Record<string, TypeInfo> = {
   mp4: { kind: 'video', label: 'MP4 video', color: '#3b82f6' },
   webm: { kind: 'video', label: 'WebM video', color: '#3b82f6' },
   pdf: { kind: 'pdf', label: 'PDF document', color: '#e5484d' },
+  docx: { kind: 'text', label: 'Word document', color: '#2b6cd4' },
 };
 
 export const FOLDER_TYPE: TypeInfo = { kind: 'folder', label: 'Folder', color: '#f5b83d' };

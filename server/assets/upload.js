@@ -95,11 +95,14 @@
     var fill = document.createElement('i');
     bar.appendChild(fill);
     row.append(top, bar);
-    list.appendChild(row);
+    list.prepend(row);
+    // Newest activity first: a row moves to the top when it starts, finishes or fails.
+    function bump() { if (list.firstChild !== row) list.prepend(row); }
     return {
+      start: function () { bump(); fill.style.width = '0%'; state.textContent = 'Uploading…'; },
       set: function (f, text) { fill.style.width = f * 100 + '%'; state.textContent = text; },
-      done: function () { row.classList.add('done'); fill.style.width = '100%'; state.textContent = 'Done'; },
-      fail: function (m) { row.classList.add('err'); state.textContent = m; }
+      done: function () { bump(); row.classList.add('done'); fill.style.width = '100%'; state.textContent = 'Done'; },
+      fail: function (m) { bump(); row.classList.add('err'); state.textContent = m; }
     };
   }
 
@@ -113,7 +116,7 @@
       var ui = makeRow(file.name);
       pending++;
       queue = queue.then(function () {
-        ui.set(0, 'Uploading…');
+        ui.start();
         return uploadOne(file, ui).then(ui.done, function (e) { failed++; ui.fail(e.message); }).then(function () {
           if (--pending === 0 && failed === 0) thanks.hidden = false;
           if (pending === 0) failed = 0;
