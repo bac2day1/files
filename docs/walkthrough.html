@@ -186,6 +186,12 @@ pre.cmd button{position:sticky;float:right;top:0;margin:-6px -6px 0 8px;min-heig
 .phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;align-items:start}
 .os{padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}
 .os h4{margin:0 0 6px}.os ol{margin:6px 0;padding-left:20px;color:var(--muted)}.os li{margin:4px 0}
+#toTop{position:fixed;right:22px;bottom:22px;z-index:40;width:52px;height:52px;border-radius:50%;border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent);color:#06121f;display:grid;place-items:center;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s,filter .15s}
+#toTop.on{opacity:1;transform:none;pointer-events:auto}
+#toTop:hover{filter:brightness(1.1);transform:translateY(-2px)}
+#toTop:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+#toTop svg{width:24px;height:24px}
+@media(max-width:900px){#toTop{right:14px;bottom:14px}}
 #lb{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:none;place-items:center;padding:20px;cursor:zoom-out}
 #lb.on{display:grid}#lb img{max-width:100%;max-height:100%;border-radius:12px}
 .kbd{font:12px ui-monospace,Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px;background:var(--panel)}
@@ -869,6 +875,14 @@ var allOpen=false;$('#toggleAll').onclick=function(){allOpen=!allOpen;this.textC
 $('#stats').innerHTML=[[F.length,'features'],[8,'tour stops'],[F.filter(function(f){return f.tags.indexOf('ask')>-1}).length,'from your wish list'],[F.filter(function(f){return f.sec||f.tags.indexOf('sec')>-1}).length,'security protections'],[93,'automated checks']].map(function(s){return '<div class="stat"><b>'+s[0]+'</b><span>'+s[1]+'</span></div>'}).join('');
 render();
 var cr=$('#copyRecipe');if(cr)cr.onclick=function(){var t=$('#recipe').innerText;var done=function(){cr.textContent='Copied ✓';setTimeout(function(){cr.textContent='Copy all instructions'},2000)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){cr.textContent='Select the text and copy it by hand'})}else{cr.textContent='Select the text and copy it by hand'}};
+</script>
+<button id="toTop" type="button" aria-label="Back to top" title="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+<script>
+(function(){var b=document.getElementById('toTop');
+var upd=function(){b.classList.toggle('on',window.scrollY>500)};
+window.addEventListener('scroll',upd,{passive:true});upd();
+b.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smooth'});b.blur()});
+})();
 </script>
 <noscript><p style="padding:24px">This guide needs JavaScript to show the feature cards and simulations.</p></noscript>
 </body>
