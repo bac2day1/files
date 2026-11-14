@@ -125,10 +125,10 @@ input:focus, select:focus { border-color: var(--accent); }
 
 /* file layout */
 .files-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
-.sidebar { position: sticky; top: 74px; max-height: calc(100vh - 96px); overflow: auto; padding-right: 4px; }
+.sidebar { position: sticky; top: 74px; max-height: calc(100vh - 96px); overflow-x: hidden; overflow-y: auto; padding-right: 4px; }
 .side-toggle, .side-scrim { display: none; }
-.tree { display: grid; gap: 2px; }
-.tnode { display: flex; align-items: center; border-radius: 10px; min-height: 38px; }
+.tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.tnode { display: flex; align-items: center; border-radius: 10px; min-height: 38px; min-width: 0; }
 .tnode:hover { background: var(--panel2); }
 .tnode.on { background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
 .tnode.over { background: color-mix(in srgb, var(--accent) 28%, transparent); outline: 2px dashed var(--accent); }
@@ -451,12 +451,12 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .favpanel-head .caret svg { color: inherit; }
 .favpanel-head .caret.open { transform: rotate(90deg); }
 .favpanel-head .count { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 500; }
-.favpanel-body { display: grid; gap: 2px; margin-top: 2px; }
+.favpanel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-top: 2px; }
 .favpanel-empty { padding: 4px 10px; margin: 0; }
-.favrow { display: flex; align-items: center; border-radius: 10px; }
+.favrow { display: flex; align-items: center; border-radius: 10px; min-width: 0; }
 .favrow:hover { background: var(--panel2); }
 .favrow-open { flex: 1; min-width: 0; justify-content: flex-start; gap: 8px; padding: 6px 8px; text-align: left; }
-.favrow-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.favrow-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .favrow-x { min-width: 30px; min-height: 30px; padding: 4px; opacity: 0; }
 .favrow:hover .favrow-x, .favrow-x:focus-visible { opacity: 0.8; }
 
