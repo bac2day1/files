@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { formatSize, formatWhen, type Peek, type SearchHit } from './api';
+import { formatAgo, formatSize, type Peek, type SearchHit } from './api';
 import { matches, NO_HOVER } from './device';
 import { excerptAround, needlesFor } from './excerpt';
 import { isRasterName, isSvgName } from './fileTypes';
@@ -94,7 +94,7 @@ function HitCard({ target, query }: { target: Target; query: string }) {
         <div>
           <strong>{hit.name}</strong>
           <div className="muted tiny">
-            {peek ? `${formatSize(peek.size)} · ${formatWhen(peek.mtime)}${note ? ` · ${note}` : ''}` : failed ? 'No preview' : 'Loading…'}
+            {peek ? `${formatSize(peek.size)} · ${formatAgo(peek.mtime)}${note ? ` · ${note}` : ''}` : failed ? 'No preview' : 'Loading…'}
           </div>
         </div>
       </div>

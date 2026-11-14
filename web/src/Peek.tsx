@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react';
-import { api, formatSize, formatWhen, type Peek } from './api';
+import { api, formatAgo, formatSize, type Peek } from './api';
 import { matches, NO_HOVER } from './device';
 import { extOf, isRasterName, isSvgName, isVideoName, typeOf } from './fileTypes';
 import { HistoryModal } from './HistoryModal';
@@ -109,7 +109,7 @@ function PeekCard({ target }: { target: Target }) {
         <div>
           <strong>{target.name}</strong>
           <div className="muted tiny">
-            {peek ? `${typeOf(target.name, target.isDir).label}${target.isDir ? '' : ` · ${formatSize(peek.size)}`} · ${formatWhen(peek.mtime)}` : failed ? 'No preview' : 'Loading…'}
+            {peek ? `${typeOf(target.name, target.isDir).label}${target.isDir ? '' : ` · ${formatSize(peek.size)}`} · ${formatAgo(peek.mtime)}` : failed ? 'No preview' : 'Loading…'}
           </div>
         </div>
       </div>

@@ -68,7 +68,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
   const [pageDrag, setPageDrag] = useState(false);
   const [treeVersion, setTreeVersion] = useState(0);
   const [look, setLook] = useState<{ items: LookItem[]; index: number } | null>(null);
-  const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number; ctx?: boolean; names?: string[] } | null>(null);
   const [sideOpen, setSideOpen] = useState(false);
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ files: File[]; names: string[]; dir: string } | null>(null);
@@ -329,6 +329,19 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
     setAnchor(name);
   };
 
+  const openContextMenu = (ev: ReactMouseEvent, e: Entry) => {
+    if (touch) return;
+    ev.preventDefault();
+    peek.hide();
+    let names = [e.name];
+    if (selected.has(e.name)) names = [...selected];
+    else {
+      setSelected(new Set([e.name]));
+      setAnchor(e.name);
+    }
+    setMenu({ entry: e, x: ev.clientX, y: ev.clientY, ctx: true, names });
+  };
+
   const toggleCheck = (name: string) => {
     setSelected((s) => {
       const n = new Set(s);
@@ -586,6 +599,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                   else openEntry(e);
                 }}
                 onDoubleClick={() => !touch && openEntry(e)}
+                onContextMenu={(ev) => openContextMenu(ev, e)}
                 onMouseEnter={() => peek.track(full, e.name, isDir)}
                 onMouseLeave={peek.hide}
                 {...(isDir ? dropProps(full) : {})}
@@ -684,10 +698,15 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
       {menu && <div className="menu-scrim" aria-hidden="true" />}
       {menu && (
         <div
-          className="menu"
+          className={`menu${menu.ctx ? ' ctx' : ''}`}
           role="menu"
-          style={{ top: Math.min(menu.y + 4, window.innerHeight - 290), left: Math.max(8, menu.x - 220) }}
+          style={
+            menu.ctx
+              ? { top: Math.max(8, Math.min(menu.y, window.innerHeight - ((menu.names?.length ?? 1) > 1 ? 340 : 490))), left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)) }
+              : { top: Math.min(menu.y + 4, window.innerHeight - 290), left: Math.max(8, menu.x - 220) }
+          }
           onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
         >
           {(() => {
             const m = menu.entry;
@@ -697,6 +716,39 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
               setMenu(null);
               fn();
             };
+            if (menu.names && menu.names.length > 1) {
+              const paths = menu.names.map((n) => join(path, n));
+              const everyFav = menu.names.every((n) => entryOf(n)?.favorite);
+              return (
+                <>
+                  <div className="menu-title">
+                    <span className="menu-count">{paths.length}</span>
+                    <span>
+                      <strong>{paths.length} items selected</strong>
+                    </span>
+                  </div>
+                  <button role="menuitem" onClick={run(() => setDialog({ kind: 'move', paths }))}>
+                    <I.move size={20} /> Move to…
+                  </button>
+                  <button role="menuitem" onClick={run(() => setDialog({ kind: 'share-selection', paths }))}>
+                    <I.link size={20} /> Share links
+                  </button>
+                  <button role="menuitem" onClick={run(() => downloadZip(paths))}>
+                    <I.zip size={20} /> Download as ZIP
+                  </button>
+                  <button role="menuitem" onClick={run(() => void toggleFavorite(paths, !everyFav))}>
+                    {everyFav ? <StarFilled size={20} /> : <I.star size={20} />} {everyFav ? 'Remove from favorites' : 'Add to favorites'} <kbd>F</kbd>
+                  </button>
+                  <button role="menuitem" onClick={run(() => setSelected(new Set()))}>
+                    <I.close size={20} /> Clear selection <kbd>Esc</kbd>
+                  </button>
+                  <hr />
+                  <button role="menuitem" className="danger-item" onClick={run(() => askDelete(paths))}>
+                    <I.trash size={20} /> Move to Trash <kbd>Del</kbd>
+                  </button>
+                </>
+              );
+            }
             return (
               <>
                 <div className="menu-title">

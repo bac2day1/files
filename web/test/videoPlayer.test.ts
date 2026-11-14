@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockTime, nearestSpeed, stepSpeed } from '../src/VideoPlayer';
+import { accumulateSkip, clockTime, nearestSpeed, stepSpeed } from '../src/VideoPlayer';
 
 describe('video helpers', () => {
   it('steps speed up and down and stops at the ends', () => {
@@ -19,5 +19,12 @@ describe('video helpers', () => {
     expect(clockTime(75.9)).toBe('1:15');
     expect(clockTime(3725)).toBe('1:02:05');
     expect(clockTime(NaN)).toBe('0:00');
+  });
+
+  it('adds up repeated skips in one direction and restarts when the direction flips', () => {
+    const a = accumulateSkip(null, 10);
+    const b = accumulateSkip(a, 10);
+    expect(b).toEqual({ side: 'right', total: 20 });
+    expect(accumulateSkip(b, -5)).toEqual({ side: 'left', total: 5 });
   });
 });

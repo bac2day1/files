@@ -217,6 +217,12 @@ input:focus, select:focus { border-color: var(--accent); }
 .menu button kbd { margin-left: auto; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 .menu .danger-item { color: var(--danger); }
+@media (min-width: 721px) { .menu.ctx { width: 232px; max-height: calc(100vh - 16px); overflow-y: auto; } }
+.menu.ctx .m-only { display: flex; }
+.menu.ctx .menu-title { display: flex; align-items: center; gap: 12px; padding: 6px 12px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.menu.ctx .menu-title > span:last-child { display: grid; min-width: 0; }
+.menu.ctx .menu-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-count { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 800; font-size: 17px; }
 
 /* page-wide drop-to-upload */
 .drop-veil { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter: blur(4px); border: 3px dashed var(--accent); margin: 12px; border-radius: 22px; pointer-events: none; animation: fade 0.12s; }
@@ -649,6 +655,19 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 @keyframes vp-pulse { 0% { opacity: 1; transform: scale(0.85); } 100% { opacity: 0; transform: scale(1.35); } }
 @media (hover: none) { .vp-stage:hover .vp-big.playing:not(.pulse) { opacity: 0; pointer-events: none; } }
 .vp-flash { position: absolute; top: 12px; right: 12px; background: #000c; color: #fff; font-weight: 600; padding: 6px 12px; border-radius: 999px; animation: fade 0.12s; pointer-events: none; }
+.vp-skip { position: absolute; top: 0; bottom: 0; width: 34%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; background: rgba(0, 0, 0, 0.5); pointer-events: none; animation: vp-skip-in 0.8s ease-out forwards; }
+.vp-skip.left { left: 0; border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
+.vp-skip.right { right: 0; border-radius: 100% 0 0 100% / 50% 0 0 50%; }
+.vp-skip b { font-size: 15px; font-weight: 700; text-shadow: 0 1px 4px #000a; font-variant-numeric: tabular-nums; }
+.vp-skip-arrows { display: flex; }
+.vp-skip.left .vp-skip-arrows { flex-direction: row-reverse; }
+.vp-skip-arrows i { width: 18px; height: 26px; background: #fff; clip-path: polygon(0 0, 100% 50%, 0 100%); opacity: 0.2; animation: vp-chev 0.6s ease-out forwards; }
+.vp-skip.left .vp-skip-arrows i { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+.vp-skip-arrows i:nth-child(2) { animation-delay: 0.1s; }
+.vp-skip-arrows i:nth-child(3) { animation-delay: 0.2s; }
+@keyframes vp-skip-in { 0% { opacity: 0; } 12% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes vp-chev { 0% { opacity: 0.2; } 40% { opacity: 1; } 100% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .vp-skip-arrows i { animation: none; opacity: 1; } }
 .vp-seek, .vp-volume { accent-color: var(--accent); margin: 0; padding: 0; border: 0; background: transparent; }
 .vp-seek { width: 100%; height: 22px; cursor: pointer; }
 .vp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

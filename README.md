@@ -185,6 +185,8 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Folders in a left sidebar, with drag and drop between folders and rows, and drag files onto the page to upload
 - Favorites pinned at the top of the sidebar (star, or press `F`)
 - Sortable columns, a file-type column, multi-select with a quick action bar
+- Right-click a file (or a selection) for a full action menu, including group actions like move, share and ZIP
+- "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
 - Trash with auto-pruning, restore, and an empty button
 
 **Find**
@@ -196,7 +198,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Hover preview on the file icon or name: text, images, PDFs, media, and rendered HTML pages
 - Quick Look viewer with keyboard navigation
 - Pictures: PNG, JPEG, GIF, WebP, **SVG** (rendered through a locked-down response so scripts never run; "Code" button edits the source), **HEIC/HEIF** and **Paint.NET (.pdn)** shown as converted previews
-- Video: speed chips, volume, picture-in-picture, download, theater mode and large play/pause icons, in Quick Look and on shared video pages; while playing, → skips 10 s and ← back 5 s (keys Space or K to play/pause, J, L, M, T, P, `[`, `]`)
+- Video: speed chips, volume, picture-in-picture, download, theater mode and large play/pause icons, in Quick Look and on shared video pages; while playing, → skips 10 s and ← back 5 s with a YouTube-style marker showing the seconds skipped (keys Space or K to play/pause, J, L, M, T, P, `[`, `]`)
 - Animated GIF/WebP/APNG flagged "Animated"; transparent images shown on a checkerboard when you hover
 
 **Edit**

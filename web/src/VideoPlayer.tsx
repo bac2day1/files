@@ -17,6 +17,14 @@ export function stepSpeed(current: number, dir: 1 | -1): number {
   return SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, i + dir))]!;
 }
 
+export type SkipMark = { side: 'left' | 'right'; total: number };
+
+/** Repeated skips in the same direction add up ("20 seconds"); switching direction starts over. */
+export function accumulateSkip(prev: SkipMark | null, by: number): SkipMark {
+  const side = by > 0 ? 'right' : 'left';
+  return { side, total: (prev && prev.side === side ? prev.total : 0) + Math.abs(by) };
+}
+
 export function clockTime(s: number): string {
   if (!Number.isFinite(s) || s < 0) return '0:00';
   const t = Math.floor(s);
@@ -106,6 +114,8 @@ export function VideoPlayer({
   const flashTimer = useRef<number>(0);
   const pulseTimer = useRef<number>(0);
   const [pulse, setPulse] = useState(false);
+  const [skip, setSkip] = useState<(SkipMark & { n: number }) | null>(null);
+  const skipTimer = useRef<number>(0);
   const canPip = typeof document !== 'undefined' && !!document.pictureInPictureEnabled;
 
   const say = useCallback((text: string) => {
@@ -118,6 +128,7 @@ export function VideoPlayer({
     () => () => {
       window.clearTimeout(flashTimer.current);
       window.clearTimeout(pulseTimer.current);
+      window.clearTimeout(skipTimer.current);
     },
     [],
   );
@@ -150,6 +161,16 @@ export function VideoPlayer({
     if (!v) return;
     v.currentTime = Math.min(v.duration || Infinity, Math.max(0, v.currentTime + by));
   }, []);
+
+  const skipBy = useCallback(
+    (by: number) => {
+      jump(by);
+      setSkip((p) => ({ ...accumulateSkip(p, by), n: (p?.n ?? 0) + 1 }));
+      window.clearTimeout(skipTimer.current);
+      skipTimer.current = window.setTimeout(() => setSkip(null), 800);
+    },
+    [jump],
+  );
 
   const pip = useCallback(async () => {
     const v = video.current;
@@ -190,8 +211,8 @@ export function VideoPlayer({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key;
       if (k === 'k') toggle();
-      else if (k === 'j') jump(-10);
-      else if (k === 'l') jump(10);
+      else if (k === 'j') skipBy(-10);
+      else if (k === 'l') skipBy(10);
       else if (k === 'm') {
         const v = video.current;
         if (v) v.muted = !v.muted;
@@ -204,7 +225,7 @@ export function VideoPlayer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggle, jump, onTheater, pip, canPip, applySpeed, speed]);
+  }, [toggle, skipBy, onTheater, pip, canPip, applySpeed, speed]);
 
   // While the video plays, the arrow keys skip in the video instead of moving to another file.
   useEffect(() => {
@@ -217,13 +238,11 @@ export function VideoPlayer({
       if (!v || v.paused || v.ended) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const by = e.key === 'ArrowRight' ? 10 : -5;
-      jump(by);
-      say(by > 0 ? '+10 s' : '−5 s');
+      skipBy(e.key === 'ArrowRight' ? 10 : -5);
     };
     window.addEventListener('keydown', onArrow, true);
     return () => window.removeEventListener('keydown', onArrow, true);
-  }, [jump, say]);
+  }, [skipBy]);
 
   // Space plays or pauses instead of closing the viewer. On a focused button it keeps its normal "press" meaning.
   useEffect(() => {
@@ -281,6 +300,16 @@ export function VideoPlayer({
         <button className={`vp-big${playing ? ' playing' : ''}${pulse ? ' pulse' : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>
           {playing ? <Pause /> : <Play />}
         </button>
+        {skip && (
+          <div className={`vp-skip ${skip.side}`} key={`${skip.side}${skip.n}`} role="status" aria-label={`${skip.side === 'right' ? 'Forward' : 'Back'} ${skip.total} seconds`}>
+            <span className="vp-skip-arrows" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <b>{skip.total} seconds</b>
+          </div>
+        )}
         {flash && <div className="vp-flash" role="status">{flash}</div>}
       </div>
       <input
