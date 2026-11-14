@@ -318,6 +318,13 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
         else n.add(name);
         return n;
       });
+    } else if (selected.has(name) && e.detail < 2) {
+      // A plain click on something already picked lets go of it (the second click of a double-click keeps it).
+      setSelected((s) => {
+        const n = new Set(s);
+        n.delete(name);
+        return n;
+      });
     } else setSelected(new Set([name]));
     setAnchor(name);
   };

@@ -2,14 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { I } from './Icons';
 
-export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-const SURFACE_SPEEDS = [0.5, 1, 1.25, 1.5, 2];
+export const SPEEDS = [0.5, 1, 1.25, 1.5, 2];
 const SPEED_KEY = 'tag-video-speed';
 const VOLUME_KEY = 'tag-video-volume';
 
-/** Next slower or faster step from the speed list; stays put at either end. */
+/** The offered speed closest to the given one. */
+export function nearestSpeed(current: number): number {
+  return SPEEDS.reduce((best, s) => (Math.abs(s - current) < Math.abs(best - current) ? s : best), SPEEDS[0]!);
+}
+
+/** Next slower or faster choice; stays put at either end. */
 export function stepSpeed(current: number, dir: 1 | -1): number {
-  const i = SPEEDS.reduce((best, s, n) => (Math.abs(s - current) < Math.abs(SPEEDS[best]! - current) ? n : best), 0);
+  const i = SPEEDS.indexOf(nearestSpeed(current));
   return SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, i + dir))]!;
 }
 
@@ -96,7 +100,7 @@ export function VideoPlayer({
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(() => remembered(VOLUME_KEY, 1, 0, 1));
   const [muted, setMuted] = useState(false);
-  const [speed, setSpeed] = useState(() => remembered(SPEED_KEY, 1, 0.25, 4));
+  const [speed, setSpeed] = useState(() => nearestSpeed(remembered(SPEED_KEY, 1, 0.25, 4)));
   const [flash, setFlash] = useState('');
   const [full, setFull] = useState(false);
   const flashTimer = useRef<number>(0);
@@ -246,7 +250,6 @@ export function VideoPlayer({
     }
   };
 
-  const speedChips = SURFACE_SPEEDS.includes(speed) ? SURFACE_SPEEDS : [...SURFACE_SPEEDS, speed].sort((a, b) => a - b);
   const silent = muted || volume === 0;
 
   return (
@@ -321,16 +324,16 @@ export function VideoPlayer({
             className="vp-volume"
             type="range"
             min={0}
-            max={1}
-            step={0.02}
-            value={silent ? 0 : volume}
+            max={100}
+            step={1}
+            value={silent ? 0 : Math.round(volume * 100)}
             aria-label="Volume"
-            onChange={(e) => setVol(Number(e.target.value))}
+            onChange={(e) => setVol(Number(e.target.value) / 100)}
           />
         </div>
-        <div className="vp-speed" role="group" aria-label="Playback speed">
-          {speedChips.map((s) => (
-            <button key={s} className={`vp-chip${s === speed ? ' on' : ''}`} aria-pressed={s === speed} onClick={() => applySpeed(s)} title={`${s}× speed ([ and ] to step)`}>
+        <div className="vp-speed" role="radiogroup" aria-label="Playback speed">
+          {SPEEDS.map((s) => (
+            <button key={s} role="radio" className={`vp-chip${s === speed ? ' on' : ''}`} aria-checked={s === speed} onClick={() => applySpeed(s)} title={`${s}× speed ([ and ] to step)`}>
               {s}×
             </button>
           ))}

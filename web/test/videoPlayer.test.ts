@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { clockTime, stepSpeed } from '../src/VideoPlayer';
+import { clockTime, nearestSpeed, stepSpeed } from '../src/VideoPlayer';
 
 describe('video helpers', () => {
   it('steps speed up and down and stops at the ends', () => {
     expect(stepSpeed(1, 1)).toBe(1.25);
-    expect(stepSpeed(1, -1)).toBe(0.75);
+    expect(stepSpeed(1, -1)).toBe(0.5);
     expect(stepSpeed(2, 1)).toBe(2);
     expect(stepSpeed(0.5, -1)).toBe(0.5);
   });
 
-  it('snaps an in-between speed to the nearest step first', () => {
+  it('snaps an in-between speed to the nearest choice first', () => {
     expect(stepSpeed(1.3, 1)).toBe(1.5);
+    expect(nearestSpeed(0.75)).toBe(0.5);
   });
 
   it('formats clock time', () => {

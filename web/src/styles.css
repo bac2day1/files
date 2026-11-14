@@ -647,7 +647,7 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 @keyframes vp-pulse { 0% { opacity: 1; transform: scale(0.85); } 100% { opacity: 0; transform: scale(1.35); } }
 @media (hover: none) { .vp-stage:hover .vp-big.playing:not(.pulse) { opacity: 0; pointer-events: none; } }
 .vp-flash { position: absolute; top: 12px; right: 12px; background: #000c; color: #fff; font-weight: 600; padding: 6px 12px; border-radius: 999px; animation: fade 0.12s; pointer-events: none; }
-.vp-seek, .vp-volume { accent-color: var(--accent); margin: 0; }
+.vp-seek, .vp-volume { accent-color: var(--accent); margin: 0; padding: 0; border: 0; background: transparent; }
 .vp-seek { width: 100%; height: 22px; cursor: pointer; }
 .vp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .vp-btn { position: relative; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--text); display: grid; place-items: center; }
@@ -659,10 +659,10 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .vp-time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); min-width: 92px; }
 .vp-vol { display: flex; align-items: center; gap: 2px; }
 .vp-volume { width: 110px; cursor: pointer; }
-.vp-speed { display: flex; gap: 4px; }
-.vp-chip { min-height: 36px; min-width: 48px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; font-variant-numeric: tabular-nums; }
+.vp-speed { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+.vp-chip { min-height: 34px; min-width: 46px; padding: 2px 10px; border-radius: 999px; border: 0; background: transparent; font-size: 13px; font-variant-numeric: tabular-nums; }
 .vp-chip:hover { background: var(--panel2); }
-.vp-chip.on { background: color-mix(in srgb, var(--accent) 20%, transparent); border-color: var(--accent); font-weight: 700; }
+.vp-chip.on { background: var(--accent); color: #fff; font-weight: 700; }
 .vp-right { margin-left: auto; display: flex; gap: 2px; }
 
 .backdrop.look:has(.lookbox.theater) { padding: 0; }
