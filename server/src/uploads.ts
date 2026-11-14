@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, type Readable } from 'node:stream';
-import { HttpError, cleanName, dirSize, isAllowedUpload } from './paths.js';
+import { HttpError, cleanName, dirSize, extOf, isAllowedUpload } from './paths.js';
+import { uniqueName } from './tree.js';
+
+export type Conflict = 'rename' | 'replace' | 'skip';
 
 export interface UploadContext {
   /** Who is uploading: 'admin' or a pass id. Sessions can only be touched by their owner. */
@@ -13,6 +16,12 @@ export interface UploadContext {
   maxFileBytes: number;
   /** Optional cap on total folder size (applies to pass uploads). */
   maxFolderBytes?: number;
+  /** Only these extensions may be uploaded (on top of the normal allow-list). */
+  allowedExts?: string[];
+  /** What to do when a file with the same name is already there. Defaults to keeping both. */
+  conflict?: Conflict;
+  /** Called with the existing file just before it is replaced, so its old version can be kept. */
+  onReplace?: (existingAbs: string, name: string) => Promise<void>;
 }
 
 interface Session {
@@ -26,6 +35,8 @@ interface Session {
   busy: boolean;
   touched: number;
   kind: 'admin' | 'pass';
+  conflict: Conflict;
+  onReplace?: UploadContext['onReplace'];
 }
 
 const MAX_CHUNK = 32 * 1024 * 1024;
@@ -74,6 +85,9 @@ export class UploadManager {
     const name = cleanName(rawName);
     if (!name) throw new HttpError(400, 'That file name cannot be used');
     if (!isAllowedUpload(name, ctx.kind)) throw new HttpError(415, 'That file type is not allowed here');
+    if (ctx.allowedExts?.length && !ctx.allowedExts.includes(extOf(name))) {
+      throw new HttpError(415, `This link only accepts: ${ctx.allowedExts.join(', ')}`);
+    }
     if (typeof rawSize !== 'number' || !Number.isInteger(rawSize) || rawSize < 0) throw new HttpError(400, 'Invalid size');
     if (rawSize > ctx.maxFileBytes) throw new HttpError(413, 'File is too large');
 
@@ -103,6 +117,8 @@ export class UploadManager {
       busy: false,
       touched: Date.now(),
       kind: ctx.kind,
+      conflict: ctx.conflict ?? 'rename',
+      onReplace: ctx.onReplace,
     });
     return { id, name };
   }
@@ -144,34 +160,31 @@ export class UploadManager {
     if (s.busy) throw new HttpError(409, 'Upload still in progress');
     if (s.received !== s.size) throw new HttpError(400, 'Upload is incomplete');
     const run = this.placeLock.then(async () => {
-      const finalName = await this.uniqueName(s.dirAbs, s.name);
+      const wanted = path.join(s.dirAbs, s.name);
+      const clash = await fs.promises.lstat(wanted).catch(() => null);
+      if (clash && s.conflict === 'skip') {
+        await this.drop(s);
+        return { name: s.name, replaced: false, skipped: true };
+      }
+      const replacing = !!clash?.isFile() && s.conflict === 'replace';
+      const finalName = clash && !replacing ? await uniqueName(s.dirAbs, s.name) : s.name;
       const dest = path.join(s.dirAbs, finalName);
+      if (replacing) await s.onReplace?.(dest, finalName);
       await fs.promises.rename(s.tmp, dest).catch(async (err: NodeJS.ErrnoException) => {
         if (err.code !== 'EXDEV') throw err;
         await fs.promises.copyFile(s.tmp, dest);
         await fs.promises.rm(s.tmp, { force: true });
       });
       this.sessions.delete(s.id);
-      return finalName;
+      return { name: finalName, replaced: replacing, skipped: false };
     });
     this.placeLock = run.catch(() => {});
-    return { name: await run };
+    return run;
   }
 
   async abort(id: string, owner: string) {
     const s = this.get(id, owner);
     if (s.busy) throw new HttpError(409, 'Upload still in progress');
     await this.drop(s);
-  }
-
-  private async uniqueName(dir: string, name: string): Promise<string> {
-    const dot = name.lastIndexOf('.');
-    const base = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : '';
-    let candidate = name;
-    for (let i = 1; await fs.promises.access(path.join(dir, candidate)).then(() => true, () => false); i++) {
-      candidate = `${base} (${i})${ext}`;
-    }
-    return candidate;
   }
 }

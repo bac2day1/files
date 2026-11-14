@@ -1,52 +1,74 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ApiError, api, formatSize, formatWhen, type Entry, type Listing } from './api';
-import { PassModal, ShareModal, Modal } from './Modals';
-import { uploadFile } from './upload';
-
-interface UploadItem {
-  id: number;
-  name: string;
-  dir: string;
-  file: File;
-  progress: number;
-  status: 'queued' | 'uploading' | 'done' | 'error';
-  error?: string;
-}
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { ApiError, DRAG_TYPE, api, baseOf, formatSize, formatWhen, join, parentOf, type Entry, type Listing } from './api';
+import { downloadFile, downloadZip, openPublic } from './actions';
+import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, VersionsModal, Toasts, useToasts } from './Dialogs';
+import { FolderTree } from './FolderTree';
+import { sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
+import { FileTile, I, StarFilled } from './Icons';
+import { Modal, PassModal, ShareModal } from './Modals';
+import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
+import { UploadTray, useUploads } from './UploadTray';
+import type { Conflict } from './upload';
 
 const readHash = () => {
   const raw = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''));
   return raw.split('/').filter(Boolean).join('/');
 };
 
-const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
-
-function iconFor(e: Entry): string {
-  if (e.type === 'dir') return '📁';
-  const ext = e.name.split('.').pop()?.toLowerCase() ?? '';
-  if (['mp4', 'webm'].includes(ext)) return '🎬';
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico'].includes(ext)) return '🖼️';
-  if (['html', 'htm'].includes(ext)) return '🌐';
-  return '📄';
-}
+export const goTo = (p: string) => {
+  window.location.hash = '/' + p.split('/').map(encodeURIComponent).join('/');
+};
 
 type Dialog =
-  | { kind: 'share'; entry: Entry }
-  | { kind: 'pass'; entry: Entry }
+  | { kind: 'share'; path: string; isDir: boolean }
+  | { kind: 'pass'; path: string }
   | { kind: 'folder' }
-  | { kind: 'delete'; entry: Entry }
+  | { kind: 'rename'; path: string; isDir: boolean }
+  | { kind: 'move'; paths: string[] }
+  | { kind: 'versions'; path: string }
+  | { kind: 'shared-move'; paths: string[]; dest: string }
+  | { kind: 'help' }
   | null;
 
-export function FilesView({ onExpired }: { onExpired: () => void }) {
+const loadSort = (): { key: SortKey; dir: SortDir } => {
+  try {
+    const s = JSON.parse(localStorage.getItem('tag-sort') ?? '');
+    if (['name', 'type', 'size', 'mtime'].includes(s.key) && ['asc', 'desc'].includes(s.dir)) return s;
+  } catch {
+    /* default */
+  }
+  return { key: 'name', dir: 'asc' };
+};
+
+const SHORTCUTS: [string, string][] = [
+  ['/', 'Search'],
+  ['Space', 'Quick Look at the selected file'],
+  ['F2', 'Rename'],
+  ['Delete', 'Move to Trash (with Undo)'],
+  ['Ctrl / ⌘ + A', 'Select everything'],
+  ['Esc', 'Clear selection or close'],
+  ['?', 'Show this list'],
+];
+
+export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath: (p: string) => void }) {
   const [path, setPath] = useState(readHash);
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [items, setItems] = useState<UploadItem[]>([]);
-  const [dragging, setDragging] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [sort, setSort] = useState(loadSort);
+  const [pageDrag, setPageDrag] = useState(false);
+  const [treeVersion, setTreeVersion] = useState(0);
+  const [look, setLook] = useState<{ items: LookItem[]; index: number } | null>(null);
+  const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number } | null>(null);
+  const [sideOpen, setSideOpen] = useState(false);
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<{ files: File[]; names: string[]; dir: string } | null>(null);
   const pathRef = useRef(path);
-  const nextId = useRef(1);
-  const started = useRef(new Set<number>());
   const fileInput = useRef<HTMLInputElement>(null);
+  const toasts = useToasts();
+  const peek = useHoverPeek();
   pathRef.current = path;
 
   const load = useCallback(async () => {
@@ -60,6 +82,23 @@ export function FilesView({ onExpired }: { onExpired: () => void }) {
     }
   }, [onExpired]);
 
+  const changed = useCallback(() => {
+    forgetPeeks();
+    setTreeVersion((v) => v + 1);
+    void load();
+  }, [load]);
+
+  const uploads = useUploads(
+    useCallback(
+      (dir: string) => {
+        forgetPeeks();
+        setTreeVersion((v) => v + 1);
+        if (dir === pathRef.current) void load();
+      },
+      [load],
+    ),
+  );
+
   useEffect(() => {
     const onHash = () => setPath(readHash());
     window.addEventListener('hashchange', onHash);
@@ -67,66 +106,84 @@ export function FilesView({ onExpired }: { onExpired: () => void }) {
   }, []);
 
   useEffect(() => {
+    onPath(path);
+    setSelected(new Set());
+    setAnchor(null);
+    setSideOpen(false);
     void load();
-  }, [path, load]);
-
-  const go = (p: string) => {
-    window.location.hash = '/' + p.split('/').map(encodeURIComponent).join('/');
-  };
-
-  const patch = (id: number, change: Partial<UploadItem>) =>
-    setItems((list) => list.map((i) => (i.id === id ? { ...i, ...change } : i)));
-
-  const addFiles = useCallback(
-    (files: FileList | File[]) => {
-      const dir = pathRef.current;
-      const added: UploadItem[] = Array.from(files).map((file) => ({
-        id: nextId.current++,
-        name: file.name,
-        dir,
-        file,
-        progress: 0,
-        status: 'queued',
-      }));
-      setItems((list) => [...list, ...added]);
-    },
-    [],
-  );
+  }, [path, load, onPath]);
 
   useEffect(() => {
-    if (items.some((i) => i.status === 'uploading')) return;
-    const next = items.find((i) => i.status === 'queued' && !started.current.has(i.id));
-    if (!next) return;
-    started.current.add(next.id);
-    patch(next.id, { status: 'uploading' });
-    uploadFile(next.file, next.dir, (p) => patch(next.id, { progress: p }), new AbortController().signal)
-      .then(() => {
-        patch(next.id, { status: 'done', progress: 1 });
-        if (next.dir === pathRef.current) void load();
-      })
-      .catch((err: Error) => patch(next.id, { status: 'error', error: err.message }));
-  }, [items, load]);
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [menu]);
 
+  const entries = useMemo(() => sortEntries(listing?.entries ?? [], sort.key, sort.dir), [listing, sort]);
+  const entryOf = (name: string) => listing?.entries.find((e) => e.name === name);
+
+  const setSortKey = (key: SortKey) => {
+    const next = { key, dir: sort.key === key && sort.dir === 'asc' ? ('desc' as const) : ('asc' as const) };
+    setSort(next);
+    localStorage.setItem('tag-sort', JSON.stringify(next));
+  };
+
+  const fail = (err: unknown) => {
+    if (err instanceof ApiError && err.status === 401) return onExpired();
+    toasts.push((err as Error).message, { tone: 'error' });
+  };
+
+  // Uploads: ask first if a file with that name is already in the folder.
+  const startUpload = useCallback(
+    (files: File[], dir = pathRef.current) => {
+      if (files.length === 0) return;
+      const existing = dir === pathRef.current ? new Set((listing?.entries ?? []).map((e) => e.name.toLowerCase())) : new Set<string>();
+      const names = files.filter((f) => existing.has(f.name.toLowerCase())).map((f) => f.name);
+      if (names.length > 0) setConflict({ files, names, dir });
+      else uploads.add(files, dir, 'rename');
+    },
+    [listing, uploads],
+  );
+
+  const chooseConflict = (c: Conflict) => {
+    if (!conflict) return;
+    const clash = new Set(conflict.names);
+    const fresh = conflict.files.filter((f) => !clash.has(f.name));
+    const clashing = conflict.files.filter((f) => clash.has(f.name));
+    if (fresh.length) uploads.add(fresh, conflict.dir, 'rename');
+    if (clashing.length) uploads.add(clashing, conflict.dir, c);
+    setConflict(null);
+  };
+
+  const startUploadRef = useRef(startUpload);
+  startUploadRef.current = startUpload;
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files');
     const enter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       depth++;
-      setDragging(true);
+      setPageDrag(true);
     };
     const leave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
+      if (depth === 0) setPageDrag(false);
     };
     const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
       depth = 0;
-      setDragging(false);
-      if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files);
+      setPageDrag(false);
+      if (e.dataTransfer?.files.length) startUploadRef.current(Array.from(e.dataTransfer.files));
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
@@ -138,224 +195,546 @@ export function FilesView({ onExpired }: { onExpired: () => void }) {
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };
-  }, [addFiles]);
+  }, []);
 
-  const preview = async (entry: Entry) => {
-    const win = window.open('about:blank', '_blank');
+  const trash = async (paths: string[]) => {
+    if (paths.length === 0) return;
     try {
-      const res = await api<{ url: string }>('POST', '/api/shares', {
-        path: join(path, entry.name),
-        expiresInSeconds: 600,
-        label: '__preview',
-      });
-      if (win) win.location.href = res.url;
+      const r = await api<{ trashed: string[]; failed: { error: string }[] }>('POST', '/api/delete', { paths });
+      setSelected(new Set());
+      changed();
+      if (r.failed.length) toasts.push(r.failed[0]!.error, { tone: 'error' });
+      if (r.trashed.length) {
+        const what = paths.length === 1 ? `“${baseOf(paths[0]!)}”` : `${r.trashed.length} items`;
+        toasts.push(`${what} moved to Trash`, {
+          action: {
+            label: 'Undo',
+            run: () => {
+              void Promise.all(r.trashed.map((id) => api('POST', `/api/trash/${id}/restore`)))
+                .then(changed)
+                .catch(fail);
+            },
+          },
+        });
+      }
     } catch (err) {
-      win?.close();
-      setError((err as Error).message);
+      fail(err);
     }
   };
 
+  const toggleFavorite = async (paths: string[], favorite: boolean) => {
+    try {
+      await Promise.all(paths.map((p) => api('POST', '/api/favorites', { path: p, favorite })));
+      changed();
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const move = async (paths: string[], dest: string, confirmShared = false): Promise<void> => {
+    const r = await api<{ moved: string[]; failed: { error: string }[]; needsConfirm: boolean }>('POST', '/api/move', { paths, dest, confirmShared });
+    if (r.needsConfirm) {
+      setDialog({ kind: 'shared-move', paths, dest });
+      return;
+    }
+    setDialog(null);
+    setSelected(new Set());
+    changed();
+    if (r.failed.length) toasts.push(r.failed[0]!.error, { tone: 'error' });
+    else if (r.moved.length) toasts.push(`Moved ${r.moved.length === 1 ? `“${baseOf(r.moved[0]!)}”` : `${r.moved.length} items`} to ${dest ? baseOf(dest) : 'Home'}`);
+  };
+
+  const dropMove = (dest: string, paths: string[]) => {
+    setDropOn(null);
+    const movable = paths.filter((p) => p !== dest && !dest.startsWith(`${p}/`) && parentOf(p) !== dest);
+    if (movable.length === 0) return;
+    void move(movable, dest).catch(fail);
+  };
+
+  const readDrag = (e: ReactDragEvent): string[] | null => {
+    if (!e.dataTransfer.types.includes(DRAG_TYPE)) return null;
+    try {
+      const v = JSON.parse(e.dataTransfer.getData(DRAG_TYPE));
+      return Array.isArray(v) ? v.map(String) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const dropProps = (dest: string) => ({
+    onDragOver: (e: ReactDragEvent) => {
+      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setDropOn(dest);
+    },
+    onDragLeave: () => setDropOn((d) => (d === dest ? null : d)),
+    onDrop: (e: ReactDragEvent) => {
+      const paths = readDrag(e);
+      if (!paths) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dropMove(dest, paths);
+    },
+  });
+
+  const select = (e: ReactMouseEvent, name: string) => {
+    if (e.shiftKey && anchor) {
+      const a = entries.findIndex((x) => x.name === anchor);
+      const b = entries.findIndex((x) => x.name === name);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        setSelected(new Set(entries.slice(lo, hi + 1).map((x) => x.name)));
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setSelected((s) => {
+        const n = new Set(s);
+        if (n.has(name)) n.delete(name);
+        else n.add(name);
+        return n;
+      });
+    } else setSelected(new Set([name]));
+    setAnchor(name);
+  };
+
+  const toggleCheck = (name: string) => {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(name)) n.delete(name);
+      else n.add(name);
+      return n;
+    });
+    setAnchor(name);
+  };
+
+  const openLook = (name: string) => {
+    const files = entries.filter((e) => e.type === 'file' || e.name === name);
+    const items = files.map((e) => ({ path: join(path, e.name), name: e.name, isDir: e.type === 'dir' }));
+    setLook({ items, index: Math.max(0, files.findIndex((e) => e.name === name)) });
+  };
+
+  const openEntry = (e: Entry) => (e.type === 'dir' ? goTo(join(path, e.name)) : openLook(e.name));
+
+  const share = (e: Entry) => setDialog({ kind: 'share', path: join(path, e.name), isDir: e.type === 'dir' });
+
+  const selectedPaths = [...selected].map((n) => join(path, n));
+  const allFav = selectedPaths.length > 0 && [...selected].every((n) => entryOf(n)?.favorite);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const typing = t instanceof HTMLInputElement ? !['checkbox', 'radio', 'button'].includes(t.type) : /^(TEXTAREA|SELECT)$/.test(t.tagName);
+      if (typing || t.isContentEditable || dialog || look || conflict) return;
+      if (e.key === ' ' && t instanceof HTMLInputElement) return;
+      const only = selected.size === 1 ? entryOf([...selected][0]!) : undefined;
+      if (e.key === 'Escape') {
+        setSelected(new Set());
+        setMenu(null);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelected(new Set(entries.map((x) => x.name)));
+      } else if (e.key === 'Delete' && selected.size > 0) {
+        e.preventDefault();
+        void trash(selectedPaths);
+      } else if (e.key === 'F2' && only) {
+        e.preventDefault();
+        setDialog({ kind: 'rename', path: join(path, only.name), isDir: only.type === 'dir' });
+      } else if (e.key === ' ' && only) {
+        e.preventDefault();
+        openLook(only.name);
+      } else if (e.key === 'Enter' && only) openEntry(only);
+      else if (e.key === '?') setDialog({ kind: 'help' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   const crumbs = path.split('/').filter(Boolean);
-  const finished = items.filter((i) => i.status === 'done' || i.status === 'error').length;
+  const arrow = (k: SortKey) => (sort.key === k ? (sort.dir === 'asc' ? <I.up size={14} /> : <I.down size={14} />) : null);
+  const ariaSort = (k: SortKey) => (sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
+  const folderName = path ? baseOf(path) : 'Home';
+
+  const onRowDragStart = (e: ReactDragEvent, name: string) => {
+    const paths = selected.has(name) ? selectedPaths : [join(path, name)];
+    if (!selected.has(name)) setSelected(new Set([name]));
+    e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(paths));
+    e.dataTransfer.effectAllowed = 'move';
+    peek.hide();
+    const ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.textContent = paths.length === 1 ? baseOf(paths[0]!) : `${paths.length} items`;
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, 12, 12);
+    window.setTimeout(() => ghost.remove(), 0);
+  };
 
   return (
-    <>
-      <div className="toolbar">
-        <div className="crumbs">
-          <button className="crumb" onClick={() => go('')}>
-            Home
+    <div className="files-layout">
+      <aside className={`sidebar${sideOpen ? ' open' : ''}`}>
+        <FolderTree current={path} version={treeVersion} onSelect={goTo} onDropPaths={dropMove} />
+      </aside>
+      {sideOpen && <div className="side-scrim" onClick={() => setSideOpen(false)} />}
+
+      <section className="files-main">
+        <div className="toolbar">
+          <button className="icon-btn side-toggle" aria-label="Show folders" onClick={() => setSideOpen(true)}>
+            <I.menu />
           </button>
-          {crumbs.map((c, i) => (
-            <span key={i}>
-              <span className="sep">/</span>
-              <button className="crumb" onClick={() => go(crumbs.slice(0, i + 1).join('/'))}>
-                {c}
+          <nav className="crumbs" aria-label="Where you are">
+            <button className={`crumb${dropOn === '' ? ' drop' : ''}`} onClick={() => goTo('')} {...dropProps('')}>
+              <I.home size={18} /> Home
+            </button>
+            {crumbs.map((c, i) => {
+              const p = crumbs.slice(0, i + 1).join('/');
+              return (
+                <span key={p}>
+                  <span className="sep">
+                    <I.chevron size={14} />
+                  </span>
+                  <button className={`crumb${dropOn === p ? ' drop' : ''}`} onClick={() => goTo(p)} {...dropProps(p)}>
+                    {c}
+                  </button>
+                </span>
+              );
+            })}
+          </nav>
+          <div className="actions">
+            <button className="ghost icon-text" onClick={() => setDialog({ kind: 'folder' })}>
+              <I.folderPlus size={20} /> New folder
+            </button>
+            {path && (
+              <button className="ghost icon-text" onClick={() => setDialog({ kind: 'pass', path })}>
+                <I.inbox size={20} /> Upload link
               </button>
-            </span>
-          ))}
+            )}
+            <button className="primary icon-text" onClick={() => fileInput.current?.click()}>
+              <I.upload size={20} /> Upload
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                startUpload(Array.from(e.target.files ?? []));
+                e.target.value = '';
+              }}
+            />
+          </div>
         </div>
-        <div className="actions">
-          <button className="ghost" onClick={() => setDialog({ kind: 'folder' })}>
-            New folder
-          </button>
-          <button className="primary" onClick={() => fileInput.current?.click()}>
-            Upload files
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              if (e.target.files) addFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </div>
-      </div>
 
-      {error && <div className="error banner">{error}</div>}
+        {error && <div className="error banner">{error}</div>}
 
-      <div className="panel list">
-        {listing && listing.entries.length === 0 && (
-          <div className="empty">
-            <div className="big-icon">⬆️</div>
-            <strong>Drop files anywhere on this page</strong>
-            <span className="muted">Text, images, MP4 videos, HTML pages, PDFs</span>
+        {path === '' && listing && listing.favorites.length > 0 && (
+          <section className="favs" aria-label="Favorites">
+            <h2 className="section tight">
+              <StarFilled size={18} /> Favorites
+            </h2>
+            <div className="fav-grid">
+              {listing.favorites.map((f) => (
+                <div
+                  className="fav"
+                  key={f.path}
+                  onMouseEnter={(e) => peek.show(e, f.path, f.name, f.type === 'dir')}
+                  onMouseLeave={peek.hide}
+                >
+                  <button
+                    className="fav-open"
+                    onClick={() => (f.type === 'dir' ? goTo(f.path) : setLook({ items: [{ path: f.path, name: f.name, isDir: false }], index: 0 }))}
+                  >
+                    <FileTile name={f.name} isDir={f.type === 'dir'} size={48} />
+                    <span className="fav-text">
+                      <strong>{f.name}</strong>
+                      <span className="muted tiny">{f.dir || 'Home'}</span>
+                    </span>
+                  </button>
+                  <button className="icon-btn star on" aria-label={`Remove ${f.name} from favorites`} title="Remove from favorites" onClick={() => void toggleFavorite([f.path], false)}>
+                    <StarFilled size={20} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {selected.size > 0 && (
+          <div className="selbar" role="toolbar" aria-label="Selected items">
+            <strong>{selected.size} selected</strong>
+            <button className="ghost icon-text" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
+              <I.move size={20} /> Move
+            </button>
+            <button className="ghost icon-text" onClick={() => downloadZip(selectedPaths)}>
+              <I.zip size={20} /> Download ZIP
+            </button>
+            <button className="ghost icon-text" onClick={() => void toggleFavorite(selectedPaths, !allFav)}>
+              <I.star size={20} /> {allFav ? 'Unstar' : 'Star'}
+            </button>
+            <button className="danger icon-text" onClick={() => void trash(selectedPaths)}>
+              <I.trash size={20} /> Delete
+            </button>
+            <button className="icon-btn" aria-label="Clear selection" onClick={() => setSelected(new Set())}>
+              <I.close size={20} />
+            </button>
           </div>
         )}
-        {listing?.entries.map((e) => (
-          <div className="item" key={e.name}>
-            <span className="icon">{iconFor(e)}</span>
-            {e.type === 'dir' ? (
-              <button className="name link" onClick={() => go(join(path, e.name))}>
-                {e.name}
-              </button>
-            ) : (
-              <span className="name">{e.name}</span>
-            )}
-            <span className="muted meta">{e.type === 'dir' ? '' : formatSize(e.size)}</span>
-            <span className="muted meta when">{formatWhen(e.mtime)}</span>
-            <span className="row-actions">
-              {e.type === 'file' && (
-                <IconBtn label="Preview" onClick={() => void preview(e)}>
-                  👁
-                </IconBtn>
-              )}
-              <IconBtn label="Share link" onClick={() => setDialog({ kind: 'share', entry: e })}>
-                🔗
-              </IconBtn>
-              {e.type === 'dir' && (
-                <IconBtn label="Upload pass" onClick={() => setDialog({ kind: 'pass', entry: e })}>
-                  📥
-                </IconBtn>
-              )}
-              <IconBtn label="Delete" onClick={() => setDialog({ kind: 'delete', entry: e })}>
-                🗑
-              </IconBtn>
+
+        <div className="panel list files" role="table" aria-label={`Files in ${folderName}`}>
+          <div className="row head" role="row">
+            <span className="c-check">
+              <input
+                type="checkbox"
+                aria-label="Select all"
+                checked={entries.length > 0 && selected.size === entries.length}
+                onChange={(e) => setSelected(e.target.checked ? new Set(entries.map((x) => x.name)) : new Set())}
+              />
             </span>
+            <span />
+            {(
+              [
+                ['name', 'Name', 'c-name'],
+                ['type', 'Type', 'c-type'],
+                ['size', 'Size', 'c-size'],
+                ['mtime', 'Modified', 'c-when'],
+              ] as [SortKey, string, string][]
+            ).map(([k, label, cls]) => (
+              <span key={k} className={cls} role="columnheader" aria-sort={ariaSort(k)}>
+                <button className={`sort${sort.key === k ? ' on' : ''}`} onClick={() => setSortKey(k)}>
+                  {label} {arrow(k)}
+                </button>
+              </span>
+            ))}
+            <span className="c-actions" />
           </div>
-        ))}
-      </div>
-      {listing && <div className="tiny muted foot">{formatSize(listing.freeBytes)} free on the server</div>}
 
-      {dragging && (
-        <div className="dropzone">
-          <div>
-            <div className="big-icon">⬆️</div>
-            Drop to upload to <strong>{path || 'Home'}</strong>
-          </div>
-        </div>
-      )}
+          {listing && entries.length === 0 && (
+            <div className="empty">
+              <I.upload size={36} />
+              <strong>{path ? 'This folder is empty' : 'Nothing here yet'}</strong>
+              <span className="muted">Drop files anywhere on this page, or press Upload.</span>
+            </div>
+          )}
 
-      {items.length > 0 && (
-        <div className="tray">
-          <div className="tray-head">
-            <strong>
-              {finished}/{items.length} uploaded
-            </strong>
-            {finished === items.length && (
-              <button className="ghost small" onClick={() => setItems([])}>
-                Dismiss
-              </button>
-            )}
-          </div>
-          {items.map((i) => (
-            <div className={`up ${i.status}`} key={i.id}>
-              <div className="up-top">
-                <span className="up-name">{i.name}</span>
-                <span className="up-state">
-                  {i.status === 'error' ? i.error : i.status === 'done' ? 'Done' : i.status === 'queued' ? 'Waiting' : `${Math.round(i.progress * 100)}%`}
+          {entries.map((e) => {
+            const full = join(path, e.name);
+            const isDir = e.type === 'dir';
+            const on = selected.has(e.name);
+            return (
+              <div
+                key={e.name}
+                role="row"
+                aria-selected={on}
+                className={`row${on ? ' sel' : ''}${dropOn === full ? ' drop' : ''}`}
+                draggable
+                onDragStart={(ev) => onRowDragStart(ev, e.name)}
+                onClick={(ev) => select(ev, e.name)}
+                onDoubleClick={() => openEntry(e)}
+                onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)}
+                onMouseLeave={peek.hide}
+                {...(isDir ? dropProps(full) : {})}
+              >
+                <span className="c-check" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
+                  <input type="checkbox" aria-label={`Select ${e.name}`} checked={on} onChange={() => toggleCheck(e.name)} />
+                </span>
+                <FileTile name={e.name} isDir={isDir} size={44} />
+                <span className="c-name name">
+                  {isDir ? (
+                    <button
+                      className="link-name"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        goTo(full);
+                      }}
+                    >
+                      {e.name}
+                    </button>
+                  ) : (
+                    <span className="file-name">{e.name}</span>
+                  )}
+                  {e.favorite && (
+                    <span className="fav-dot" title="Favorite">
+                      <StarFilled size={14} />
+                    </span>
+                  )}
+                </span>
+                <span className="c-type muted">{typeOf(e.name, isDir).label}</span>
+                <span className="c-size muted">{isDir ? '—' : formatSize(e.size)}</span>
+                <span className="c-when muted">{formatWhen(e.mtime)}</span>
+                <span className="c-actions row-actions" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
+                  <button className={`act star${e.favorite ? ' on' : ''}`} aria-label={e.favorite ? `Unstar ${e.name}` : `Star ${e.name}`} title={e.favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={() => void toggleFavorite([full], !e.favorite)}>
+                    {e.favorite ? <StarFilled size={22} /> : <I.star size={22} />}
+                  </button>
+                  <button className="act" aria-label={`Quick look at ${e.name}`} title={isDir ? 'Open' : 'Quick Look'} onClick={() => openEntry(e)}>
+                    <I.eye size={22} />
+                  </button>
+                  <button className="act" aria-label={`Share ${e.name}`} title="Share link" onClick={() => share(e)}>
+                    <I.link size={22} />
+                  </button>
+                  <button className="act" aria-label={isDir ? `Download ${e.name} as ZIP` : `Download ${e.name}`} title={isDir ? 'Download as ZIP' : 'Download'} onClick={() => (isDir ? downloadZip([full]) : downloadFile(full))}>
+                    <I.download size={22} />
+                  </button>
+                  <button
+                    className="act"
+                    aria-label={`More for ${e.name}`}
+                    aria-haspopup="menu"
+                    title="More"
+                    onMouseDown={(ev) => ev.stopPropagation()}
+                    onClick={(ev) => {
+                      const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+                      setMenu({ entry: e, x: r.right, y: r.bottom });
+                    }}
+                  >
+                    <I.more size={22} />
+                  </button>
                 </span>
               </div>
-              <div className="bar">
-                <i style={{ width: `${i.progress * 100}%` }} />
-              </div>
-            </div>
-          ))}
+            );
+          })}
+        </div>
+        {listing && (
+          <div className="tiny muted foot">
+            {entries.length} item{entries.length === 1 ? '' : 's'} · {formatSize(listing.freeBytes)} free · Press <kbd>?</kbd> for shortcuts
+          </div>
+        )}
+      </section>
+
+      {menu && (
+        <div
+          className="menu"
+          role="menu"
+          style={{ top: Math.min(menu.y + 4, window.innerHeight - 290), left: Math.max(8, menu.x - 220) }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {(() => {
+            const m = menu.entry;
+            const full = join(path, m.name);
+            const isDir = m.type === 'dir';
+            const run = (fn: () => void) => () => {
+              setMenu(null);
+              fn();
+            };
+            return (
+              <>
+                <button role="menuitem" onClick={run(() => (isDir ? downloadZip([full]) : downloadFile(full)))}>
+                  <I.download size={20} /> {isDir ? 'Download as ZIP' : 'Download'}
+                </button>
+                <button role="menuitem" onClick={run(() => setDialog({ kind: 'rename', path: full, isDir }))}>
+                  <I.edit size={20} /> Rename <kbd>F2</kbd>
+                </button>
+                <button role="menuitem" onClick={run(() => setDialog({ kind: 'move', paths: [full] }))}>
+                  <I.move size={20} /> Move to…
+                </button>
+                {isDir ? (
+                  <button role="menuitem" onClick={run(() => setDialog({ kind: 'pass', path: full }))}>
+                    <I.inbox size={20} /> Upload link
+                  </button>
+                ) : (
+                  <>
+                    <button role="menuitem" onClick={run(() => setDialog({ kind: 'versions', path: full }))}>
+                      <I.history size={20} /> Version history
+                    </button>
+                    <button role="menuitem" onClick={run(() => void openPublic(full).catch(fail))}>
+                      <I.external size={20} /> Open in new tab
+                    </button>
+                  </>
+                )}
+                <button role="menuitem" onClick={run(() => share(m))}>
+                  <I.qr size={20} /> Link &amp; QR code
+                </button>
+                <hr />
+                <button role="menuitem" className="danger-item" onClick={run(() => void trash([full]))}>
+                  <I.trash size={20} /> Move to Trash <kbd>Del</kbd>
+                </button>
+              </>
+            );
+          })()}
         </div>
       )}
 
-      {dialog?.kind === 'share' && (
-        <ShareModal path={join(path, dialog.entry.name)} isFolder={dialog.entry.type === 'dir'} onClose={() => setDialog(null)} />
+      {pageDrag && (
+        <div className="drop-veil" aria-hidden="true">
+          <div className="drop-card">
+            <I.upload size={44} />
+            <strong>Drop to upload to “{folderName}”</strong>
+          </div>
+        </div>
       )}
-      {dialog?.kind === 'pass' && <PassModal path={join(path, dialog.entry.name)} onClose={() => setDialog(null)} />}
+
+      {peek.card}
+      <UploadTray uploads={uploads} />
+      <Toasts toasts={toasts.toasts} dismiss={toasts.dismiss} />
+
+      {look && (
+        <QuickLook
+          items={look.items}
+          index={look.index}
+          onIndex={(i) => setLook({ ...look, index: i })}
+          onClose={() => setLook(null)}
+          onOpenTab={(it) => void openPublic(it.path).catch(fail)}
+          onDownload={(it) => (it.isDir ? downloadZip([it.path]) : downloadFile(it.path))}
+        />
+      )}
+
+      {conflict && <ConflictModal names={conflict.names} total={conflict.files.length} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
+
+      {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'folder' && (
         <FolderModal
           onClose={() => setDialog(null)}
           onCreate={async (name) => {
             await api('POST', '/api/folders', { path, name });
             setDialog(null);
-            await load();
+            changed();
           }}
         />
       )}
-      {dialog?.kind === 'delete' && (
-        <Modal title={`Delete “${dialog.entry.name}”?`} onClose={() => setDialog(null)}>
-          <p className="muted">
-            {dialog.entry.type === 'dir' ? 'The folder and everything in it will be permanently removed.' : 'This file will be permanently removed.'} Links
-            pointing to it stop working.
-          </p>
+      {dialog?.kind === 'rename' && (
+        <RenameModal
+          path={dialog.path}
+          isDir={dialog.isDir}
+          onClose={() => setDialog(null)}
+          onRename={async (name) => {
+            await api('POST', '/api/rename', { path: dialog.path, name });
+            setDialog(null);
+            setSelected(new Set());
+            changed();
+          }}
+        />
+      )}
+      {dialog?.kind === 'move' && <MoveModal paths={dialog.paths} version={treeVersion} onClose={() => setDialog(null)} onMove={(dest) => move(dialog.paths, dest)} />}
+      {dialog?.kind === 'shared-move' && (
+        <ConfirmModal
+          title="This folder is shared"
+          confirm="Move anyway"
+          onClose={() => setDialog(null)}
+          onConfirm={() => void move(dialog.paths, dialog.dest, true).catch(fail)}
+        >
+          Anyone with a link to “{dialog.dest ? baseOf(dialog.dest) : 'Home'}” will be able to see what you’re moving in. Move it anyway?
+        </ConfirmModal>
+      )}
+      {dialog?.kind === 'versions' && <VersionsModal path={dialog.path} onClose={() => setDialog(null)} onChanged={changed} />}
+      {dialog?.kind === 'help' && (
+        <Modal title="Keyboard shortcuts" onClose={() => setDialog(null)}>
+          <dl className="shortcuts">
+            {SHORTCUTS.map(([k, v]) => (
+              <div key={k}>
+                <dt>
+                  <kbd>{k}</kbd>
+                </dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="tiny muted">Drag rows onto a folder, the left bar, or a breadcrumb to move them. Drop files from your computer anywhere to upload.</p>
           <div className="modal-actions">
             <button className="ghost" onClick={() => setDialog(null)}>
-              Cancel
-            </button>
-            <button
-              className="danger"
-              onClick={async () => {
-                const target = join(path, dialog.entry.name);
-                setDialog(null);
-                try {
-                  await api('DELETE', `/api/files?path=${encodeURIComponent(target)}`);
-                } catch (err) {
-                  setError((err as Error).message);
-                }
-                await load();
-              }}
-            >
-              Delete
+              Close
             </button>
           </div>
         </Modal>
       )}
-    </>
-  );
-}
-
-function IconBtn({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button className="icon-btn" title={label} aria-label={label} onClick={onClick}>
-      {children}
-    </button>
-  );
-}
-
-function FolderModal({ onClose, onCreate }: { onClose: () => void; onCreate: (name: string) => Promise<void> }) {
-  const [name, setName] = useState('');
-  const [error, setError] = useState('');
-  return (
-    <Modal title="New folder" onClose={onClose}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          try {
-            await onCreate(name);
-          } catch (err) {
-            setError((err as Error).message);
-          }
-        }}
-      >
-        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Folder name" aria-label="Folder name" />
-        {error && <div className="error">{error}</div>}
-        <div className="modal-actions">
-          <button type="button" className="ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary" disabled={!name.trim()}>
-            Create
-          </button>
-        </div>
-      </form>
-    </Modal>
+    </div>
   );
 }

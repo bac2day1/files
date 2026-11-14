@@ -112,6 +112,10 @@ proxy_send_timeout 300s;</pre></td></tr></table>
     <div class="card"><h4>📥 Let someone upload</h4><p class="muted">Creates an upload link that closes by itself (15 min → 7 days). Visitors can only add files — never see, change or delete anything.</p></div>
     <div class="card"><h4>🌐 Host a mini website</h4><p class="muted">Put an <code>index.html</code> (plus images/CSS/JS) in a folder and share it. The link opens the page itself. Add <code>?list</code> to the link to see the file list instead.</p></div>
     <div class="card"><h4>🎬 Video</h4><p class="muted">MP4 links open a clean player: play, scrub, volume, fullscreen. Keyboard: space, ←/→, ↑/↓, F, M.</p></div>
+    <div class="card"><h4>🔎 Find anything</h4><p class="muted">Press <b>/</b> and type. Smart search matches names and the words inside text files, including similar meanings. <b>Exact words</b> is strict matching.</p></div>
+    <div class="card"><h4>🗑️ Nothing is lost by accident</h4><p class="muted">Delete moves things to <b>Trash</b> (kept 30 days by default; change in Settings). Every delete has an Undo, and replaced files keep their last 10 versions.</p></div>
+    <div class="card"><h4>📱 QR codes &amp; one folder link</h4><p class="muted">Any link has a QR code (PNG or SVG). Choosing “Use the folder’s link” gives every file in a folder the same address, so pages can link to each other.</p></div>
+    <div class="card"><h4>🔐 Passkeys</h4><p class="muted">Add Face ID, Touch ID or a security key in <b>Settings</b> for one-tap sign-in. The authenticator code still works as a fallback.</p></div>
   </div>
 
   <h2>What keeps it safe</h2>
@@ -121,6 +125,7 @@ proxy_send_timeout 300s;</pre></td></tr></table>
     <tr><td>🔗 Links</td><td>Each link carries a 256-bit random code — not guessable. Expire automatically or turn off in one click.</td></tr>
     <tr><td>📥 Upload links</td><td>Time-limited. Visitors can’t upload web pages, scripts or SVGs; only text, images, MP4/WebM and PDF. Capped at 2 GB per file and 20 GB per folder.</td></tr>
     <tr><td>📂 File access</td><td>Visitors can’t escape their folder (no <code>../</code>, no shortcuts/symlinks, no hidden files).</td></tr>
+    <tr><td>✅ Approvals</td><td>Upload links can hold files in a private waiting area until you approve them under <b>Activity</b>.</td></tr>
     <tr><td>📦 Container</td><td>Read-only, all extra privileges removed, runs only this app.</td></tr>
   </table>
 

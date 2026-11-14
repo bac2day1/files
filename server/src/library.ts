@@ -1,0 +1,192 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Config } from './config.js';
+import type { Store, TrashItem, VersionRecord } from './db.js';
+import { HttpError, cleanSegments, dirSize, resolveSafe } from './paths.js';
+import { baseOf, exists, isInside, moveAcross, parentOf, rebase, uniqueName } from './tree.js';
+
+const MAX_VERSIONS_PER_FILE = 10;
+const newId = () => crypto.randomBytes(6).toString('hex');
+
+/**
+ * Everything that changes where things live or keeps old copies: Trash, version history,
+ * and keeping links, stars and history attached when items are renamed or moved.
+ */
+export class Library {
+  constructor(
+    private config: Config,
+    private store: Store,
+  ) {}
+
+  private get root() {
+    return this.config.filesDir;
+  }
+
+  /** Keeps links, stars and history pointing at the same things after a rename or move. */
+  followMove(from: string, to: string) {
+    const d = this.store.data;
+    for (const s of d.shares) s.path = rebase(s.path, from, to);
+    for (const p of d.passes) p.path = rebase(p.path, from, to);
+    d.favorites = d.favorites.map((f) => rebase(f, from, to));
+    for (const v of d.versions) v.path = rebase(v.path, from, to);
+  }
+
+  // ---- Trash ----
+
+  async trash(rel: string): Promise<TrashItem> {
+    const target = await resolveSafe(this.root, rel);
+    if (target.segments.length === 0) throw new HttpError(400, 'Cannot delete the top folder');
+    if (!target.stat || !(target.stat.isDirectory() || target.stat.isFile())) throw new HttpError(404, 'Not found');
+    const id = newId();
+    const dir = path.join(this.config.trashDir, id);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const size = target.stat.isDirectory() ? await dirSize(target.abs) : target.stat.size;
+    await moveAcross(target.abs, path.join(dir, 'item'));
+
+    const itemPath = target.segments.join('/');
+    const item: TrashItem = {
+      id,
+      path: itemPath,
+      name: baseOf(itemPath),
+      type: target.stat.isDirectory() ? 'dir' : 'file',
+      size,
+      deletedAt: Date.now(),
+    };
+    const d = this.store.data;
+    d.trash.push(item);
+    // Links to something in Trash stay off even after it is restored; the owner makes new ones on purpose.
+    d.shares = d.shares.filter((s) => !isInside(s.path, itemPath));
+    d.passes = d.passes.filter((p) => !isInside(p.path, itemPath));
+    d.favorites = d.favorites.filter((f) => !isInside(f, itemPath));
+    this.store.log('delete', itemPath);
+    await this.store.save();
+    return item;
+  }
+
+  private async ensureFolder(rel: string): Promise<string> {
+    const segments = cleanSegments(rel);
+    if (!segments) throw new HttpError(400, 'Invalid path');
+    let abs = this.root;
+    for (const seg of segments) {
+      abs = path.join(abs, seg);
+      const st = await fs.promises.lstat(abs).catch(() => null);
+      if (!st) await fs.promises.mkdir(abs);
+      else if (!st.isDirectory()) throw new HttpError(409, 'A file is in the way of the original folder');
+    }
+    return abs;
+  }
+
+  async restore(id: string): Promise<{ path: string }> {
+    const d = this.store.data;
+    const item = d.trash.find((t) => t.id === id);
+    if (!item) throw new HttpError(404, 'That item is no longer in Trash');
+    const src = path.join(this.config.trashDir, id, 'item');
+    if (!(await exists(src))) {
+      d.trash = d.trash.filter((t) => t.id !== id);
+      await this.store.save();
+      throw new HttpError(404, 'That item is no longer in Trash');
+    }
+    const parentRel = parentOf(item.path);
+    const parentAbs = await this.ensureFolder(parentRel);
+    const name = await uniqueName(parentAbs, item.name, '(restored)');
+    await moveAcross(src, path.join(parentAbs, name));
+    await fs.promises.rm(path.join(this.config.trashDir, id), { recursive: true, force: true });
+    d.trash = d.trash.filter((t) => t.id !== id);
+    const restored = parentRel ? `${parentRel}/${name}` : name;
+    this.store.log('restore', restored);
+    await this.store.save();
+    return { path: restored };
+  }
+
+  async purge(id: string): Promise<void> {
+    const d = this.store.data;
+    const item = d.trash.find((t) => t.id === id);
+    if (!item) return;
+    await fs.promises.rm(path.join(this.config.trashDir, id), { recursive: true, force: true });
+    d.trash = d.trash.filter((t) => t.id !== id);
+    // Old versions only make sense next to a file that exists; once it is gone for good, so is its history.
+    if (!(await exists(path.join(this.root, ...item.path.split('/'))))) {
+      for (const v of d.versions.filter((v) => isInside(v.path, item.path))) await this.dropVersionFile(v.id);
+      d.versions = d.versions.filter((v) => !isInside(v.path, item.path));
+    }
+  }
+
+  async emptyTrash(): Promise<number> {
+    const ids = this.store.data.trash.map((t) => t.id);
+    for (const id of ids) await this.purge(id);
+    if (ids.length) await this.store.save();
+    return ids.length;
+  }
+
+  /** Removes whatever has sat in Trash longer than the owner's setting. */
+  async pruneTrash(now = Date.now()): Promise<number> {
+    const days = this.store.data.settings.trashDays;
+    if (!days) return 0;
+    const cutoff = now - days * 24 * 3600 * 1000;
+    const old = this.store.data.trash.filter((t) => t.deletedAt < cutoff);
+    for (const t of old) await this.purge(t.id);
+    if (old.length) await this.store.save();
+    return old.length;
+  }
+
+  // ---- Version history ----
+
+  private versionFile(id: string) {
+    return path.join(this.config.versionsDir, id);
+  }
+
+  private async dropVersionFile(id: string) {
+    await fs.promises.rm(this.versionFile(id), { force: true });
+  }
+
+  /** Keeps the current bytes of a file as an older version. Uses a hard link when possible so nothing is copied. */
+  async archiveVersion(rel: string, abs: string): Promise<VersionRecord> {
+    const st = await fs.promises.stat(abs);
+    const id = newId();
+    await fs.promises.mkdir(this.config.versionsDir, { recursive: true });
+    await fs.promises.link(abs, this.versionFile(id)).catch(() => fs.promises.copyFile(abs, this.versionFile(id)));
+    const record: VersionRecord = { id, path: rel, savedAt: st.mtimeMs, replacedAt: Date.now(), size: st.size };
+    const d = this.store.data;
+    d.versions.push(record);
+    const mine = d.versions.filter((v) => v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
+    for (const old of mine.slice(MAX_VERSIONS_PER_FILE)) await this.dropVersionFile(old.id);
+    const dropped = new Set(mine.slice(MAX_VERSIONS_PER_FILE).map((v) => v.id));
+    d.versions = d.versions.filter((v) => !dropped.has(v.id));
+    return record;
+  }
+
+  versionsFor(rel: string): VersionRecord[] {
+    return this.store.data.versions.filter((v) => v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
+  }
+
+  async versionPath(rel: string, id: string): Promise<{ abs: string; record: VersionRecord }> {
+    const record = this.store.data.versions.find((v) => v.id === id && v.path === rel);
+    if (!record || !(await exists(this.versionFile(id)))) throw new HttpError(404, 'That version is no longer available');
+    return { abs: this.versionFile(id), record };
+  }
+
+  async restoreVersion(rel: string, id: string): Promise<void> {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+    const { abs } = await this.versionPath(rel, id);
+    // Copy first: archiving the current file may push the oldest version out, which could be this one.
+    const tmp = path.join(path.dirname(target.abs), `.restore-${newId()}`);
+    await fs.promises.copyFile(abs, tmp);
+    try {
+      await this.archiveVersion(rel, target.abs);
+      await fs.promises.rename(tmp, target.abs);
+    } catch (err) {
+      await fs.promises.rm(tmp, { force: true });
+      throw err;
+    }
+    this.store.log('restore-version', rel);
+    await this.store.save();
+  }
+
+  async deleteVersion(rel: string, id: string): Promise<void> {
+    await this.dropVersionFile(id);
+    this.store.data.versions = this.store.data.versions.filter((v) => !(v.id === id && v.path === rel));
+    await this.store.save();
+  }
+}

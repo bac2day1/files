@@ -7,7 +7,10 @@ import { Auth } from './auth.js';
 import type { Config } from './config.js';
 import { registerContentRoutes } from './contentRoutes.js';
 import { Store } from './db.js';
+import { Library } from './library.js';
 import { HttpError, cleanSegments } from './paths.js';
+import { registerPasskeys } from './passkeys.js';
+import { SearchIndex } from './search.js';
 import { UploadManager } from './uploads.js';
 
 const WEB_TYPES: Record<string, string> = {
@@ -33,6 +36,9 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   const store = new Store(config.dbPath);
   const uploads = new UploadManager(config.tmpDir, config.minFreeBytes, config.dataDir);
   const auth = new Auth(store, config, opts.log ?? ((m) => console.log(m)));
+  const library = new Library(config, store);
+  const search = new SearchIndex(config);
+  fs.mkdirSync(config.trashDir, { recursive: true });
 
   const app = Fastify({
     trustProxy: true,
@@ -48,9 +54,18 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
     const d = store.data;
     const before = d.shares.length + d.passes.length + d.sessions.length;
     d.shares = d.shares.filter((s) => !(s.label === '__preview' && s.expiresAt !== null && s.expiresAt < now));
-    d.passes = d.passes.filter((p) => p.expiresAt > now - 7 * 24 * 3600 * 1000);
+    // An upload link with files still waiting for approval has to stay until the owner decides.
+    const holdsIncoming = (id: string) => {
+      try {
+        return fs.readdirSync(path.join(config.incomingDir, id)).length > 0;
+      } catch {
+        return false;
+      }
+    };
+    d.passes = d.passes.filter((p) => p.expiresAt > now - 7 * 24 * 3600 * 1000 || holdsIncoming(p.id));
     d.sessions = d.sessions.filter((s) => s.expiresAt > now);
     if (d.shares.length + d.passes.length + d.sessions.length !== before) void store.save();
+    void library.pruneTrash().catch(() => {});
   };
   pruneExpired();
   const prune = setInterval(pruneExpired, 60 * 60 * 1000);
@@ -84,7 +99,12 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
     });
 
     auth.register(admin);
-    registerAdminApi(admin, { config, store, auth, uploads });
+    registerPasskeys(admin, { config, store, auth });
+    // Anything that changes files may change what search should find.
+    admin.addHook('onResponse', async (req, reply) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) search.markDirty();
+    });
+    registerAdminApi(admin, { config, store, auth, uploads, library, search, onChange: () => search.markDirty() });
 
     const serveWeb = async (rel: string, reply: import('fastify').FastifyReply) => {
       const segments = cleanSegments(rel) ?? [];
@@ -106,7 +126,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   });
 
   app.register(async (content) => {
-    registerContentRoutes(content, { config, store, uploads });
+    registerContentRoutes(content, { config, store, uploads, search });
   });
 
   app.addHook('onClose', async () => {

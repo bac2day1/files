@@ -3,14 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
+import { registerAdminExtras } from './adminExtras.js';
 import type { Auth } from './auth.js';
 import type { Config } from './config.js';
 import type { Pass, Share, Store } from './db.js';
-import { HttpError, allowedExtensions, cleanName, resolveSafe } from './paths.js';
-import { CHUNK_BODY_LIMIT, type UploadManager } from './uploads.js';
+import type { Library } from './library.js';
+import { HttpError, allowedExtensions, cleanName, isAllowedUpload, resolveSafe } from './paths.js';
+import { sendFile } from './sendFile.js';
+import type { SearchIndex } from './search.js';
+import { isInside, moveAcross, parentOf, uniqueName } from './tree.js';
+import { CHUNK_BODY_LIMIT, type Conflict, type UploadManager } from './uploads.js';
 
 const MAX_SHARE_SECONDS = 365 * 24 * 3600;
 const MAX_PASS_SECONDS = 7 * 24 * 3600;
+const PREVIEW_SECONDS = 600;
 
 const newToken = () => crypto.randomBytes(32).toString('base64url');
 const newId = () => crypto.randomBytes(6).toString('hex');
@@ -38,19 +44,61 @@ function cleanLabel(value: unknown): string {
   return typeof value === 'string' ? value.replace(/[\x00-\x1f]/g, '').trim().slice(0, 80) : '';
 }
 
+function cleanMessage(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/[\x00-\x08\x0b-\x1f]/g, '').trim().slice(0, 300) : '';
+}
+
+/** Turns what the owner ticked into a clean list of extensions that uploads are allowed to use at all. */
+export function cleanTypes(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new HttpError(400, 'Invalid file types');
+  const allowed = new Set(allowedExtensions('pass'));
+  const picked = [...new Set(value.map((v) => String(v).toLowerCase().replace(/^\./, '')))];
+  if (picked.some((e) => !allowed.has(e))) throw new HttpError(400, 'One of those file types is not allowed for upload links');
+  return picked.length === 0 || picked.length === allowed.size ? undefined : picked;
+}
+
 export function registerAdminApi(
   app: FastifyInstance,
-  deps: { config: Config; store: Store; auth: Auth; uploads: UploadManager },
+  deps: { config: Config; store: Store; auth: Auth; uploads: UploadManager; library: Library; search: SearchIndex; onChange?: () => void },
 ) {
-  const { config, store, auth, uploads } = deps;
+  const { config, store, auth, uploads, library } = deps;
+  const changed = () => deps.onChange?.();
   const root = config.filesDir;
 
   app.register(async (api) => {
     api.addHook('onRequest', auth.requireLogin);
+    registerAdminExtras(api, { config, search: deps.search });
+
+    /** Resolves starred paths, quietly forgetting ones that no longer exist. */
+    async function liveFavorites() {
+      const live = [];
+      const keep: string[] = [];
+      for (const rel of store.data.favorites) {
+        const t = await resolveSafe(root, rel).catch(() => null);
+        if (!t?.stat || !(t.stat.isDirectory() || t.stat.isFile())) continue;
+        keep.push(rel);
+        live.push({
+          path: rel,
+          dir: parentOf(rel),
+          name: t.segments.at(-1)!,
+          type: t.stat.isDirectory() ? ('dir' as const) : ('file' as const),
+          size: t.stat.isDirectory() ? 0 : t.stat.size,
+          mtime: t.stat.mtimeMs,
+        });
+      }
+      if (keep.length !== store.data.favorites.length) {
+        store.data.favorites = keep;
+        await store.save();
+      }
+      return live;
+    }
 
     api.get<{ Querystring: { path?: string } }>('/api/files', async (req) => {
       const target = await resolveSafe(root, req.query.path);
       if (!target.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+      const here = target.segments.join('/');
+      const starred = new Set(store.data.favorites);
       const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
       const entries = [];
       for (const d of dirents) {
@@ -61,11 +109,116 @@ export function registerAdminApi(
           type: d.isDirectory() ? ('dir' as const) : ('file' as const),
           size: d.isDirectory() ? 0 : st.size,
           mtime: st.mtimeMs,
+          favorite: starred.has(here ? `${here}/${d.name}` : d.name),
         });
       }
       entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'dir' ? -1 : 1));
       const fsInfo = await fs.promises.statfs(root);
-      return { path: target.segments.join('/'), entries, freeBytes: fsInfo.bavail * fsInfo.bsize, allowed: allowedExtensions('admin') };
+      return {
+        path: here,
+        entries,
+        favorites: await liveFavorites(),
+        freeBytes: fsInfo.bavail * fsInfo.bsize,
+        allowed: allowedExtensions('admin'),
+      };
+    });
+
+    api.get<{ Querystring: { path?: string } }>('/api/folders', async (req) => {
+      const target = await resolveSafe(root, req.query.path);
+      if (!target.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+      const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
+      const folders = dirents.filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name);
+      folders.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      return { folders };
+    });
+
+    api.get<{ Querystring: { path?: string } }>('/api/download', async (req, reply) => {
+      const target = await resolveSafe(root, req.query.path);
+      if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+      return sendFile(req, reply, target.abs, target.stat, {
+        mime: 'application/octet-stream',
+        download: true,
+        fileName: target.segments.at(-1)!,
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    });
+
+    api.post<{ Body: { path?: string; favorite?: boolean } }>('/api/favorites', async (req) => {
+      const target = await resolveSafe(root, req.body?.path);
+      if (target.segments.length === 0 || !target.stat || !(target.stat.isDirectory() || target.stat.isFile())) {
+        throw new HttpError(404, 'Pick a file or a folder inside the top folder');
+      }
+      const rel = target.segments.join('/');
+      const rest = store.data.favorites.filter((f) => f !== rel);
+      store.data.favorites = req.body?.favorite === false ? rest : [...rest, rel];
+      await store.save();
+      return { ok: true };
+    });
+
+    const followMove = (from: string, to: string) => library.followMove(from, to);
+
+    api.post<{ Body: { path?: string; name?: string } }>('/api/rename', async (req) => {
+      const name = cleanName(req.body?.name);
+      if (!name) throw new HttpError(400, 'That name cannot be used');
+      const target = await resolveSafe(root, req.body?.path);
+      if (target.segments.length === 0) throw new HttpError(400, 'Cannot rename the top folder');
+      if (!target.stat) throw new HttpError(404, 'Not found');
+      if (target.stat.isFile() && !isAllowedUpload(name, 'admin')) throw new HttpError(415, 'That file type is not allowed here');
+      const from = target.segments.join('/');
+      const to = [...target.segments.slice(0, -1), name].join('/');
+      if (from === to) return { ok: true, path: to };
+      const dest = path.join(path.dirname(target.abs), name);
+      const clash = await fs.promises.lstat(dest).catch(() => null);
+      // Same inode means a case-only rename on a case-insensitive disk, which is fine.
+      if (clash && !(clash.ino === target.stat.ino && clash.dev === target.stat.dev)) {
+        throw new HttpError(409, 'Something with that name already exists');
+      }
+      await fs.promises.rename(target.abs, dest);
+      followMove(from, to);
+      store.log('rename', to, `from ${from}`);
+      await store.save();
+      changed();
+      return { ok: true, path: to };
+    });
+
+    api.post<{ Body: { paths?: string[]; dest?: string; confirmShared?: boolean } }>('/api/move', async (req) => {
+      const paths = req.body?.paths;
+      if (!Array.isArray(paths) || paths.length === 0 || paths.length > 500) throw new HttpError(400, 'Nothing to move');
+      const dest = await resolveSafe(root, req.body?.dest);
+      if (!dest.stat?.isDirectory()) throw new HttpError(404, 'Destination folder not found');
+      const destRel = dest.segments.join('/');
+
+      const now = Date.now();
+      const exposed = store.data.shares.some(
+        (s) => s.label !== '__preview' && (s.expiresAt === null || s.expiresAt > now) && isInside(destRel, s.path),
+      );
+      if (exposed && req.body?.confirmShared !== true) return { moved: [], failed: [], needsConfirm: true };
+
+      const moved: string[] = [];
+      const failed: { path: string; error: string }[] = [];
+      for (const raw of [...new Set(paths)]) {
+        try {
+          const src = await resolveSafe(root, raw);
+          if (src.segments.length === 0 || !src.stat) throw new HttpError(404, 'Not found');
+          const from = src.segments.join('/');
+          const name = src.segments.at(-1)!;
+          if (parentOf(from) === destRel) continue;
+          if (isInside(destRel, from)) throw new HttpError(400, 'A folder cannot go inside itself');
+          const to = destRel ? `${destRel}/${name}` : name;
+          if (await fs.promises.lstat(path.join(dest.abs, name)).catch(() => null)) {
+            throw new HttpError(409, 'Something with that name is already there');
+          }
+          await fs.promises.rename(src.abs, path.join(dest.abs, name));
+          followMove(from, to);
+          store.log('move', to, `from ${from}`);
+          moved.push(to);
+        } catch (err) {
+          failed.push({ path: String(raw), error: err instanceof HttpError ? err.message : 'Could not move this' });
+        }
+      }
+      await store.save();
+      changed();
+      return { moved, failed, needsConfirm: false };
     });
 
     api.post<{ Body: { path?: string; name?: string } }>('/api/folders', async (req) => {
@@ -83,16 +236,117 @@ export function registerAdminApi(
     });
 
     api.delete<{ Querystring: { path?: string } }>('/api/files', async (req) => {
-      const target = await resolveSafe(root, req.query.path);
-      if (target.segments.length === 0) throw new HttpError(400, 'Cannot delete the top folder');
-      if (!target.stat) throw new HttpError(404, 'Not found');
-      await fs.promises.rm(target.abs, { recursive: true, force: true });
-      const rel = target.segments.join('/');
-      const inside = (p: string) => p === rel || p.startsWith(`${rel}/`);
-      store.data.shares = store.data.shares.filter((s) => !inside(s.path));
-      store.data.passes = store.data.passes.filter((p) => !inside(p.path));
+      const item = await library.trash(String(req.query.path ?? ''));
+      changed();
+      return { ok: true, trashed: [item.id] };
+    });
+
+    /** Deletes several things at once. Everything goes to Trash, and the returned ids let the page offer Undo. */
+    api.post<{ Body: { paths?: string[] } }>('/api/delete', async (req) => {
+      const paths = req.body?.paths;
+      if (!Array.isArray(paths) || paths.length === 0 || paths.length > 500) throw new HttpError(400, 'Nothing to delete');
+      const trashed: string[] = [];
+      const failed: { path: string; error: string }[] = [];
+      for (const p of [...new Set(paths.map(String))]) {
+        try {
+          trashed.push((await library.trash(p)).id);
+        } catch (err) {
+          failed.push({ path: p, error: err instanceof HttpError ? err.message : 'Could not delete this' });
+        }
+      }
+      changed();
+      return { trashed, failed };
+    });
+
+    api.get('/api/trash', async () => {
+      const items = [...store.data.trash].sort((a, b) => b.deletedAt - a.deletedAt);
+      const days = store.data.settings.trashDays;
+      return {
+        items: items.map((t) => ({ ...t, purgeAt: days ? t.deletedAt + days * 24 * 3600 * 1000 : null })),
+        trashDays: days,
+        totalBytes: items.reduce((n, t) => n + t.size, 0),
+      };
+    });
+
+    api.post<{ Params: { id: string } }>('/api/trash/:id/restore', async (req) => {
+      const out = await library.restore(req.params.id);
+      changed();
+      return out;
+    });
+
+    api.delete<{ Params: { id: string } }>('/api/trash/:id', async (req) => {
+      await library.purge(req.params.id);
       await store.save();
       return { ok: true };
+    });
+
+    api.delete('/api/trash', async () => ({ removed: await library.emptyTrash() }));
+
+    api.get('/api/settings', async () => ({ ...store.data.settings }));
+
+    api.put<{ Body: { trashDays?: number } }>('/api/settings', async (req) => {
+      const days = req.body?.trashDays;
+      if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 3650) throw new HttpError(400, 'Choose between 0 (keep forever) and 3650 days');
+      store.data.settings.trashDays = days;
+      await store.save();
+      await library.pruneTrash();
+      return { ...store.data.settings };
+    });
+
+    api.get<{ Querystring: { path?: string } }>('/api/versions', async (req) => {
+      const target = await resolveSafe(root, req.query.path);
+      if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+      return {
+        versions: library.versionsFor(target.segments.join('/')).map(({ id, savedAt, replacedAt, size }) => ({ id, savedAt, replacedAt, size })),
+        current: { size: target.stat.size, mtime: target.stat.mtimeMs },
+      };
+    });
+
+    api.get<{ Querystring: { path?: string; id?: string } }>('/api/versions/download', async (req, reply) => {
+      const target = await resolveSafe(root, req.query.path);
+      const { abs } = await library.versionPath(target.segments.join('/'), String(req.query.id ?? ''));
+      const stat = await fs.promises.stat(abs);
+      return sendFile(req, reply, abs, stat, {
+        mime: 'application/octet-stream',
+        download: true,
+        fileName: target.segments.at(-1)!,
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    });
+
+    api.post<{ Body: { path?: string; id?: string } }>('/api/versions/restore', async (req) => {
+      const target = await resolveSafe(root, req.body?.path);
+      await library.restoreVersion(target.segments.join('/'), String(req.body?.id ?? ''));
+      changed();
+      return { ok: true };
+    });
+
+    api.delete<{ Querystring: { path?: string; id?: string } }>('/api/versions', async (req) => {
+      const target = await resolveSafe(root, req.query.path);
+      await library.deleteVersion(target.segments.join('/'), String(req.query.id ?? ''));
+      return { ok: true };
+    });
+
+    api.get('/api/activity', async () => {
+      const now = Date.now();
+      const week = now + 7 * 24 * 3600 * 1000;
+      const expiringSoon: { id: string; path: string; label: string; expiresAt: number; kind: 'share' | 'upload' }[] = [];
+      const missing: { id: string; path: string; label: string; kind: 'share' | 'upload' }[] = [];
+      let expired = 0;
+      const check = async (id: string, p: string, label: string, expiresAt: number | null, kind: 'share' | 'upload') => {
+        if (label === '__preview') return;
+        if (expiresAt !== null && expiresAt <= now) {
+          expired++;
+          return;
+        }
+        const t = await resolveSafe(root, p).catch(() => null);
+        if (!t?.stat) missing.push({ id, path: p, label, kind });
+        else if (expiresAt !== null && expiresAt < week) expiringSoon.push({ id, path: p, label, expiresAt, kind });
+      };
+      for (const s of store.data.shares) await check(s.id, s.path, s.label, s.expiresAt, 'share');
+      for (const p of store.data.passes) await check(p.id, p.path, p.label, p.expiresAt, 'upload');
+      const items = [...store.data.activity].reverse().slice(0, 150);
+      return { items, health: { expiringSoon, missing, expired } };
     });
 
     api.get('/api/links', async () => {
@@ -117,6 +371,9 @@ export function registerAdminApi(
         id: p.id,
         path: p.path,
         label: p.label,
+        message: p.message ?? '',
+        allowedTypes: p.allowedTypes ?? null,
+        approval: p.approval === true,
         createdAt: p.createdAt,
         expiresAt: p.expiresAt,
         expired: p.expiresAt <= now,
@@ -125,12 +382,31 @@ export function registerAdminApi(
       return { shares, passes };
     });
 
-    api.post<{ Body: { path?: string; expiresInSeconds?: number | null; label?: string } }>('/api/shares', async (req) => {
+    api.post<{ Body: { path?: string; expiresInSeconds?: number | null; label?: string; viaFolder?: boolean } }>('/api/shares', async (req) => {
       const target = await resolveSafe(root, req.body?.path);
       if (target.segments.length === 0 || !target.stat || !(target.stat.isDirectory() || target.stat.isFile())) {
         throw new HttpError(404, 'Pick a file or a folder inside the top folder');
       }
       const expiresAt = parseExpiry(req.body?.expiresInSeconds, MAX_SHARE_SECONDS, true);
+
+      if (req.body?.viaFolder === true && target.stat.isFile()) {
+        // Reuse the folder's own link when it lasts at least as long, so one folder keeps one address.
+        const folder = target.segments.slice(0, -1).join('/');
+        if (!folder) throw new HttpError(400, 'Move this file into a folder first, or share only this file');
+        const outlasts = (s: Share) => s.expiresAt === null || (expiresAt !== null && s.expiresAt >= expiresAt);
+        const now = Date.now();
+        let share = store.data.shares.find(
+          (s) => s.path === folder && s.label !== '__preview' && (s.expiresAt === null || s.expiresAt > now) && outlasts(s),
+        );
+        if (!share) {
+          share = { id: newId(), token: newToken(), path: folder, label: cleanLabel(req.body?.label), createdAt: now, expiresAt };
+          store.data.shares.push(share);
+          store.log('share', folder, 'folder link');
+          await store.save();
+        }
+        return { url: shareUrl(config, share.token, target.segments.at(-1)) };
+      }
+
       const share: Share = {
         id: newId(),
         token: newToken(),
@@ -140,8 +416,26 @@ export function registerAdminApi(
         expiresAt,
       };
       store.data.shares.push(share);
+      store.log('share', share.path);
       await store.save();
       return { url: shareUrl(config, share.token, target.stat.isFile() ? target.segments.at(-1) : undefined) };
+    });
+
+    /** Preview links are per folder, so every file opened from one folder shares one address and relative links work. */
+    api.post<{ Body: { path?: string } }>('/api/preview', async (req) => {
+      const target = await resolveSafe(root, req.body?.path);
+      if (target.segments.length === 0 || !target.stat?.isFile()) throw new HttpError(404, 'File not found');
+      const folder = parentOf(target.segments.join('/'));
+      const now = Date.now();
+      store.data.shares = store.data.shares.filter((s) => s.label !== '__preview' || (s.expiresAt !== null && s.expiresAt > now));
+      let share = store.data.shares.find((s) => s.label === '__preview' && s.path === folder);
+      if (!share) {
+        share = { id: newId(), token: newToken(), path: folder, label: '__preview', createdAt: now, expiresAt: now };
+        store.data.shares.push(share);
+      }
+      share.expiresAt = now + PREVIEW_SECONDS * 1000;
+      await store.save();
+      return { url: shareUrl(config, share.token, target.segments.at(-1)) };
     });
 
     api.delete<{ Params: { id: string } }>('/api/shares/:id', async (req) => {
@@ -150,10 +444,12 @@ export function registerAdminApi(
       return { ok: true };
     });
 
-    api.post<{ Body: { path?: string; expiresInSeconds?: number; label?: string } }>('/api/passes', async (req) => {
+    api.post<{ Body: { path?: string; expiresInSeconds?: number; label?: string; message?: string; allowedTypes?: string[]; approval?: boolean } }>('/api/passes', async (req) => {
       const target = await resolveSafe(root, req.body?.path);
       if (!target.stat?.isDirectory()) throw new HttpError(404, 'Pick a folder');
       const expiresAt = parseExpiry(req.body?.expiresInSeconds, MAX_PASS_SECONDS, false)!;
+      const allowedTypes = cleanTypes(req.body?.allowedTypes);
+      const message = cleanMessage(req.body?.message);
       const pass: Pass = {
         id: newId(),
         token: newToken(),
@@ -161,8 +457,12 @@ export function registerAdminApi(
         label: cleanLabel(req.body?.label),
         createdAt: Date.now(),
         expiresAt,
+        ...(message ? { message } : {}),
+        ...(allowedTypes ? { allowedTypes } : {}),
+        ...(req.body?.approval === true ? { approval: true } : {}),
       };
       store.data.passes.push(pass);
+      store.log('upload-link', pass.path, pass.approval ? 'needs approval' : undefined);
       await store.save();
       return { url: passUrl(config, pass.token), expiresAt };
     });
@@ -173,11 +473,95 @@ export function registerAdminApi(
       return { ok: true };
     });
 
-    api.post<{ Body: { dir?: string; name?: string; size?: number } }>('/api/uploads', async (req) => {
+    // ---- Uploads waiting for the owner's OK ----
+    const incomingFiles = async () => {
+      const out: { id: string; passId: string; name: string; size: number; at: number; folder: string; label: string; canApprove: boolean }[] = [];
+      const ids = await fs.promises.readdir(config.incomingDir).catch(() => [] as string[]);
+      for (const passId of ids) {
+        const pass = store.data.passes.find((p) => p.id === passId);
+        const files = await fs.promises.readdir(path.join(config.incomingDir, passId), { withFileTypes: true }).catch(() => []);
+        for (const f of files) {
+          if (!f.isFile() || f.name.startsWith('.')) continue;
+          const st = await fs.promises.stat(path.join(config.incomingDir, passId, f.name));
+          out.push({
+            id: `${passId}/${f.name}`,
+            passId,
+            name: f.name,
+            size: st.size,
+            at: st.mtimeMs,
+            folder: pass?.path ?? '',
+            label: pass?.label ?? '',
+            canApprove: !!pass,
+          });
+        }
+      }
+      return out.sort((a, b) => b.at - a.at);
+    };
+
+    const incomingAbs = (id: unknown) => {
+      const [passId, name, ...extra] = String(id ?? '').split('/');
+      if (!passId || !name || extra.length || !/^[a-f0-9]+$/.test(passId) || cleanName(name) !== name) throw new HttpError(400, 'Invalid item');
+      return { passId, name, abs: path.join(config.incomingDir, passId, name) };
+    };
+
+    api.get('/api/incoming', async () => ({ items: await incomingFiles() }));
+
+    api.post<{ Body: { ids?: string[] } }>('/api/incoming/approve', async (req) => {
+      const ids = req.body?.ids;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200) throw new HttpError(400, 'Nothing selected');
+      const approved: string[] = [];
+      const failed: { id: string; error: string }[] = [];
+      for (const id of ids) {
+        try {
+          const { passId, name, abs } = incomingAbs(id);
+          const pass = store.data.passes.find((p) => p.id === passId);
+          if (!pass) throw new HttpError(404, 'The upload link for this file is gone, so it can only be rejected');
+          const dest = await resolveSafe(root, pass.path);
+          if (!dest.stat?.isDirectory()) throw new HttpError(404, 'The destination folder is gone');
+          const finalName = await uniqueName(dest.abs, name);
+          await moveAcross(abs, path.join(dest.abs, finalName));
+          store.log('approve', pass.path ? `${pass.path}/${finalName}` : finalName);
+          approved.push(String(id));
+        } catch (err) {
+          failed.push({ id: String(id), error: err instanceof HttpError ? err.message : 'Could not approve this' });
+        }
+      }
+      await store.save();
+      changed();
+      return { approved, failed };
+    });
+
+    api.post<{ Body: { ids?: string[] } }>('/api/incoming/reject', async (req) => {
+      const ids = req.body?.ids;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200) throw new HttpError(400, 'Nothing selected');
+      for (const id of ids) {
+        const { name, abs } = incomingAbs(id);
+        await fs.promises.rm(abs, { force: true });
+        store.log('reject', name);
+      }
+      await store.save();
+      return { ok: true };
+    });
+
+    api.post<{ Body: { dir?: string; name?: string; size?: number; conflict?: Conflict } }>('/api/uploads', async (req) => {
       const dir = await resolveSafe(root, req.body?.dir);
       if (!dir.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+      const conflict = req.body?.conflict ?? 'rename';
+      if (!['rename', 'replace', 'skip'].includes(conflict)) throw new HttpError(400, 'Invalid choice');
       const created = await uploads.init(
-        { owner: 'admin', kind: 'admin', dirAbs: dir.abs, maxFileBytes: config.maxAdminFileBytes },
+        {
+          owner: 'admin',
+          kind: 'admin',
+          dirAbs: dir.abs,
+          maxFileBytes: config.maxAdminFileBytes,
+          conflict,
+          onReplace: async (existingAbs, name) => {
+            const rel = [...dir.segments, name].join('/');
+            await library.archiveVersion(rel, existingAbs);
+            store.log('replace', rel);
+            await store.save();
+          },
+        },
         req.body?.name,
         req.body?.size,
       );
@@ -192,9 +576,12 @@ export function registerAdminApi(
       return uploads.append(req.params.id, 'admin', offset, req.body as Readable);
     });
 
-    api.post<{ Params: { id: string } }>('/api/uploads/:id/complete', async (req) =>
-      uploads.complete(req.params.id, 'admin'),
-    );
+    api.post<{ Params: { id: string } }>('/api/uploads/:id/complete', async (req) => {
+      const out = await uploads.complete(req.params.id, 'admin');
+      if (!out.skipped) store.log('upload', out.name);
+      changed();
+      return out;
+    });
 
     api.delete<{ Params: { id: string } }>('/api/uploads/:id', async (req) => {
       await uploads.abort(req.params.id, 'admin');

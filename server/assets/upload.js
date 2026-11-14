@@ -104,12 +104,20 @@
   }
 
   var queue = Promise.resolve();
+  var pending = 0;
+  var failed = 0;
+  var thanks = document.getElementById('thanks');
   function addFiles(files) {
+    thanks.hidden = true;
     Array.prototype.forEach.call(files, function (file) {
       var ui = makeRow(file.name);
+      pending++;
       queue = queue.then(function () {
         ui.set(0, 'Uploading…');
-        return uploadOne(file, ui).then(ui.done, function (e) { ui.fail(e.message); });
+        return uploadOne(file, ui).then(ui.done, function (e) { failed++; ui.fail(e.message); }).then(function () {
+          if (--pending === 0 && failed === 0) thanks.hidden = false;
+          if (pending === 0) failed = 0;
+        });
       });
     });
   }

@@ -76,15 +76,19 @@ export class Auth {
     return this.store.data.auth !== null;
   }
 
-  private checkThrottle(req: FastifyRequest) {
+  checkThrottle(req: FastifyRequest) {
     if (this.perIp.blocked(clientIp(req)) || this.global.blocked('*')) {
       throw new HttpError(429, 'Too many attempts. Wait 15 minutes and try again.');
     }
   }
 
-  private recordFailure(req: FastifyRequest) {
+  recordFailure(req: FastifyRequest) {
     this.perIp.fail(clientIp(req));
     this.global.fail('*');
+  }
+
+  recordSuccess(req: FastifyRequest) {
+    this.perIp.reset(clientIp(req));
   }
 
   isLoggedIn(req: FastifyRequest): boolean {
@@ -95,7 +99,7 @@ export class Auth {
     return this.store.data.sessions.some((s) => s.hash === hash && s.expiresAt > now);
   }
 
-  private async startSession(reply: FastifyReply) {
+  async startSession(reply: FastifyReply) {
     const sid = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
     const sessions = this.store.data.sessions.filter((s) => s.expiresAt > now);
@@ -118,6 +122,7 @@ export class Auth {
   register(app: FastifyInstance) {
     app.get('/api/session', async (req) => ({
       state: !this.enrolled ? 'needs-setup' : this.isLoggedIn(req) ? 'logged-in' : 'logged-out',
+      passkeys: this.store.data.passkeys.length > 0,
     }));
 
     app.post<{ Body: { setupKey?: string } }>('/api/setup/begin', async (req) => {

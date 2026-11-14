@@ -182,6 +182,74 @@ describe('sharing', () => {
   });
 });
 
+describe('file manager actions', () => {
+  it('previews every file in a folder through one shared address, including the top folder', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Site' });
+    await uploadAdmin('Site', 'a.txt', Buffer.from('A'));
+    await uploadAdmin('Site', 'b.txt', Buffer.from('B'));
+    await uploadAdmin('', 'top.txt', Buffer.from('T'));
+    const a = new URL((await admin('POST', '/api/preview', { path: 'Site/a.txt' })).json().url);
+    const b = new URL((await admin('POST', '/api/preview', { path: 'Site/b.txt' })).json().url);
+    expect(a.pathname.replace(/[^/]+$/, '')).toBe(b.pathname.replace(/[^/]+$/, ''));
+    expect((await content(b.pathname)).body).toBe('B');
+    expect((await content(a.pathname.replace('a.txt', 'b.txt'))).body).toBe('B');
+
+    const top = new URL((await admin('POST', '/api/preview', { path: 'top.txt' })).json().url);
+    expect((await content(top.pathname)).body).toBe('T');
+    expect((await admin('GET', '/api/links')).json().shares.filter((s: { label: string }) => s.label === '__preview')).toHaveLength(2);
+  });
+
+  it('renames and moves while keeping links and stars attached', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Docs' });
+    await admin('POST', '/api/folders', { path: '', name: 'Archive' });
+    await uploadAdmin('Docs', 'a.txt', Buffer.from('A'));
+    await uploadAdmin('Docs', 'b.txt', Buffer.from('B'));
+    await admin('POST', '/api/favorites', { path: 'Docs', favorite: true });
+    const link = new URL((await admin('POST', '/api/shares', { path: 'Docs', expiresInSeconds: null })).json().url).pathname;
+
+    expect((await admin('POST', '/api/rename', { path: 'Docs/a.txt', name: 'b.txt' })).statusCode).toBe(409);
+    expect((await admin('POST', '/api/rename', { path: 'Docs', name: 'Papers' })).statusCode).toBe(200);
+    expect((await content(`${link}b.txt`)).body).toBe('B');
+    const listing = (await admin('GET', '/api/files')).json();
+    expect(listing.favorites.map((f: { path: string }) => f.path)).toEqual(['Papers']);
+    expect(listing.entries.find((e: { name: string }) => e.name === 'Papers').favorite).toBe(true);
+
+    const intoSelf = (await admin('POST', '/api/move', { paths: ['Papers'], dest: 'Papers', confirmShared: true })).json();
+    expect(intoSelf.failed).toHaveLength(1);
+    const moved = (await admin('POST', '/api/move', { paths: ['Papers'], dest: 'Archive' })).json();
+    expect(moved.moved).toEqual(['Archive/Papers']);
+    expect((await content(`${link}a.txt`)).body).toBe('A');
+    expect((await admin('GET', '/api/files')).json().favorites[0].path).toBe('Archive/Papers');
+  });
+
+  it('asks before moving something into an already shared folder', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Public' });
+    await uploadAdmin('', 'secret.txt', Buffer.from('S'));
+    await admin('POST', '/api/shares', { path: 'Public', expiresInSeconds: null });
+    const ask = (await admin('POST', '/api/move', { paths: ['secret.txt'], dest: 'Public' })).json();
+    expect(ask.needsConfirm).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, 'files', 'secret.txt'))).toBe(true);
+    const done = (await admin('POST', '/api/move', { paths: ['secret.txt'], dest: 'Public', confirmShared: true })).json();
+    expect(done.moved).toEqual(['Public/secret.txt']);
+  });
+
+  it('downloads as an attachment, lists folders and forgets deleted favorites', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Docs' });
+    await uploadAdmin('Docs', 'a.txt', Buffer.from('A'));
+    const dl = await admin('GET', '/api/download?path=Docs/a.txt');
+    expect(dl.headers['content-disposition']).toContain('attachment');
+    expect(dl.body).toBe('A');
+    expect((await admin('GET', '/api/folders')).json().folders).toEqual(['Docs']);
+    await admin('POST', '/api/favorites', { path: 'Docs/a.txt', favorite: true });
+    await admin('DELETE', '/api/files?path=Docs/a.txt');
+    expect((await admin('GET', '/api/files')).json().favorites).toEqual([]);
+  });
+});
+
 describe('upload passes', () => {
   it('allow safe uploads only during the window and never touch admin uploads', async () => {
     await enroll();
@@ -225,3 +293,262 @@ describe('upload passes', () => {
     expect(res.statusCode).toBe(413);
   });
 });
+
+async function putFile(dir: string, name: string, data: string, conflict?: string) {
+  const init = (await admin('POST', '/api/uploads', { dir, name, size: data.length, conflict })).json();
+  if (!init.id) return init;
+  await app.inject({
+    method: 'PUT',
+    url: `/api/uploads/${init.id}?offset=0`,
+    headers: { host: ADMIN, origin: `https://${ADMIN}`, cookie, 'content-type': 'application/octet-stream' },
+    payload: Buffer.from(data),
+  });
+  return (await admin('POST', `/api/uploads/${init.id}/complete`)).json();
+}
+
+const pubJson = (method: string, url: string, body?: unknown, type = 'application/json') =>
+  app.inject({ method: method as 'GET', url, headers: { host: CONTENT, 'content-type': type }, payload: body as object });
+
+describe('trash and versions', () => {
+  it('moves deletes to the trash, restores them, and never revives old links', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Docs' });
+    await uploadAdmin('Docs', 'a.txt', Buffer.from('A'));
+    const link = new URL((await admin('POST', '/api/shares', { path: 'Docs/a.txt', expiresInSeconds: null })).json().url).pathname;
+    expect((await content(link)).statusCode).toBe(200);
+
+    expect((await admin('POST', '/api/delete', { paths: ['Docs/a.txt'] })).json().trashed).toHaveLength(1);
+    expect(fs.existsSync(path.join(dataDir, 'files', 'Docs', 'a.txt'))).toBe(false);
+    expect((await content(link)).statusCode).toBe(404);
+    const trash = (await admin('GET', '/api/trash')).json();
+    expect(trash.items.map((i: { name: string }) => i.name)).toEqual(['a.txt']);
+
+    await uploadAdmin('Docs', 'a.txt', Buffer.from('newer'));
+    const back = (await admin('POST', `/api/trash/${trash.items[0].id}/restore`)).json();
+    expect(back.path).not.toBe('Docs/a.txt');
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'Docs', 'a.txt'), 'utf8')).toBe('newer');
+    expect((await content(link)).statusCode).toBe(404);
+    expect((await admin('GET', '/api/trash')).json().items).toHaveLength(0);
+  });
+
+  it('empties, purges and prunes by the chosen retention', async () => {
+    await enroll();
+    for (const n of ['a.txt', 'b.txt', 'c.txt']) await uploadAdmin('', n, Buffer.from(n));
+    await admin('POST', '/api/delete', { paths: ['a.txt', 'b.txt', 'c.txt'] });
+    const ids = (await admin('GET', '/api/trash')).json().items.map((i: { id: string }) => i.id);
+    expect((await admin('DELETE', `/api/trash/${ids[0]}`)).statusCode).toBe(200);
+    expect((await admin('GET', '/api/trash')).json().items).toHaveLength(2);
+
+    const db = JSON.parse(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8'));
+    expect(db.settings.trashDays).toBe(30);
+    expect((await admin('PUT', '/api/settings', { trashDays: -1 })).statusCode).toBe(400);
+    expect((await admin('PUT', '/api/settings', { trashDays: 7 })).statusCode).toBe(200);
+    expect((await admin('GET', '/api/trash')).json().trashDays).toBe(7);
+
+    expect((await admin('DELETE', '/api/trash')).json().removed).toBe(2);
+    expect(fs.readdirSync(path.join(dataDir, 'trash'))).toEqual([]);
+  });
+
+  it('keeps earlier copies when a file is replaced, and can bring them back', async () => {
+    await enroll();
+    await putFile('', 'note.txt', 'one');
+    const renamed = await putFile('', 'note.txt', 'two');
+    expect(renamed.name).not.toBe('note.txt');
+    expect((await putFile('', 'note.txt', 'skip me', 'skip')).skipped).toBe(true);
+    await putFile('', 'note.txt', 'two', 'replace');
+    await putFile('', 'note.txt', 'three', 'replace');
+
+    const list = (await admin('GET', '/api/versions?path=note.txt')).json();
+    expect(list.versions).toHaveLength(2);
+    const bodies = await Promise.all(
+      list.versions.map(async (v: { id: string }) => ({ id: v.id, body: (await admin('GET', `/api/versions/download?path=note.txt&id=${v.id}`)).body })),
+    );
+    expect(bodies.map((b) => b.body).sort()).toEqual(['one', 'two']);
+    const one = bodies.find((b) => b.body === 'one')!;
+    expect((await admin('POST', '/api/versions/restore', { path: 'note.txt', id: one.id })).statusCode).toBe(200);
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'note.txt'), 'utf8')).toBe('one');
+    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions.length).toBeGreaterThanOrEqual(2);
+    expect((await admin('DELETE', `/api/versions?path=note.txt&id=${one.id}`)).statusCode).toBe(200);
+  });
+
+  it('keeps at most ten earlier copies per file', async () => {
+    await enroll();
+    await putFile('', 'n.txt', 'v0');
+    for (let i = 1; i <= 13; i++) await putFile('', 'n.txt', `v${i}`, 'replace');
+    expect((await admin('GET', '/api/versions?path=n.txt')).json().versions).toHaveLength(10);
+  });
+});
+
+describe('looking inside and getting things out', () => {
+  it('previews text and folders, serves only safe pictures, and zips selections', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Docs' });
+    await uploadAdmin('Docs', 'a.txt', Buffer.from('hello there world'));
+    await uploadAdmin('Docs', 'pic.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    await uploadAdmin('Docs', 'pic.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const text = (await admin('GET', '/api/peek?path=Docs/a.txt')).json();
+    expect(text.kind).toBe('text');
+    expect(text.text).toBe('hello there world');
+    const folder = (await admin('GET', '/api/peek?path=Docs')).json();
+    expect(JSON.stringify(folder)).toContain('a.txt');
+    expect((await admin('GET', '/api/peek?path=../x')).statusCode).toBeGreaterThanOrEqual(400);
+
+    const png = await admin('GET', '/api/image?path=Docs/pic.png');
+    expect(png.statusCode).toBe(200);
+    expect(String(png.headers['content-security-policy'])).toContain('sandbox');
+    expect((await admin('GET', '/api/image?path=Docs/pic.svg')).statusCode).toBe(404);
+    expect((await admin('GET', '/api/media?path=Docs/a.txt')).statusCode).toBe(404);
+
+    const zip = await admin('GET', '/api/zip?p=Docs&p=Docs/a.txt');
+    expect(zip.statusCode).toBe(200);
+    expect(zip.headers['content-type']).toContain('zip');
+    expect(zip.rawPayload.subarray(0, 2).toString()).toBe('PK');
+    expect((await admin('GET', '/api/zip')).statusCode).toBe(400);
+  });
+
+  it('refuses a zip that is over the size limit', async () => {
+    await app.close();
+    await start({ maxZipBytes: 4 });
+    await enroll();
+    await uploadAdmin('', 'big.txt', Buffer.from('too large'));
+    expect((await admin('GET', '/api/zip?p=big.txt')).statusCode).toBe(413);
+  });
+
+  it('zips a shared folder for visitors and makes QR codes only for its own links', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Pub' });
+    await uploadAdmin('Pub', 'a.txt', Buffer.from('A'));
+    const url = (await admin('POST', '/api/shares', { path: 'Pub', expiresInSeconds: null })).json().url as string;
+    const zip = await content(`${new URL(url).pathname}?zip=1`);
+    expect(zip.statusCode).toBe(200);
+    expect(zip.rawPayload.subarray(0, 2).toString()).toBe('PK');
+    expect((await content(new URL(url).pathname)).body).toContain('?zip=1');
+
+    const qr = (await admin('POST', '/api/qr', { text: url })).json();
+    expect(qr.svg).toContain('<svg');
+    expect(qr.png).toMatch(/^data:image\/png/);
+    expect((await admin('POST', '/api/qr', { text: 'https://evil.example/x' })).statusCode).toBe(400);
+  });
+});
+
+describe('upload link options', () => {
+  it('limits file types, shows a message, and holds files for approval', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
+    expect((await admin('POST', '/api/passes', { path: 'Inbox', expiresInSeconds: 3600, allowedTypes: ['html'] })).statusCode).toBe(400);
+    const made = (await admin('POST', '/api/passes', {
+      path: 'Inbox',
+      expiresInSeconds: 3600,
+      allowedTypes: ['png'],
+      message: 'Send me your photos',
+      approval: true,
+    })).json();
+    const token = new URL(made.url).pathname.split('/')[2]!;
+    const page = await content(`/u/${token}`);
+    expect(page.body).toContain('Send me your photos');
+    expect((await pubJson('POST', `/u/${token}/api`, { name: 'a.txt', size: 1 })).statusCode).toBe(415);
+
+    const init = (await pubJson('POST', `/u/${token}/api`, { name: 'a.png', size: 3 })).json();
+    await pubJson('PUT', `/u/${token}/api/${init.id}?offset=0`, Buffer.from('png'), 'application/octet-stream');
+    expect((await pubJson('POST', `/u/${token}/api/${init.id}/complete`, {})).statusCode).toBe(200);
+    expect(fs.existsSync(path.join(dataDir, 'files', 'Inbox', 'a.png'))).toBe(false);
+
+    const waiting = (await admin('GET', '/api/incoming')).json().items;
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0].canApprove).toBe(true);
+    const ok = (await admin('POST', '/api/incoming/approve', { ids: [waiting[0].id] })).json();
+    expect(ok.approved).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'Inbox', 'a.png'), 'utf8')).toBe('png');
+    expect((await admin('GET', '/api/incoming')).json().items).toHaveLength(0);
+    expect((await admin('POST', '/api/incoming/approve', { ids: ['../../x'] })).json().failed).toHaveLength(1);
+  });
+
+  it('lets the owner reject held files', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
+    const made = (await admin('POST', '/api/passes', { path: 'Inbox', expiresInSeconds: 3600, approval: true })).json();
+    const token = new URL(made.url).pathname.split('/')[2]!;
+    const init = (await pubJson('POST', `/u/${token}/api`, { name: 'b.txt', size: 1 })).json();
+    await pubJson('PUT', `/u/${token}/api/${init.id}?offset=0`, Buffer.from('b'), 'application/octet-stream');
+    await pubJson('POST', `/u/${token}/api/${init.id}/complete`, {});
+    const id = (await admin('GET', '/api/incoming')).json().items[0].id;
+    expect((await admin('POST', '/api/incoming/reject', { ids: [id] })).statusCode).toBe(200);
+    expect((await admin('GET', '/api/incoming')).json().items).toHaveLength(0);
+    expect(fs.readdirSync(path.join(dataDir, 'files', 'Inbox'))).toEqual([]);
+  });
+});
+
+describe('search', () => {
+  async function seed() {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Recipes' });
+    await uploadAdmin('Recipes', 'soup.txt', Buffer.from('A warm bowl of tomato soup with fresh basil and garlic.'));
+    await uploadAdmin('Recipes', 'cake.md', Buffer.from('Chocolate cake: mix flour, sugar and cocoa. Bake until golden.'));
+    await uploadAdmin('', 'car-manual.txt', Buffer.from('How to change the tyre on your vehicle safely.'));
+  }
+  const find = async (q: string, extra = '') => (await admin('GET', `/api/search?q=${encodeURIComponent(q)}${extra}`)).json();
+
+  it('finds names, words, phrases and folders, with highlighted snippets', async () => {
+    await seed();
+    const byWord = await find('basil');
+    expect(byWord.hits.map((h: { path: string }) => h.path)).toContain('Recipes/soup.txt');
+    expect(byWord.hits[0].snippet.some((s: { m: boolean }) => s.m)).toBe(true);
+    expect((await find('"tomato soup"')).hits[0].path).toBe('Recipes/soup.txt');
+    expect((await find('tomatto')).hits.map((h: { path: string }) => h.path)).toContain('Recipes/soup.txt');
+    expect((await find('choc')).hits[0].path).toBe('Recipes/cake.md');
+    expect((await find('recipes', '&type=folder')).hits[0].path).toBe('Recipes');
+    expect((await find('tomato', '&path=Recipes')).hits).toHaveLength(1);
+    expect((await find('basil', '&type=image')).hits).toHaveLength(0);
+    expect((await admin('GET', '/api/search?q=x&type=bogus')).statusCode).toBe(400);
+  });
+
+  it('understands everyday synonyms in smart mode but not in exact mode', async () => {
+    await seed();
+    const smart = await find('automobile');
+    expect(smart.hits.map((h: { path: string }) => h.path)).toContain('car-manual.txt');
+    expect(smart.meaningUsed).toBe(true);
+    expect((await find('automobile', '&mode=exact')).hits.map((h: { path: string }) => h.path)).not.toContain('car-manual.txt');
+  });
+
+  it('notices new uploads without a restart', async () => {
+    await seed();
+    expect((await find('pineapple')).hits).toHaveLength(0);
+    await uploadAdmin('', 'fruit.txt', Buffer.from('pineapple pizza'));
+    expect((await find('pineapple')).hits[0].path).toBe('fruit.txt');
+    await admin('POST', '/api/delete', { paths: ['fruit.txt'] });
+    expect((await find('pineapple')).hits).toHaveLength(0);
+  });
+});
+
+describe('activity and passkeys', () => {
+  it('records what happened and reports links that need attention', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Docs' });
+    await uploadAdmin('Docs', 'a.txt', Buffer.from('A'));
+    await admin('POST', '/api/shares', { path: 'Docs/a.txt', expiresInSeconds: 3600 });
+    await admin('POST', '/api/rename', { path: 'Docs/a.txt', name: 'b.txt' });
+    const act = (await admin('GET', '/api/activity')).json();
+    expect(act.items.map((i: { kind: string }) => i.kind)).toEqual(expect.arrayContaining(['upload', 'rename']));
+    expect(act.health.expiringSoon).toHaveLength(1);
+    expect(act.health.missing).toHaveLength(0);
+    fs.rmSync(path.join(dataDir, 'files', 'Docs', 'b.txt'));
+    expect((await admin('GET', '/api/activity')).json().health.missing).toHaveLength(1);
+  });
+
+  it('keeps passkey sign-in closed until a passkey exists and demands a signed-in owner to add one', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/session', headers: { host: ADMIN } })).json().passkeys).toBe(false);
+    expect((await admin('POST', '/api/passkeys/register/options', {})).statusCode).toBe(401);
+    expect((await admin('GET', '/api/passkeys')).statusCode).toBe(401);
+    const login = await admin('POST', '/api/passkeys/login/options', {});
+    expect(login.statusCode).toBeGreaterThanOrEqual(400);
+    expect((await admin('POST', '/api/passkeys/login/verify', { cid: 'nope', response: {} })).statusCode).toBeGreaterThanOrEqual(400);
+
+    await enroll();
+    const opts = (await admin('POST', '/api/passkeys/register/options', {})).json();
+    expect(opts.cid).toBeTruthy();
+    expect(opts.options.authenticatorSelection.userVerification).toBe('required');
+    expect((await admin('GET', '/api/passkeys')).json().passkeys).toEqual([]);
+  });
+});
+

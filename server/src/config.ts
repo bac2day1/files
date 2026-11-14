@@ -13,12 +13,16 @@ export interface Config {
   dataDir: string;
   filesDir: string;
   tmpDir: string;
+  trashDir: string;
+  versionsDir: string;
+  incomingDir: string;
   dbPath: string;
   webDir: string;
   assetsDir: string;
   maxAdminFileBytes: number;
   maxPassFileBytes: number;
   maxFolderBytes: number;
+  maxZipBytes: number;
   minFreeBytes: number;
   chunkSize: number;
   sessionTtlMs: number;
@@ -69,12 +73,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     dataDir,
     filesDir: path.join(dataDir, 'files'),
     tmpDir: path.join(dataDir, 'tmp'),
+    trashDir: path.join(dataDir, 'trash'),
+    versionsDir: path.join(dataDir, 'versions'),
+    incomingDir: path.join(dataDir, 'incoming'),
     dbPath: path.join(dataDir, 'db.json'),
     webDir: path.join(root, 'dist', 'web'),
     assetsDir: path.join(root, 'server', 'assets'),
     maxAdminFileBytes: num(env.MAX_ADMIN_FILE_GB, 20) * GB,
     maxPassFileBytes: num(env.MAX_PASS_FILE_GB, 2) * GB,
     maxFolderBytes: num(env.MAX_FOLDER_GB, 20) * GB,
+    maxZipBytes: num(env.MAX_ZIP_GB, 20) * GB,
     minFreeBytes: num(env.MIN_FREE_GB, 1) * GB,
     chunkSize: 8 * 1024 * 1024,
     sessionTtlMs: num(env.SESSION_DAYS, 7) * 24 * 3600 * 1000,

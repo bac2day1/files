@@ -8,6 +8,8 @@ import type { Pass, Share, Store } from './db.js';
 import { HttpError, allowedExtensions, joinRel, mimeFor, resolveSafe } from './paths.js';
 import { listingPage, messagePage, playerPage, uploadPage, type ListEntry } from './pages.js';
 import { sendFile } from './sendFile.js';
+import type { SearchIndex } from './search.js';
+import { planZip, sendZip } from './zip.js';
 import { CHUNK_BODY_LIMIT, type UploadManager } from './uploads.js';
 
 const PAGE_CSP =
@@ -37,9 +39,9 @@ function sendPage(reply: FastifyReply, status: number, html: string) {
 
 export function registerContentRoutes(
   app: FastifyInstance,
-  deps: { config: Config; store: Store; uploads: UploadManager },
+  deps: { config: Config; store: Store; uploads: UploadManager; search: SearchIndex },
 ) {
-  const { config, store, uploads } = deps;
+  const { config, store, uploads, search } = deps;
   const root = config.filesDir;
   const badTokens = new FailureLimiter(40, 60 * 1000);
 
@@ -76,7 +78,7 @@ export function registerContentRoutes(
     return store.data.passes.find((p) => p.token === token);
   }
 
-  async function handleShare(req: FastifyRequest<{ Params: { token: string; '*'?: string }; Querystring: { raw?: string; download?: string; list?: string } }>, reply: FastifyReply) {
+  async function handleShare(req: FastifyRequest<{ Params: { token: string; '*'?: string }; Querystring: { raw?: string; download?: string; list?: string; zip?: string } }>, reply: FastifyReply) {
     const share = findShare(req.params.token);
     if (!share) return gone(reply, req);
     if (share.expiresAt !== null && share.expiresAt <= Date.now()) {
@@ -88,7 +90,7 @@ export function registerContentRoutes(
     const urlPath = req.url.split('?')[0]!;
     const suffix = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const rest = req.params['*'] ?? '';
-    const shareName = shareRoot.segments.at(-1)!;
+    const shareName = shareRoot.segments.at(-1) ?? 'Home';
 
     if (shareRoot.stat.isFile()) {
       if (rest === '') return reply.redirect(`${urlPath.replace(/\/?$/, '/')}${encodeURIComponent(shareName)}${suffix}`, 302);
@@ -101,6 +103,11 @@ export function registerContentRoutes(
 
     if (target.stat.isDirectory()) {
       if (!urlPath.endsWith('/')) return reply.redirect(`${urlPath}/${suffix}`, 302);
+      if (req.query.zip !== undefined) {
+        baseHeaders(reply);
+        const files = await planZip([{ abs: target.abs, name: target.segments.at(-1) ?? 'Home', isDir: true }], config.maxZipBytes);
+        return sendZip(reply, `${target.segments.at(-1) ?? 'Home'}.zip`, files);
+      }
       if (req.query.list === undefined) {
         const indexAbs = path.join(target.abs, 'index.html');
         const indexStat = await fs.promises.lstat(indexAbs).catch(() => null);
@@ -118,7 +125,7 @@ export function registerContentRoutes(
       const base = `/s/${req.params.token}/`;
       const crumbs = [{ name: shareName, href: base }];
       inner.forEach((seg, i) => crumbs.push({ name: seg, href: base + inner.slice(0, i + 1).map(encodeURIComponent).join('/') + '/' }));
-      return sendPage(reply, 200, listingPage(share.label || shareName, crumbs, entries));
+      return sendPage(reply, 200, listingPage(share.label && share.label !== '__preview' ? share.label : shareName, crumbs, entries, '?zip=1'));
     }
 
     return serveFile(req, reply, target.abs, target.stat, target.segments.at(-1)!);
@@ -175,11 +182,13 @@ export function registerContentRoutes(
       uploadPage({
         folderName: dir.segments.at(-1) ?? 'the folder',
         label: pass.label,
+        message: pass.message,
+        approval: pass.approval === true,
         base: `/u/${pass.token}`,
         chunkSize: config.chunkSize,
         maxFileBytes: config.maxPassFileBytes,
         closesAt: pass.expiresAt,
-        extensions: allowedExtensions('pass'),
+        extensions: pass.allowedTypes ?? allowedExtensions('pass'),
       }),
     );
   });
@@ -189,14 +198,22 @@ export function registerContentRoutes(
       const pass = activePass(req, token, continuing);
       const dir = await resolveSafe(root, pass.path);
       if (!dir.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+      // Uploads that need the owner's OK wait in a private holding area instead of the shared folder.
+      let dirAbs = dir.abs;
+      if (pass.approval) {
+        dirAbs = path.join(config.incomingDir, pass.id);
+        await fs.promises.mkdir(dirAbs, { recursive: true });
+      }
       return {
         owner: `pass:${pass.id}`,
+        pass,
         ctx: {
           owner: `pass:${pass.id}`,
           kind: 'pass' as const,
-          dirAbs: dir.abs,
+          dirAbs,
           maxFileBytes: config.maxPassFileBytes,
           maxFolderBytes: config.maxFolderBytes,
+          allowedExts: pass.allowedTypes,
         },
       };
     }
@@ -219,8 +236,12 @@ export function registerContentRoutes(
     });
 
     api.post<{ Params: { token: string; id: string } }>('/u/:token/api/:id/complete', async (req) => {
-      const { owner } = await ctxFor(req, req.params.token, true);
-      return uploads.complete(req.params.id, owner);
+      const { owner, pass } = await ctxFor(req, req.params.token, true);
+      const out = await uploads.complete(req.params.id, owner);
+      store.log('pass-upload', pass.approval ? `${pass.path || 'Home'} (waiting for OK)` : [pass.path, out.name].filter(Boolean).join('/'), pass.label || undefined);
+      void store.save();
+      if (!pass.approval) search.markDirty();
+      return { name: out.name };
     });
   });
 }

@@ -1,17 +1,37 @@
-import { useState, type FormEvent } from 'react';
+import { startAuthentication } from '@simplewebauthn/browser';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from './api';
+import { I } from './Icons';
 
-export function Login({ onDone }: { onDone: () => void }) {
+const SIX_DIGITS = /^\d{6}$/;
+
+/** Calls `submit` the moment exactly six digits are typed. Backup codes contain letters, so they still use the button. */
+function useAutoSubmit(code: string, busy: boolean, submit: () => void) {
+  const sent = useRef('');
+  const latest = useRef(submit);
+  latest.current = submit;
+  useEffect(() => {
+    const c = code.replace(/\s/g, '');
+    if (!SIX_DIGITS.test(c)) {
+      sent.current = '';
+      return;
+    }
+    if (busy || sent.current === c) return;
+    sent.current = c;
+    latest.current();
+  }, [code, busy]);
+}
+
+export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boolean }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const send = async () => {
     setBusy(true);
     setError('');
     try {
-      await api('POST', '/api/login', { code });
+      await api('POST', '/api/login', { code: code.replace(/\s/g, '') });
       onDone();
     } catch (err) {
       setError((err as Error).message);
@@ -20,13 +40,37 @@ export function Login({ onDone }: { onDone: () => void }) {
       setBusy(false);
     }
   };
+  useAutoSubmit(code, busy, () => void send());
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!busy) void send();
+  };
+
+  const withPasskey = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { options, cid } = await api<{ options: Parameters<typeof startAuthentication>[0]['optionsJSON']; cid: string }>('POST', '/api/passkeys/login/options');
+      const response = await startAuthentication({ optionsJSON: options });
+      await api('POST', '/api/passkeys/login/verify', { cid, response });
+      onDone();
+    } catch (err) {
+      const e = err as Error;
+      setError(e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="center">
       <form className="panel auth" onSubmit={submit}>
-        <div className="logo big">📁</div>
-        <h1>Files</h1>
-        <p className="muted">Enter the 6-digit code from your authenticator app.</p>
+        <div className="logo big">
+          <I.folder size={34} />
+        </div>
+        <h1>TaG Files</h1>
+        <p className="muted">Enter the 6-digit code from your authenticator app. It signs you in as soon as the sixth digit is typed.</p>
         <input
           className="code"
           autoFocus
@@ -41,7 +85,12 @@ export function Login({ onDone }: { onDone: () => void }) {
         <button className="primary" disabled={busy || code.trim().length < 6}>
           {busy ? 'Checking…' : 'Sign in'}
         </button>
-        <p className="tiny muted">Lost your phone? Type one of your backup codes instead.</p>
+        {passkeys && window.PublicKeyCredential && (
+          <button type="button" className="ghost icon-text" disabled={busy} onClick={() => void withPasskey()}>
+            <I.key size={20} /> Sign in with a passkey
+          </button>
+        )}
+        <p className="tiny muted">Lost your phone? Type one of your backup codes instead, then press Sign in.</p>
       </form>
     </div>
   );
@@ -71,6 +120,10 @@ export function Setup({ onDone }: { onDone: () => void }) {
       setBusy(false);
     }
   };
+
+  const confirm = () =>
+    run(async () => setBackup((await api<{ backupCodes: string[] }>('POST', '/api/setup/confirm', { setupKey: key, code: code.replace(/\s/g, '') })).backupCodes));
+  useAutoSubmit(begin ? code : '', busy, () => void confirm());
 
   if (backup) {
     return (
@@ -120,7 +173,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void run(async () => setBackup((await api<{ backupCodes: string[] }>('POST', '/api/setup/confirm', { setupKey: key, code })).backupCodes));
+              void confirm();
             }}
           >
             <p className="muted">Scan this with Google Authenticator (or any authenticator app), then enter the code it shows.</p>

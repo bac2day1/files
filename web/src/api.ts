@@ -24,11 +24,22 @@ export interface Entry {
   type: 'dir' | 'file';
   size: number;
   mtime: number;
+  favorite?: boolean;
+}
+
+export interface FavoriteEntry {
+  path: string;
+  dir: string;
+  name: string;
+  type: 'dir' | 'file';
+  size: number;
+  mtime: number;
 }
 
 export interface Listing {
   path: string;
   entries: Entry[];
+  favorites: FavoriteEntry[];
   freeBytes: number;
   allowed: string[];
 }
@@ -48,11 +59,64 @@ export interface PassLink {
   id: string;
   path: string;
   label: string;
+  message: string;
+  allowedTypes: string[] | null;
+  approval: boolean;
   createdAt: number;
   expiresAt: number;
   expired: boolean;
   url: string;
 }
+
+export interface Peek {
+  kind: 'text' | 'image' | 'video' | 'pdf' | 'other' | 'folder';
+  size: number;
+  mtime: number;
+  text?: string;
+  truncated?: boolean;
+  folders?: number;
+  files?: number;
+  names?: { name: string; isDir: boolean }[];
+}
+
+export interface SearchHit {
+  path: string;
+  dir: string;
+  name: string;
+  type: 'file' | 'dir';
+  kind: string;
+  size: number;
+  mtime: number;
+  via: 'name' | 'words' | 'meaning';
+  snippet?: { t: string; m: boolean }[];
+}
+
+export interface TrashEntry {
+  id: string;
+  path: string;
+  name: string;
+  type: 'file' | 'dir';
+  size: number;
+  deletedAt: number;
+  purgeAt: number | null;
+}
+
+export interface IncomingFile {
+  id: string;
+  passId: string;
+  name: string;
+  size: number;
+  at: number;
+  folder: string;
+  label: string;
+  canApprove: boolean;
+}
+
+export const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
+export const parentOf = (p: string) => p.split('/').slice(0, -1).join('/');
+export const baseOf = (p: string) => p.split('/').pop() ?? p;
+
+export const DRAG_TYPE = 'application/x-tag-paths';
 
 export function formatSize(n: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -66,4 +130,13 @@ export function formatSize(n: number): string {
 
 export function formatWhen(ts: number): string {
   return new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export function formatAgo(ts: number, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - ts) / 1000));
+  if (s < 45) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} hr ago`;
+  if (s < 7 * 86400) return `${Math.round(s / 86400)} d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { dateStyle: 'medium' });
 }

@@ -30,9 +30,23 @@ function sendChunk(url: string, blob: Blob, onProgress: (loaded: number) => void
   });
 }
 
+export type Conflict = 'rename' | 'replace' | 'skip';
+
+export interface UploadResult {
+  name: string;
+  replaced: boolean;
+  skipped: boolean;
+}
+
 /** Uploads in small pieces so files of any size fit under Cloudflare's per-request limit, and resumes after hiccups. */
-export async function uploadFile(file: File, dir: string, onProgress: (fraction: number) => void, signal: AbortSignal) {
-  const created = await api<InitResponse>('POST', '/api/uploads', { dir, name: file.name, size: file.size });
+export async function uploadFile(
+  file: File,
+  dir: string,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+  conflict: Conflict = 'rename',
+): Promise<UploadResult> {
+  const created = await api<InitResponse>('POST', '/api/uploads', { dir, name: file.name, size: file.size, conflict });
   const base = `/api/uploads/${created.id}`;
   let offset = 0;
   let retries = 0;
@@ -49,8 +63,9 @@ export async function uploadFile(file: File, dir: string, onProgress: (fraction:
         offset = (await api<{ received: number }>('GET', base)).received;
       }
     }
-    await api('POST', `${base}/complete`);
+    const done = await api<UploadResult>('POST', `${base}/complete`);
     onProgress(1);
+    return done;
   } catch (err) {
     void api('DELETE', base).catch(() => {});
     throw err;

@@ -151,6 +151,22 @@
   }
   ['mousemove', 'pointerdown', 'touchstart', 'keydown'].forEach(function (n) { root.addEventListener(n, wake, { passive: true }); });
   document.addEventListener('keydown', wake);
+  // A link like .../movie.mp4#t=90 (or ?t=1m30s) starts playback at that moment.
+  function startTime() {
+    var raw = (location.hash.match(/[#&]t=([^&]+)/) || location.search.match(/[?&]t=([^&]+)/) || [])[1];
+    if (!raw) return 0;
+    var hms = raw.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$/i);
+    if (hms && (hms[1] || hms[2] || hms[3])) return Number(hms[1] || 0) * 3600 + Number(hms[2] || 0) * 60 + Number(hms[3] || 0);
+    var parts = raw.split(':').map(Number);
+    if (parts.some(isNaN)) return 0;
+    return parts.reduce(function (acc, n) { return acc * 60 + n; }, 0);
+  }
+  var start = startTime();
+  if (start > 0) {
+    var jump = function () { if (video.duration && start < video.duration) video.currentTime = start; };
+    if (video.readyState >= 1) jump(); else video.addEventListener('loadedmetadata', jump, { once: true });
+  }
+
   wake();
   paint();
   setVolIcon();

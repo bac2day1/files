@@ -54,7 +54,7 @@ function iconFor(entry: ListEntry): string {
   return '📄';
 }
 
-export function listingPage(title: string, crumbs: Crumb[], entries: ListEntry[]): string {
+export function listingPage(title: string, crumbs: Crumb[], entries: ListEntry[], zipHref?: string): string {
   const trail = crumbs
     .map((c, i) => (i === crumbs.length - 1 ? `<span>${esc(c.name)}</span>` : `<a href="${esc(c.href)}">${esc(c.name)}</a>`))
     .join('<span class="sep">/</span>');
@@ -71,7 +71,7 @@ export function listingPage(title: string, crumbs: Crumb[], entries: ListEntry[]
     title,
     `<main class="wrap"><h1>${esc(title)}</h1>${
       crumbs.length > 1 ? `<div class="crumbs">${trail}</div>` : '<div class="crumbs"></div>'
-    }<div class="card">${
+    }${zipHref && entries.length ? `<p><a class="zipbtn" href="${esc(zipHref)}">Download everything here as a ZIP</a></p>` : ''}<div class="card">${
       rows || '<div class="empty">This folder is empty.</div>'
     }</div></main>`,
   );
@@ -89,6 +89,8 @@ export function playerPage(fileName: string): string {
 export function uploadPage(opts: {
   folderName: string;
   label: string;
+  message?: string;
+  approval?: boolean;
   base: string;
   chunkSize: number;
   maxFileBytes: number;
@@ -96,15 +98,21 @@ export function uploadPage(opts: {
   extensions: string[];
 }): string {
   const heading = opts.label || `Upload to ${opts.folderName}`;
+  const chips = opts.extensions.map((e) => `<span class="chip">.${esc(e)}</span>`).join('');
+  const accept = opts.extensions.map((e) => `.${e}`).join(',');
   return layout(
     heading,
-    `<main class="wrap" id="upload-page" data-base="${esc(opts.base)}" data-chunk="${opts.chunkSize}" data-max="${opts.maxFileBytes}" data-closes="${opts.closesAt}">
+    `<main class="wrap" id="upload-page" data-base="${esc(opts.base)}" data-chunk="${opts.chunkSize}" data-max="${opts.maxFileBytes}" data-closes="${opts.closesAt}" data-approval="${opts.approval ? '1' : '0'}">
 <h1>${esc(heading)}</h1>
+${opts.message ? `<p class="note">${esc(opts.message)}</p>` : ''}
 <div class="crumbs" id="countdown"></div>
 <div class="drop" id="drop" tabindex="0" role="button"><strong>Drop files here</strong>or click to choose</div>
-<div class="hint">Allowed: ${esc(opts.extensions.join(', '))}. Up to ${fmtSize(opts.maxFileBytes)} each.</div>
+<div class="hint">Up to ${fmtSize(opts.maxFileBytes)} each. Accepted types:</div>
+<div class="chips">${chips}</div>
+${opts.approval ? '<div class="hint">The owner looks over uploads before they are added.</div>' : ''}
 <div class="uploads" id="list"></div>
-<input type="file" id="file" multiple hidden>
+<div class="thanks" id="thanks" hidden><strong>All done, thank you!</strong><span>${opts.approval ? 'Your files were sent for the owner to review.' : 'Your files were delivered.'}</span></div>
+<input type="file" id="file" multiple hidden accept="${esc(accept)}">
 </main>`,
     { script: 'upload.js' },
   );

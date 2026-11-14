@@ -17,6 +17,12 @@ export interface Pass {
   label: string;
   createdAt: number;
   expiresAt: number;
+  /** Message shown to uploaders on the upload page. */
+  message?: string;
+  /** Extensions this link accepts. Empty or missing means every type visitors are ever allowed to send. */
+  allowedTypes?: string[];
+  /** When true, uploads wait in an "Incoming" area until the owner approves them. */
+  approval?: boolean;
 }
 
 export interface AuthData {
@@ -30,27 +36,105 @@ export interface SessionRecord {
   expiresAt: number;
 }
 
+export interface TrashItem {
+  id: string;
+  /** Where it lived, relative to the files root. */
+  path: string;
+  name: string;
+  type: 'file' | 'dir';
+  size: number;
+  deletedAt: number;
+}
+
+export interface VersionRecord {
+  id: string;
+  /** The file this is an older copy of, relative to the files root. */
+  path: string;
+  /** When that copy was last edited. */
+  savedAt: number;
+  /** When a newer copy took its place. */
+  replacedAt: number;
+  size: number;
+}
+
+export interface ActivityItem {
+  at: number;
+  kind: string;
+  path: string;
+  detail?: string;
+}
+
+export interface PasskeyRecord {
+  id: string;
+  publicKey: string;
+  counter: number;
+  transports?: string[];
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface Settings {
+  /** Days Trash keeps things before pruning. 0 keeps them until emptied by hand. */
+  trashDays: number;
+}
+
 export interface DbData {
   auth: AuthData | null;
   shares: Share[];
   passes: Pass[];
   sessions: SessionRecord[];
+  /** Relative paths the owner starred; shown at the top of Home. */
+  favorites: string[];
+  trash: TrashItem[];
+  versions: VersionRecord[];
+  activity: ActivityItem[];
+  passkeys: PasskeyRecord[];
+  settings: Settings;
 }
 
+const MAX_ACTIVITY = 400;
+
+const defaults = (): DbData => ({
+  auth: null,
+  shares: [],
+  passes: [],
+  sessions: [],
+  favorites: [],
+  trash: [],
+  versions: [],
+  activity: [],
+  passkeys: [],
+  settings: { trashDays: 30 },
+});
+
 export class Store {
-  data: DbData = { auth: null, shares: [], passes: [], sessions: [] };
+  data: DbData = defaults();
   private queue: Promise<void> = Promise.resolve();
 
   constructor(private file: string) {
     if (fs.existsSync(file)) {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DbData>;
+      const base = defaults();
       this.data = {
         auth: parsed.auth ?? null,
-        shares: parsed.shares ?? [],
-        passes: parsed.passes ?? [],
-        sessions: parsed.sessions ?? [],
+        shares: parsed.shares ?? base.shares,
+        passes: parsed.passes ?? base.passes,
+        sessions: parsed.sessions ?? base.sessions,
+        favorites: parsed.favorites ?? base.favorites,
+        trash: parsed.trash ?? base.trash,
+        versions: parsed.versions ?? base.versions,
+        activity: parsed.activity ?? base.activity,
+        passkeys: parsed.passkeys ?? base.passkeys,
+        settings: { ...base.settings, ...parsed.settings },
       };
     }
+  }
+
+  /** Adds to the owner's activity list. Saved along with whatever change called it. */
+  log(kind: string, itemPath: string, detail?: string) {
+    this.data.activity.push({ at: Date.now(), kind, path: itemPath, ...(detail ? { detail } : {}) });
+    if (this.data.activity.length > MAX_ACTIVITY) this.data.activity.splice(0, this.data.activity.length - MAX_ACTIVITY);
   }
 
   save(): Promise<void> {
