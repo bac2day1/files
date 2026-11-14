@@ -29,9 +29,29 @@ Files uses **two web addresses** on purpose: an *admin* address where only you s
 
 | | Where it works | Setup |
 | --- | --- | --- |
+| **Agent** | Any of the three below | Paste one prompt into your coding agent |
 | **A. Try it** | This computer only | Nothing to configure |
 | **B. Home network** | Phones and computers on your Wi-Fi | Two lines in one file |
 | **C. Anywhere** | Anywhere on the internet, with HTTPS | A domain and a small proxy |
+
+### Agent: have your coding agent do it
+
+Already use a coding agent such as GitHub Copilot, Claude Code, Cursor or Codex? Open it in an empty folder and paste this. It installs and starts everything, asks you only the questions that matter, and leaves the sign-in (scanning the QR code with your phone) to you:
+
+```text
+I want to run "Files", a private self-hosted file host, from https://github.com/bac2day1/files. Please set it up for me and walk me through the last steps.
+
+1. Check that Docker is installed and running. If not, help me install Docker Desktop.
+2. Clone the repo, then read README.md ("Run it yourself") and docker-compose.selfhost.yml.
+3. Ask me where I want to use it: only on this computer, on other devices on my home Wi-Fi, or anywhere on the internet with HTTPS. For Wi-Fi, find this computer's local IP address and create .env from .env.example using the nip.io addresses. For the internet, ask for my two domain names and help me set up Caddy or a Cloudflare Tunnel.
+4. Start it with: docker compose -f docker-compose.selfhost.yml up -d --build
+   Then wait until http://localhost:8080/healthz answers.
+5. Show me the FIRST-TIME SETUP key from the container logs and the exact address to open. I will sign in myself and scan the QR code with my authenticator app.
+6. Do not open router ports, change firewall rules, or expose anything to the internet without asking me first. Keep all changes inside the project folder and Docker.
+7. Finish by telling me how to back up (the /data volume), how to update, and how to add Files to my phone's home screen.
+```
+
+Your agent needs access to the repository. If it is private, sign in to GitHub first (`gh auth login`) or download the ZIP for it.
 
 ### A. Try it on this computer (2 minutes)
 

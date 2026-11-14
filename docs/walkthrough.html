@@ -280,11 +280,26 @@ pre.cmd button{position:sticky;float:right;top:0;margin:-6px -6px 0 8px;min-heig
     <header><div class="badge-big">🚀</div><div><h3>Run it yourself</h3><p>Five minutes, one container. Pick where you want to use it.</p></div></header>
     <div class="note" style="border-left-color:var(--accent)"><b>Why two web addresses?</b> One is your private <i>admin</i> site. The other serves the links you share. Keeping them apart is what stops a shared page from ever reaching your login.</div>
     <div class="tabs" role="tablist" id="runTabs">
-      <button class="chip on" data-p="pa" role="tab">A · This computer</button>
+      <button class="chip on" data-p="pg" role="tab">🤖 Your coding agent</button>
+      <button class="chip" data-p="pa" role="tab">A · This computer</button>
       <button class="chip" data-p="pb" role="tab">B · Home network</button>
       <button class="chip" data-p="pc" role="tab">C · Anywhere (HTTPS)</button>
     </div>
-    <div class="pane on" id="pa">
+    <div class="pane on" id="pg">
+      <p>Already use a coding agent such as GitHub Copilot, Claude Code, Cursor or Codex? Open it in an empty folder and paste this. It installs and starts everything, asks only the questions that matter, and leaves the sign-in (scanning the QR code with your phone) to you.</p>
+      <pre class="cmd">I want to run "Files", a private self-hosted file host, from https://github.com/bac2day1/files. Please set it up for me and walk me through the last steps.
+
+1. Check that Docker is installed and running. If not, help me install Docker Desktop.
+2. Clone the repo, then read README.md ("Run it yourself") and docker-compose.selfhost.yml.
+3. Ask me where I want to use it: only on this computer, on other devices on my home Wi-Fi, or anywhere on the internet with HTTPS. For Wi-Fi, find this computer's local IP address and create .env from .env.example using the nip.io addresses. For the internet, ask for my two domain names and help me set up Caddy or a Cloudflare Tunnel.
+4. Start it with: docker compose -f docker-compose.selfhost.yml up -d --build
+   Then wait until http://localhost:8080/healthz answers.
+5. Show me the FIRST-TIME SETUP key from the container logs and the exact address to open. I will sign in myself and scan the QR code with my authenticator app.
+6. Do not open router ports, change firewall rules, or expose anything to the internet without asking me first. Keep all changes inside the project folder and Docker.
+7. Finish by telling me how to back up (the /data volume), how to update, and how to add Files to my phone's home screen.</pre>
+      <p class="hint">Your agent needs access to the repository. While it is private, sign in to GitHub first (<code>gh auth login</code>) or hand the agent the unzipped folder.</p>
+    </div>
+    <div class="pane" id="pa">
       <p>Needs <a href="https://www.docker.com/products/docker-desktop/">Docker</a>. Works with no settings, in Chrome, Edge or Firefox on the same computer.</p>
       <pre class="cmd">git clone https://github.com/bac2day1/files.git
 cd files
