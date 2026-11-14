@@ -71,7 +71,7 @@
   <div class="step"><input type="checkbox" id="s3"><div><h3>Deploy the container in Portainer</h3>
     <ol><li>Portainer → <b>Stacks → Add stack</b>, name it <code>files</code>.</li>
     <li>Paste the contents of <code>docker-compose.yml</code> from the repo.</li>
-    <li>Change <code>YOUR_GITHUB_USER</code> to your GitHub username. Everything else is pre-filled for your two addresses.</li>
+    <li>Everything is pre-filled for your GitHub account and your two addresses.</li>
     <li>Click <b>Deploy the stack</b>.</li></ol>
     <p class="muted">Your files will live in <code>/DATA/AppData/files</code> on ZimaOS. That one folder is everything — back it up.</p></div></div>
 
@@ -82,13 +82,16 @@
     <tr><td>Scheme / Forward</td><td><code>http</code> → your ZimaOS IP, port <code>8085</code></td></tr>
     <tr><td>SSL tab</td><td>Same certificate setup as telos · Force SSL on · HTTP/2 on</td></tr>
     <tr><td>Advanced tab</td><td><pre style="margin:0">client_max_body_size 64m;
-proxy_request_buffering off;</pre></td></tr></table>
+proxy_request_buffering off;
+proxy_buffering off;
+proxy_read_timeout 300s;
+proxy_send_timeout 300s;</pre></td></tr></table>
     <div class="note">Leave “Websockets” off and keep the default Host header. The app checks the address it was reached on and refuses anything else.</div></div></div>
 
-  <div class="step"><input type="checkbox" id="s5"><div><h3>Stop Cloudflare from remembering private videos</h3>
+  <div class="step"><input type="checkbox" id="s5"><div><h3>Optional: tell Cloudflare never to remember shared files</h3>
     <p>Cloudflare dashboard → <b>Caching → Cache Rules → Create rule</b>:</p>
     <ul><li>If hostname equals <code>drive.teacherandgeek.com</code></li><li>Then <b>Bypass cache</b></li></ul>
-    <p class="muted">So when you turn a link off, it’s really off — nothing lingers at Cloudflare.</p></div></div>
+    <p class="muted">The app already tells Cloudflare not to keep shared files, so turning a link off works straight away. This rule is just a second lock.</p></div></div>
 
   <div class="step"><input type="checkbox" id="s6"><div><h3>First sign-in (one time)</h3>
     <ol><li>Portainer → containers → <b>files</b> → <b>Logs</b>. Find the line <code>FIRST-TIME SETUP … setup key: …</code> and copy the key.</li>
