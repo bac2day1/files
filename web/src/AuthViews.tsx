@@ -69,7 +69,7 @@ export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boo
         <div className="logo big">
           <I.folder size={34} />
         </div>
-        <h1>TaG Files</h1>
+        <h1>Files</h1>
         <p className="muted">Enter the 6-digit code from your authenticator app. It signs you in as soon as the sixth digit is typed.</p>
         <input
           className="code"

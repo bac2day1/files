@@ -68,8 +68,6 @@ export function ActivityView({ onExpired, onChanged, notify }: { onExpired: () =
 
   return (
     <>
-      <h1 className="page-title">Activity</h1>
-
       {incoming.length > 0 && (
         <section className="panel pad approvals">
           <div className="search-head">

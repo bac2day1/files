@@ -52,7 +52,7 @@ export function registerPasskeys(app: FastifyInstance, deps: { config: Config; s
 
   app.post('/api/passkeys/register/options', needLogin, async () => {
     const options = await generateRegistrationOptions({
-      rpName: 'TaG Files',
+      rpName: 'Files',
       rpID,
       userName: 'owner',
       userID: USER_ID,

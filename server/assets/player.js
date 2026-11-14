@@ -10,7 +10,9 @@
     vol: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>',
     mute: '<svg viewBox="0 0 24 24"><path d="M16.5 12a4.5 4.5 0 0 0-2.5-4v2.2l2.5 2.5zM19 12a7 7 0 0 1-.9 3.4l1.5 1.5A9 9 0 0 0 21 12a9 9 0 0 0-6.5-8.6v2.1A7 7 0 0 1 19 12zM4.3 3 3 4.3 7.7 9H3v6h4l5 5v-6.7l4.3 4.3a8 8 0 0 1-2.3 1.2v2.1a10 10 0 0 0 3.6-1.9l2.1 2.1 1.3-1.3L4.3 3zM12 4 9.9 6.1 12 8.2z"/></svg>',
     full: '<svg viewBox="0 0 24 24"><path d="M5 5h5v2H7v3H5zm9 0h5v5h-2V7h-3zM5 14h2v3h3v2H5zm12 0h2v5h-5v-2h3z"/></svg>',
-    exit: '<svg viewBox="0 0 24 24"><path d="M8 5h2v5H5V8h3zm6 0h2v3h3v2h-5zM5 14h5v5H8v-3H5zm9 0h5v2h-3v3h-2z"/></svg>'
+    exit: '<svg viewBox="0 0 24 24"><path d="M8 5h2v5H5V8h3zm6 0h2v3h3v2h-5zM5 14h5v5H8v-3H5zm9 0h5v2h-3v3h-2z"/></svg>',
+    pip: '<svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3V5h18v14z"/></svg>',
+    dl: '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>'
   };
 
   function el(tag, cls, html) {
@@ -49,11 +51,73 @@
   volWrap.append(muteBtn, vol);
   var time = el('span', 'p-time', '0:00 / 0:00');
   var sp = el('div', 'sp');
+  var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  var CHIPS = [0.5, 1, 1.25, 1.5, 2];
+  var chipEls = {};
+  CHIPS.forEach(function (s) {
+    var c = el('button', 'p-chip');
+    c.textContent = s + '\u00d7';
+    c.setAttribute('aria-label', s + ' times speed');
+    c.addEventListener('click', function () { setSpeed(s); });
+    chipEls[s] = c;
+    sp.appendChild(c);
+  });
+  var pipBtn = el('button', 'p-btn', ICON.pip);
+  pipBtn.setAttribute('aria-label', 'Picture in picture');
+  pipBtn.title = 'Picture in picture (P)';
+  pipBtn.hidden = !document.pictureInPictureEnabled;
+  var dlBtn = el('a', 'p-btn', ICON.dl);
+  dlBtn.setAttribute('aria-label', 'Download');
+  dlBtn.title = 'Download';
+  dlBtn.href = root.getAttribute('data-download') || '#';
+  dlBtn.setAttribute('download', '');
   var fullBtn = el('button', 'p-btn', ICON.full);
   fullBtn.setAttribute('aria-label', 'Fullscreen');
-  row.append(playBtn, volWrap, time, sp, fullBtn);
+  var flash = el('div', 'p-flash');
+  row.append(playBtn, volWrap, time, sp, pipBtn, dlBtn, fullBtn);
   bar.append(seek, row);
-  root.append(title, big, spin, err, bar);
+  root.append(title, big, spin, err, flash, bar);
+
+  function store(key, val) { try { localStorage.setItem(key, String(val)); } catch (e) {} }
+  function stored(key, fallback, min, max) {
+    try {
+      var raw = localStorage.getItem(key);
+      var n = Number(raw);
+      if (raw !== null && isFinite(n) && n >= min && n <= max) return n;
+    } catch (e) {}
+    return fallback;
+  }
+  var flashTimer;
+  function say(text) {
+    flash.textContent = text;
+    flash.classList.add('on');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () { flash.classList.remove('on'); }, 900);
+  }
+  var speed = stored('files-video-speed', 1, 0.25, 4);
+  function paintSpeed() {
+    Object.keys(chipEls).forEach(function (k) { chipEls[k].classList.toggle('on', Number(k) === speed); });
+  }
+  function setSpeed(s, quiet) {
+    speed = s;
+    video.playbackRate = s;
+    store('files-video-speed', s);
+    paintSpeed();
+    if (!quiet) say(s + '\u00d7');
+  }
+  function stepSpeed(dir) {
+    var best = 0;
+    SPEEDS.forEach(function (s, i) { if (Math.abs(s - speed) < Math.abs(SPEEDS[best] - speed)) best = i; });
+    setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, best + dir))]);
+  }
+  video.volume = stored('files-video-volume', 1, 0, 1);
+  setSpeed(speed, true);
+  video.addEventListener('loadedmetadata', function () { video.playbackRate = speed; });
+  function pip() {
+    var go = document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture();
+    if (go && go.catch) go.catch(function () { say('Picture-in-picture is not available'); });
+  }
+  pipBtn.addEventListener('click', pip);
 
   function fmt(s) {
     if (!isFinite(s)) return '0:00';
@@ -68,8 +132,19 @@
     var p = video.paused;
     playBtn.innerHTML = p ? ICON.play : ICON.pause;
     playBtn.setAttribute('aria-label', p ? 'Play' : 'Pause');
+    big.innerHTML = p ? ICON.play : ICON.pause;
+    big.setAttribute('aria-label', p ? 'Play' : 'Pause');
     root.classList.toggle('playing', !p);
+    if (started) {
+      root.classList.remove('pulse');
+      void root.offsetWidth;
+      root.classList.add('pulse');
+      clearTimeout(pulseTimer);
+      pulseTimer = setTimeout(function () { root.classList.remove('pulse'); }, 700);
+    }
+    started = true;
   }
+  var started = false, pulseTimer;
   function paint() {
     var d = video.duration || 0;
     var pct = d ? (video.currentTime / d) * 100 : 0;
@@ -88,6 +163,7 @@
     var m = video.muted || video.volume === 0;
     muteBtn.innerHTML = m ? ICON.mute : ICON.vol;
     vol.value = m ? 0 : video.volume;
+    if (!video.muted) store('files-video-volume', video.volume);
   }
 
   video.addEventListener('play', setPlayIcons);
@@ -106,7 +182,7 @@
   video.addEventListener('click', toggle);
   video.addEventListener('dblclick', toggleFull);
   muteBtn.addEventListener('click', function () { video.muted = !video.muted; });
-  vol.addEventListener('input', function () { video.muted = false; video.volume = Number(vol.value); });
+  vol.addEventListener('input', function () { video.muted = false; video.volume = Number(vol.value); store('files-video-volume', video.volume); });
 
   function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement; }
   function toggleFull() {
@@ -135,8 +211,13 @@
     if (ev.target === vol || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
     if (k === ' ' || k === 'k') { ev.preventDefault(); toggle(); }
-    else if (k === 'ArrowLeft') { video.currentTime = Math.max(0, video.currentTime - 5); }
-    else if (k === 'ArrowRight') { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5); }
+    else if (k === 'ArrowLeft') { ev.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 5); say('\u22125 s'); }
+    else if (k === 'ArrowRight') { ev.preventDefault(); video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); say('+10 s'); }
+    else if (k === 'j') { video.currentTime = Math.max(0, video.currentTime - 10); say('\u221210 s'); }
+    else if (k === 'l') { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); say('+10 s'); }
+    else if (k === ']' || k === '>') stepSpeed(1);
+    else if (k === '[' || k === '<') stepSpeed(-1);
+    else if (k === 'p' && !pipBtn.hidden) pip();
     else if (k === 'ArrowUp') { ev.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); }
     else if (k === 'ArrowDown') { ev.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); }
     else if (k === 'f') toggleFull();

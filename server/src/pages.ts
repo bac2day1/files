@@ -78,10 +78,11 @@ export function listingPage(title: string, crumbs: Crumb[], entries: ListEntry[]
 }
 
 export function playerPage(fileName: string): string {
-  const src = `${encodeURIComponent(fileName)}?raw=1`;
+  const name = encodeURIComponent(fileName);
+  const src = `${name}?raw=1`;
   return layout(
     fileName,
-    `<div class="player" id="player" data-title="${esc(fileName)}"><video id="v" src="${esc(src)}" controls preload="metadata" playsinline></video></div>`,
+    `<div class="player" id="player" data-title="${esc(fileName)}" data-download="${esc(`${name}?download=1`)}"><video id="v" src="${esc(src)}" controls preload="metadata" playsinline></video></div>`,
     { bodyClass: 'player-page', script: 'player.js' },
   );
 }

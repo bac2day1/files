@@ -48,7 +48,8 @@ export interface ShareLink {
   id: string;
   path: string;
   label: string;
-  kind: 'file' | 'folder' | 'missing';
+  kind: 'file' | 'folder' | 'selection' | 'missing';
+  names?: string[];
   createdAt: number;
   expiresAt: number | null;
   expired: boolean;
@@ -74,6 +75,8 @@ export interface Peek {
   mtime: number;
   text?: string;
   truncated?: boolean;
+  animated?: boolean;
+  converted?: boolean;
   folders?: number;
   files?: number;
   names?: { name: string; isDir: boolean }[];

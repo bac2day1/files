@@ -24,6 +24,9 @@ const TYPES: Record<string, TypeInfo> = {
   gif: { kind: 'image', label: 'GIF image', color: '#ec5c8d' },
   webp: { kind: 'image', label: 'WebP image', color: '#ec5c8d' },
   avif: { kind: 'image', label: 'AVIF image', color: '#ec5c8d' },
+  heic: { kind: 'image', label: 'HEIC image', color: '#ec5c8d' },
+  heif: { kind: 'image', label: 'HEIF image', color: '#ec5c8d' },
+  pdn: { kind: 'image', label: 'Paint.NET image', color: '#ec5c8d' },
   svg: { kind: 'image', label: 'SVG image', color: '#ec5c8d' },
   ico: { kind: 'image', label: 'Icon', color: '#ec5c8d' },
   mp4: { kind: 'video', label: 'MP4 video', color: '#3b82f6' },
@@ -44,8 +47,10 @@ export function typeOf(name: string, isDir = false): TypeInfo {
   return TYPES[extOf(name)] ?? OTHER;
 }
 
-export const RASTER = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif']);
+/** Pictures the server can show as an ordinary image (HEIC and Paint.NET are converted on the way; SVG goes through a locked-down response). */
+export const RASTER = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'pdn', 'svg']);
 export const isRasterName = (name: string) => RASTER.has(extOf(name));
+export const isSvgName = (name: string) => extOf(name) === 'svg';
 export const isVideoName = (name: string) => ['mp4', 'webm'].includes(extOf(name));
 
 export type SortKey = 'name' | 'type' | 'size' | 'mtime';
@@ -70,7 +75,7 @@ export function sortEntries<T extends Pick<Entry, 'name' | 'type' | 'size' | 'mt
 
 export function pageTitle(path: string, tab?: string): string {
   const where = path ? path.split('/').filter(Boolean).join(' / ') : tab || 'Home';
-  return `TaG Files · ${where}`;
+  return `Files · ${where}`;
 }
 
 /** Converts "1:30", "90", "1m30s" into seconds, or null when it is not a time. */

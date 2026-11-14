@@ -83,7 +83,8 @@ export function useUploads(onFinished: (dir: string) => void) {
   );
 
   const clear = useCallback(() => setItems((l) => l.filter((i) => !SETTLED.has(i.status))), []);
-  const dismissAll = useCallback(() => setItems([]), []);
+  const dismissAll = useCallback(() => setItems((l) => l.filter((i) => i.status === 'queued' || i.status === 'uploading')), []);
+  const remove = useCallback((id: number) => setItems((l) => l.filter((i) => i.id !== id)), []);
 
   const busy = items.some((i) => i.status === 'queued' || i.status === 'uploading');
   const allDone = items.length > 0 && items.every((i) => SETTLED.has(i.status));
@@ -115,7 +116,7 @@ export function useUploads(onFinished: (dir: string) => void) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [busy]);
 
-  return { items, add, cancel, retry, clear, dismissAll, leaving, busy };
+  return { items, add, cancel, retry, remove, clear, dismissAll, leaving, busy };
 }
 
 function timeLeft(item: UploadItem): string {
@@ -147,10 +148,11 @@ function stateText(i: UploadItem): string {
 }
 
 export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads> }) {
-  const { items, leaving, cancel, retry, clear, dismissAll, busy } = uploads;
+  const { items, leaving, cancel, retry, remove, clear, dismissAll, busy } = uploads;
   if (items.length === 0) return null;
   const finished = items.filter((i) => i.status !== 'queued' && i.status !== 'uploading').length;
   const speed = items.filter((i) => i.status === 'uploading').map(timeLeft)[0];
+  const hasError = items.some((i) => i.status === 'error');
   return (
     <div className={`tray${leaving ? ' leaving' : ''}`} role="status" aria-live="polite">
       <div className="tray-head">
@@ -159,9 +161,16 @@ export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads>
         </strong>
         {speed && <span className="muted tiny">{speed}</span>}
         {!busy && (
-          <button className="ghost small" onClick={items.some((i) => i.status === 'error') ? clear : dismissAll}>
-            {items.some((i) => i.status === 'error') ? 'Clear finished' : 'Dismiss'}
-          </button>
+          <span className="tray-actions">
+            {hasError && finished > items.filter((i) => i.status === 'error').length && (
+              <button className="ghost small" onClick={clear}>
+                Clear finished
+              </button>
+            )}
+            <button className="ghost small" onClick={dismissAll}>
+              {hasError ? 'Close' : 'Dismiss'}
+            </button>
+          </span>
         )}
       </div>
       <div className="tray-list">
@@ -178,9 +187,14 @@ export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads>
                 </button>
               )}
               {(i.status === 'error' || i.status === 'cancelled') && (
-                <button className="icon-btn tiny-btn" aria-label={`Try ${i.name} again`} title="Try again" onClick={() => retry(i.id)}>
-                  <I.restore size={14} />
-                </button>
+                <>
+                  <button className="icon-btn tiny-btn" aria-label={`Try ${i.name} again`} title="Try again" onClick={() => retry(i.id)}>
+                    <I.restore size={14} />
+                  </button>
+                  <button className="icon-btn tiny-btn" aria-label={`Remove ${i.name} from this list`} title="Remove" onClick={() => remove(i.id)}>
+                    <I.close size={14} />
+                  </button>
+                </>
               )}
             </div>
             <div className="bar">

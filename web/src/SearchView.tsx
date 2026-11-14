@@ -68,6 +68,7 @@ export function SearchView({
   }, [hits]);
 
   const files = (hits ?? []).filter((h) => h.type === 'file');
+  const inFolder = here && !!scopePath;
   const lookItems = files.map((h) => ({ path: h.path, name: h.name, isDir: false }));
 
   return (
@@ -84,16 +85,29 @@ export function SearchView({
         </div>
       </div>
       <div className="filters">
+        <span className="filter-label">Show</span>
         {TYPES.map((t) => (
           <button key={t.id} className={`chip-btn${type === t.id ? ' on' : ''}`} onClick={() => setType(t.id)}>
             {t.label}
           </button>
         ))}
-        {scopePath && (
-          <button className={`chip-btn${here ? ' on' : ''}`} onClick={() => setHere(!here)} title={scopePath}>
-            Only in “{baseOf(scopePath)}”
+      </div>
+      <div className="filters">
+        <span className="filter-label">Where</span>
+        <div className="seg" role="group" aria-label="Where to search">
+          <button className={!inFolder ? 'on' : ''} onClick={() => setHere(false)}>
+            Everywhere
           </button>
-        )}
+          <button
+            className={inFolder ? 'on' : ''}
+            disabled={!scopePath}
+            onClick={() => setHere(true)}
+            title={scopePath ? scopePath : 'Open a folder first, then search, to look only inside it'}
+          >
+            {scopePath ? `Only in “${baseOf(scopePath)}”` : 'Only in this folder'}
+          </button>
+        </div>
+        {!scopePath && <span className="muted tiny">Open a folder, then search, to look only inside it.</span>}
       </div>
 
       <div className="panel list">

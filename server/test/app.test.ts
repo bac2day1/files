@@ -183,6 +183,38 @@ describe('sharing', () => {
 });
 
 describe('file manager actions', () => {
+  it('shares picked items as an informal folder, or the folder itself when everything is picked', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Pics' });
+    await uploadAdmin('Pics', 'a.txt', Buffer.from('A'));
+    await uploadAdmin('Pics', 'b.txt', Buffer.from('B'));
+    await uploadAdmin('Pics', 'c.txt', Buffer.from('C'));
+
+    const some = (await admin('POST', '/api/shares/selection', { paths: ['Pics/a.txt', 'Pics/b.txt'], expiresInSeconds: null })).json();
+    expect(some.whole).toBe(false);
+    const base = new URL(some.url).pathname;
+    const listing = (await content(base)).body;
+    expect(listing).toContain('a.txt');
+    expect(listing).toContain('b.txt');
+    expect(listing).not.toContain('c.txt');
+    expect((await content(`${base}a.txt`)).body).toBe('A');
+    expect((await content(`${base}c.txt`)).statusCode).toBe(404);
+    expect((await content(`${base}?zip=1`)).headers['content-type']).toContain('zip');
+
+    const all = (await admin('POST', '/api/shares/selection', { paths: ['Pics/a.txt', 'Pics/b.txt', 'Pics/c.txt'], expiresInSeconds: null })).json();
+    expect(all.whole).toBe(true);
+    expect((await content(new URL(all.url).pathname)).body).toContain('c.txt');
+
+    await admin('POST', '/api/folders', { path: '', name: 'Other' });
+    await uploadAdmin('Other', 'z.txt', Buffer.from('Z'));
+    expect((await admin('POST', '/api/shares/selection', { paths: ['Pics/a.txt', 'Other/z.txt'], expiresInSeconds: null })).statusCode).toBe(400);
+
+    await admin('POST', '/api/rename', { path: 'Pics/a.txt', name: 'renamed.txt' });
+    expect((await content(`${base}renamed.txt`)).body).toBe('A');
+    await admin('POST', '/api/delete', { paths: ['Pics/renamed.txt', 'Pics/b.txt'] });
+    expect((await content(base)).statusCode).toBe(404);
+  });
+
   it('previews every file in a folder through one shared address, including the top folder', async () => {
     await enroll();
     await admin('POST', '/api/folders', { path: '', name: 'Site' });
@@ -371,11 +403,66 @@ describe('trash and versions', () => {
     expect((await admin('DELETE', `/api/versions?path=note.txt&id=${one.id}`)).statusCode).toBe(200);
   });
 
-  it('keeps at most ten earlier copies per file', async () => {
+  it('keeps at most ten earlier copies of a non-text file', async () => {
     await enroll();
-    await putFile('', 'n.txt', 'v0');
-    for (let i = 1; i <= 13; i++) await putFile('', 'n.txt', `v${i}`, 'replace');
-    expect((await admin('GET', '/api/versions?path=n.txt')).json().versions).toHaveLength(10);
+    await putFile('', 'n.pdf', 'v0');
+    for (let i = 1; i <= 13; i++) await putFile('', 'n.pdf', `v${i}`, 'replace');
+    const list = (await admin('GET', '/api/versions?path=n.pdf')).json();
+    expect(list.versions).toHaveLength(10);
+    expect(list.textual).toBe(false);
+  });
+});
+
+describe('editing text files', () => {
+  const save = (p: string, text: string, rev: string, force?: boolean) => admin('PUT', '/api/text', { path: p, text, rev, force });
+
+  it('saves edits, keeps every earlier version, and refuses stale or unsuitable saves', async () => {
+    await enroll();
+    await uploadAdmin('', 'page.html', Buffer.from('<p>one</p>'));
+    const first = (await admin('GET', '/api/text?path=page.html')).json();
+    expect(first.text).toBe('<p>one</p>');
+
+    const saved = (await save('page.html', '<p>two</p>', first.rev)).json();
+    expect(saved.changed).toBe(true);
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'page.html'), 'utf8')).toBe('<p>two</p>');
+
+    const stale = await save('page.html', '<p>nope</p>', first.rev);
+    expect(stale.statusCode).toBe(409);
+    expect((await save('page.html', '<p>forced</p>', first.rev, true)).statusCode).toBe(200);
+
+    const same = (await save('page.html', '<p>forced</p>', (await admin('GET', '/api/text?path=page.html')).json().rev)).json();
+    expect(same.changed).toBe(false);
+
+    const list = (await admin('GET', '/api/versions?path=page.html')).json();
+    expect(list.textual).toBe(true);
+    expect(list.versions.map((v: { reason: string }) => v.reason)).toEqual(['edit', 'edit']);
+    const oldest = list.versions.at(-1);
+    expect((await admin('GET', `/api/versions/text?path=page.html&id=${oldest.id}`)).json().text).toBe('<p>one</p>');
+
+    await uploadAdmin('', 'pic.png', Buffer.from([137, 80, 78, 71]));
+    expect((await admin('GET', '/api/text?path=pic.png')).statusCode).toBe(415);
+    expect((await save('pic.png', 'x', 'whatever', true)).statusCode).toBe(415);
+    expect((await save('../escape.txt', 'x', 'r', true)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await save('page.html', 'bad\u0000text', 'r', true)).statusCode).toBe(400);
+  });
+
+  it('keeps the original plus the 50 most recent versions of a text file', async () => {
+    await enroll();
+    await uploadAdmin('', 'log.txt', Buffer.from('v0'));
+    let rev = (await admin('GET', '/api/text?path=log.txt')).json().rev as string;
+    for (let i = 1; i <= 60; i++) {
+      const res = await save('log.txt', `v${i}`, rev);
+      expect(res.statusCode, `save ${i}: ${res.body}`).toBe(200);
+      rev = res.json().rev;
+    }
+
+    const list = (await admin('GET', '/api/versions?path=log.txt')).json();
+    expect(list.versions).toHaveLength(51);
+    const original = list.versions.at(-1);
+    expect((await admin('GET', `/api/versions/text?path=log.txt&id=${original.id}`)).json().text).toBe('v0');
+
+    expect((await admin('POST', '/api/versions/restore', { path: 'log.txt', id: original.id })).statusCode).toBe(200);
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'log.txt'), 'utf8')).toBe('v0');
   });
 });
 
@@ -397,7 +484,13 @@ describe('looking inside and getting things out', () => {
     const png = await admin('GET', '/api/image?path=Docs/pic.png');
     expect(png.statusCode).toBe(200);
     expect(String(png.headers['content-security-policy'])).toContain('sandbox');
-    expect((await admin('GET', '/api/image?path=Docs/pic.svg')).statusCode).toBe(404);
+    const svg = await admin('GET', '/api/image?path=Docs/pic.svg');
+    expect(svg.statusCode).toBe(200);
+    expect(String(svg.headers['content-type'])).toContain('image/svg+xml');
+    expect(String(svg.headers['content-security-policy'])).toContain('sandbox');
+    expect(String(svg.headers['content-security-policy'])).not.toContain('script-src');
+    expect(String(svg.headers['content-security-policy'])).toContain("default-src 'none'");
+    expect((await admin('GET', '/api/peek?path=Docs/pic.svg')).json().kind).toBe('image');
     expect((await admin('GET', '/api/media?path=Docs/a.txt')).statusCode).toBe(404);
 
     const zip = await admin('GET', '/api/zip?p=Docs&p=Docs/a.txt');
@@ -405,6 +498,28 @@ describe('looking inside and getting things out', () => {
     expect(zip.headers['content-type']).toContain('zip');
     expect(zip.rawPayload.subarray(0, 2).toString()).toBe('PK');
     expect((await admin('GET', '/api/zip')).statusCode).toBe(400);
+  });
+
+  it('renders HTML in a locked box, converts picture formats browsers lack, and flags animation', async () => {
+    await enroll();
+    await uploadAdmin('', 'page.html', Buffer.from('<h1>Hi</h1><script>1</script>'));
+    await uploadAdmin('', 'broken.heic', Buffer.from('not really a photo'));
+    await uploadAdmin('', 'broken.pdn', Buffer.from('PDN3 nope'));
+    await uploadAdmin('', 'still.gif', Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00\x3b', 'latin1'));
+
+    const page = await admin('GET', '/api/html?path=page.html');
+    expect(page.statusCode).toBe(200);
+    expect(page.headers['x-frame-options']).toBeUndefined();
+    const csp = String(page.headers['content-security-policy']);
+    expect(csp).toContain('sandbox allow-scripts');
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).not.toContain('allow-same-origin');
+    expect((await admin('GET', '/api/html?path=still.gif')).statusCode).toBe(404);
+
+    expect((await admin('GET', '/api/peek?path=broken.heic')).json()).toMatchObject({ kind: 'image', converted: true, animated: false });
+    expect((await admin('GET', '/api/peek?path=still.gif')).json()).toMatchObject({ kind: 'image', converted: false, animated: false });
+    expect((await admin('GET', '/api/image?path=broken.heic')).statusCode).toBe(415);
+    expect((await admin('GET', '/api/image?path=broken.pdn')).statusCode).toBe(415);
   });
 
   it('refuses a zip that is over the size limit', async () => {

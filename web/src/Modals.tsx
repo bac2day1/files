@@ -3,7 +3,7 @@ import { api, baseOf } from './api';
 import { isVideoName, parseTime } from './fileTypes';
 import { I } from './Icons';
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean | 'xl' }) {
   const box = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -33,7 +33,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, []);
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={box} className={`modal${wide ? ' wide' : ''}${wide === 'xl' ? ' xl' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
         {children}
       </div>
@@ -94,18 +94,30 @@ export function QrPanel({ url, name }: { url: string; name: string }) {
   );
 }
 
-export function QrModal({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
+/** What every link dialog shows once a link exists: the address and its QR code together, in one place. */
+export function ShareResult({ url, name, intro, onClose, closeLabel = 'Done' }: { url: string; name: string; intro?: ReactNode; onClose: () => void; closeLabel?: string }) {
   return (
-    <Modal title={`QR code · ${name}`} onClose={onClose}>
+    <>
+      {intro && <p className="muted">{intro}</p>}
+      <CopyField value={url} />
       <QrPanel url={url} name={name} />
       <p className="tiny muted" style={{ marginTop: 10 }}>
-        Anyone who scans it gets the same access as the link itself, so treat printed codes like the link.
+        Anyone who scans the code gets the same access as the link itself, so treat printed codes like the link.
       </p>
       <div className="modal-actions">
         <button className="ghost" onClick={onClose}>
-          Close
+          {closeLabel}
         </button>
       </div>
+    </>
+  );
+}
+
+/** Opens an existing link, with its QR code alongside. */
+export function LinkModal({ url, name, intro, onClose }: { url: string; name: string; intro?: ReactNode; onClose: () => void }) {
+  return (
+    <Modal title={name} onClose={onClose}>
+      <ShareResult url={url} name={name} intro={intro} onClose={onClose} closeLabel="Close" />
     </Modal>
   );
 }
@@ -133,7 +145,6 @@ export function ShareModal({ path, isFolder, onClose }: { path: string; isFolder
   const [busy, setBusy] = useState(false);
   const [viaFolder, setViaFolder] = useState(false);
   const [start, setStart] = useState('');
-  const [showQr, setShowQr] = useState(false);
   const video = !isFolder && isVideoName(path);
   const startSecs = parseTime(start);
 
@@ -153,24 +164,12 @@ export function ShareModal({ path, isFolder, onClose }: { path: string; isFolder
   return (
     <Modal title={`Share “${baseOf(path)}”`} onClose={onClose}>
       {url ? (
-        <>
-          <p className="muted">
-            Anyone with this link can {isFolder ? 'browse and download this folder' : 'view this file'}. You can turn it off any time under Shared links.
-          </p>
-          <CopyField value={url} />
-          {showQr ? (
-            <QrPanel url={url} name={baseOf(path)} />
-          ) : (
-            <button className="ghost icon-text" style={{ marginTop: 12 }} onClick={() => setShowQr(true)}>
-              <I.qr size={18} /> Show QR code
-            </button>
-          )}
-          <div className="modal-actions">
-            <button className="ghost" onClick={onClose}>
-              Done
-            </button>
-          </div>
-        </>
+        <ShareResult
+          url={url}
+          name={baseOf(path)}
+          intro={`Anyone with this link can ${isFolder ? 'browse and download this folder' : 'view this file'}. You can turn it off any time in Settings → Shared links.`}
+          onClose={onClose}
+        />
       ) : (
         <>
           <label className="field">
@@ -227,8 +226,77 @@ export function ShareModal({ path, isFolder, onClose }: { path: string; isFolder
   );
 }
 
+/** Shares several picked items at once. A whole folder becomes the folder link; anything less becomes an informal folder of just the picks. */
+export function ShareSelectionModal({ paths, onClose }: { paths: string[]; onClose: () => void }) {
+  const [expiry, setExpiry] = useState<number | null>(null);
+  const [label, setLabel] = useState('');
+  const [result, setResult] = useState<{ url: string; whole: boolean; count: number } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const first = baseOf(paths[0] ?? '');
+  const title = paths.length === 1 ? `Share “${first}”` : `Share ${paths.length} items`;
+
+  const create = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      setResult(await api<{ url: string; whole: boolean; count: number }>('POST', '/api/shares/selection', { paths, expiresInSeconds: expiry, label }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={title} onClose={onClose}>
+      {result ? (
+        <ShareResult
+          url={result.url}
+          name={paths.length === 1 ? first : `${paths.length} items`}
+          intro={
+            result.whole
+              ? 'You picked everything in this folder, so the link opens the whole folder.'
+              : `This link opens a small page holding only the ${result.count === 1 ? 'item' : `${result.count} items`} you picked. Nothing else in the folder can be seen.`
+          }
+          onClose={onClose}
+        />
+      ) : (
+        <>
+          <p className="muted">
+            {paths.length === 1 ? 'Creates a private link to this item.' : 'Creates one private link to all of these. If they are everything in the folder, the link shares the folder itself.'}
+          </p>
+          <label className="field">
+            <span>Link lasts</span>
+            <select value={expiry ?? ''} onChange={(e) => setExpiry(e.target.value === '' ? null : Number(e.target.value))}>
+              {SHARE_OPTIONS.map((o) => (
+                <option key={o.label} value={o.value ?? ''}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Name for the page (optional)</span>
+            <input value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Photos for Sam" />
+          </label>
+          {error && <div className="error">{error}</div>}
+          <div className="modal-actions">
+            <button className="ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="primary" disabled={busy} onClick={create}>
+              Create link
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 const TYPE_GROUPS = [
-  { label: 'Pictures', exts: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'] },
+  { label: 'Pictures', exts: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'pdn'] },
   { label: 'Videos', exts: ['mp4', 'webm'] },
   { label: 'PDFs', exts: ['pdf'] },
   { label: 'Text & data', exts: ['txt', 'md', 'csv', 'json', 'log'] },
@@ -243,7 +311,6 @@ export function PassModal({ path, onClose }: { path: string; onClose: () => void
   const [result, setResult] = useState<{ url: string; expiresAt: number } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [showQr, setShowQr] = useState(false);
 
   const toggle = (name: string) =>
     setGroups((g) => {
@@ -270,26 +337,17 @@ export function PassModal({ path, onClose }: { path: string; onClose: () => void
   return (
     <Modal title={`Let people upload to “${baseOf(path)}”`} onClose={onClose}>
       {result ? (
-        <>
-          <p className="muted">
-            Send this link to the people you trust. They can add files (not see or change anything else) until{' '}
-            <strong>{new Date(result.expiresAt).toLocaleString()}</strong>.
-            {approval && ' Uploads wait for your approval under Activity before they appear in the folder.'}
-          </p>
-          <CopyField value={result.url} />
-          {showQr ? (
-            <QrPanel url={result.url} name={`${baseOf(path)} upload`} />
-          ) : (
-            <button className="ghost icon-text" style={{ marginTop: 12 }} onClick={() => setShowQr(true)}>
-              <I.qr size={18} /> Show QR code
-            </button>
-          )}
-          <div className="modal-actions">
-            <button className="ghost" onClick={onClose}>
-              Done
-            </button>
-          </div>
-        </>
+        <ShareResult
+          url={result.url}
+          name={`${baseOf(path)} upload`}
+          intro={
+            <>
+              Send this link to the people you trust. They can add files (not see or change anything else) until <strong>{new Date(result.expiresAt).toLocaleString()}</strong>.
+              {approval && ' Uploads wait for your approval in Settings → Activity before they appear in the folder.'}
+            </>
+          }
+          onClose={onClose}
+        />
       ) : (
         <>
           <p className="muted">Creates a private upload link that stops working by itself when the time is up.</p>

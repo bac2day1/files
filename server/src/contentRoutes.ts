@@ -101,14 +101,31 @@ export function registerContentRoutes(
     const target = await resolveSafe(root, joinRel(share.path, rest)).catch(() => null);
     if (!target?.stat) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
 
+    // A picked-items link is an informal folder: only the chosen names (and whatever is inside chosen folders) are reachable.
+    const picked = share.names;
+    if (picked) {
+      const first = rest.split('/').filter(Boolean)[0];
+      if (first !== undefined && !picked.includes(first)) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
+    }
+    const atTop = target.segments.length === shareRoot.segments.length;
+
     if (target.stat.isDirectory()) {
       if (!urlPath.endsWith('/')) return reply.redirect(`${urlPath}/${suffix}`, 302);
       if (req.query.zip !== undefined) {
         baseHeaders(reply);
+        if (picked && atTop) {
+          const items = [];
+          for (const n of picked) {
+            const t = await resolveSafe(root, joinRel(share.path, n)).catch(() => null);
+            if (t?.stat) items.push({ abs: t.abs, name: n, isDir: t.stat.isDirectory() });
+          }
+          const label = share.label && share.label !== '__preview' ? share.label : 'Selected files';
+          return sendZip(reply, `${label.replace(/[\\/:*?"<>|]/g, '_')}.zip`, await planZip(items, config.maxZipBytes));
+        }
         const files = await planZip([{ abs: target.abs, name: target.segments.at(-1) ?? 'Home', isDir: true }], config.maxZipBytes);
         return sendZip(reply, `${target.segments.at(-1) ?? 'Home'}.zip`, files);
       }
-      if (req.query.list === undefined) {
+      if (req.query.list === undefined && !(picked && atTop)) {
         const indexAbs = path.join(target.abs, 'index.html');
         const indexStat = await fs.promises.lstat(indexAbs).catch(() => null);
         if (indexStat?.isFile()) return serveFile(req, reply, indexAbs, indexStat, 'index.html');
@@ -117,15 +134,17 @@ export function registerContentRoutes(
       const entries: ListEntry[] = [];
       for (const d of dirents) {
         if (d.name.startsWith('.') || (!d.isDirectory() && !d.isFile())) continue;
+        if (picked && atTop && !picked.includes(d.name)) continue;
         const st = await fs.promises.stat(path.join(target.abs, d.name));
         entries.push({ name: d.name, isDir: d.isDirectory(), size: st.size, mtime: st.mtimeMs });
       }
       entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.isDir ? -1 : 1));
       const inner = target.segments.slice(shareRoot.segments.length);
       const base = `/s/${req.params.token}/`;
-      const crumbs = [{ name: shareName, href: base }];
+      const topName = picked ? share.label || 'Selected files' : shareName;
+      const crumbs = [{ name: topName, href: base }];
       inner.forEach((seg, i) => crumbs.push({ name: seg, href: base + inner.slice(0, i + 1).map(encodeURIComponent).join('/') + '/' }));
-      return sendPage(reply, 200, listingPage(share.label && share.label !== '__preview' ? share.label : shareName, crumbs, entries, '?zip=1'));
+      return sendPage(reply, 200, listingPage(share.label && share.label !== '__preview' ? share.label : picked ? 'Selected files' : shareName, crumbs, entries, '?zip=1'));
     }
 
     return serveFile(req, reply, target.abs, target.stat, target.segments.at(-1)!);

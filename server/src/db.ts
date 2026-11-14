@@ -8,6 +8,8 @@ export interface Share {
   label: string;
   createdAt: number;
   expiresAt: number | null;
+  /** When set, the link is an informal folder holding only these items from `path`. */
+  names?: string[];
 }
 
 export interface Pass {
@@ -55,6 +57,8 @@ export interface VersionRecord {
   /** When a newer copy took its place. */
   replacedAt: number;
   size: number;
+  /** What replaced it: an edit in the editor, an upload, or restoring another version. */
+  reason?: 'edit' | 'upload' | 'restore';
 }
 
 export interface ActivityItem {
@@ -138,12 +142,25 @@ export class Store {
   }
 
   save(): Promise<void> {
-    this.queue = this.queue.then(async () => {
+    const run = async () => {
       const tmp = `${this.file}.tmp`;
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
       await fs.promises.writeFile(tmp, JSON.stringify(this.data), { mode: 0o600 });
-      await fs.promises.rename(tmp, this.file);
-    });
-    return this.queue;
+      // Windows can briefly refuse a rename while antivirus or indexing touches the file, so try again a few times.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await fs.promises.rename(tmp, this.file);
+          return;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (attempt >= 5 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err;
+          await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+        }
+      }
+    };
+    // One failed save must not block every save after it.
+    const next = this.queue.catch(() => undefined).then(run);
+    this.queue = next;
+    return next;
   }
 }

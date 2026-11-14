@@ -8,6 +8,7 @@ import type { Auth } from './auth.js';
 import type { Config } from './config.js';
 import type { Pass, Share, Store } from './db.js';
 import type { Library } from './library.js';
+import { isTextual } from './kinds.js';
 import { HttpError, allowedExtensions, cleanName, isAllowedUpload, resolveSafe } from './paths.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
@@ -190,7 +191,7 @@ export function registerAdminApi(
 
       const now = Date.now();
       const exposed = store.data.shares.some(
-        (s) => s.label !== '__preview' && (s.expiresAt === null || s.expiresAt > now) && isInside(destRel, s.path),
+        (s) => s.label !== '__preview' && !s.names && (s.expiresAt === null || s.expiresAt > now) && isInside(destRel, s.path),
       );
       if (exposed && req.body?.confirmShared !== true) return { moved: [], failed: [], needsConfirm: true };
 
@@ -297,9 +298,32 @@ export function registerAdminApi(
       const target = await resolveSafe(root, req.query.path);
       if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
       return {
-        versions: library.versionsFor(target.segments.join('/')).map(({ id, savedAt, replacedAt, size }) => ({ id, savedAt, replacedAt, size })),
+        versions: library.versionsFor(target.segments.join('/')).map(({ id, savedAt, replacedAt, size, reason }) => ({ id, savedAt, replacedAt, size, reason })),
         current: { size: target.stat.size, mtime: target.stat.mtimeMs },
+        textual: isTextual(target.segments.at(-1)!),
       };
+    });
+
+    api.get<{ Querystring: { path?: string } }>('/api/text', async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const target = await resolveSafe(root, req.query.path);
+      return library.readText(target.segments.join('/'));
+    });
+
+    api.put<{ Body: { path?: string; text?: string; rev?: string; force?: boolean } }>('/api/text', { bodyLimit: 3 * 1024 * 1024 }, async (req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const { path: rel, text, rev, force } = req.body ?? {};
+      if (typeof text !== 'string' || typeof rev !== 'string') throw new HttpError(400, 'Nothing to save');
+      const target = await resolveSafe(root, rel);
+      const out = await library.writeText(target.segments.join('/'), text, rev, force === true);
+      if (out.changed) changed();
+      return out;
+    });
+
+    api.get<{ Querystring: { path?: string; id?: string } }>('/api/versions/text', async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const target = await resolveSafe(root, req.query.path);
+      return { text: await library.readVersionText(target.segments.join('/'), String(req.query.id ?? '')) };
     });
 
     api.get<{ Querystring: { path?: string; id?: string } }>('/api/versions/download', async (req, reply) => {
@@ -354,13 +378,14 @@ export function registerAdminApi(
       const shares = [];
       for (const s of store.data.shares) {
         const t = await resolveSafe(root, s.path).catch(() => null);
-        const kind = t?.stat?.isDirectory() ? 'folder' : t?.stat?.isFile() ? 'file' : 'missing';
+        const kind = s.names ? 'selection' : t?.stat?.isDirectory() ? 'folder' : t?.stat?.isFile() ? 'file' : 'missing';
         const name = s.path.split('/').pop() ?? '';
         shares.push({
           id: s.id,
           path: s.path,
           label: s.label,
           kind,
+          names: s.names,
           createdAt: s.createdAt,
           expiresAt: s.expiresAt,
           expired: s.expiresAt !== null && s.expiresAt <= now,
@@ -419,6 +444,58 @@ export function registerAdminApi(
       store.log('share', share.path);
       await store.save();
       return { url: shareUrl(config, share.token, target.stat.isFile() ? target.segments.at(-1) : undefined) };
+    });
+
+    api.post<{ Body: { paths?: string[]; expiresInSeconds?: number | null; label?: string } }>('/api/shares/selection', async (req) => {
+      const raw = req.body?.paths;
+      if (!Array.isArray(raw) || raw.length === 0 || raw.length > 500) throw new HttpError(400, 'Pick something to share');
+      const expiresAt = parseExpiry(req.body?.expiresInSeconds, MAX_SHARE_SECONDS, true);
+
+      const names: string[] = [];
+      let folder: string | null = null;
+      for (const p of [...new Set(raw)]) {
+        const t = await resolveSafe(root, p);
+        if (t.segments.length === 0 || !t.stat || !(t.stat.isDirectory() || t.stat.isFile())) throw new HttpError(404, 'Something you picked is no longer here');
+        const parent = t.segments.slice(0, -1).join('/');
+        if (folder !== null && parent !== folder) throw new HttpError(400, 'Pick items from one folder at a time');
+        folder = parent;
+        names.push(t.segments.at(-1)!);
+      }
+      const where = folder ?? '';
+      const dir = await resolveSafe(root, where);
+      const everything = (await fs.promises.readdir(dir.abs, { withFileTypes: true }))
+        .filter((d) => !d.name.startsWith('.') && (d.isDirectory() || d.isFile()))
+        .map((d) => d.name);
+      const now = Date.now();
+
+      if (where && everything.every((n) => names.includes(n))) {
+        // The whole folder was picked, so share the folder itself and keep one address per folder.
+        const outlasts = (s: Share) => s.expiresAt === null || (expiresAt !== null && s.expiresAt >= expiresAt);
+        let share = store.data.shares.find(
+          (s) => s.path === where && !s.names && s.label !== '__preview' && (s.expiresAt === null || s.expiresAt > now) && outlasts(s),
+        );
+        if (!share) {
+          share = { id: newId(), token: newToken(), path: where, label: cleanLabel(req.body?.label), createdAt: now, expiresAt };
+          store.data.shares.push(share);
+          store.log('share', where, 'folder link');
+          await store.save();
+        }
+        return { url: shareUrl(config, share.token), whole: true, count: names.length };
+      }
+
+      const share: Share = {
+        id: newId(),
+        token: newToken(),
+        path: where,
+        label: cleanLabel(req.body?.label),
+        createdAt: now,
+        expiresAt,
+        names: names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+      };
+      store.data.shares.push(share);
+      store.log('share', where, `${names.length} selected ${names.length === 1 ? 'item' : 'items'}`);
+      await store.save();
+      return { url: shareUrl(config, share.token), whole: false, count: names.length };
     });
 
     /** Preview links are per folder, so every file opened from one folder shares one address and relative links work. */

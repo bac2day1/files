@@ -56,6 +56,12 @@ export const I = {
   more: (p: P) => base(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />, p),
   menu: (p: P) => base(<path d="M4 7h16M4 12h16M4 17h16" />, p),
   list: (p: P) => base(<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />, p),
+  sun: (p: P) => base(<><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" /></>, p),
+  moon: (p: P) => base(<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />, p),
+  redo: (p: P) => base(<><path d="m15 14 5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></>, p),
+  save: (p: P) => base(<><path d="M5 4h11l3 3v13H5V4Z" /><path d="M8 4v5h7V4M8 20v-6h8v6" /></>, p),
+  columns: (p: P) => base(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 5v14" /></>, p),
+  logout: (p: P) => base(<><path d="M10 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4" /><path d="M16 8l4 4-4 4" /><path d="M20 12H10" /></>, p),
 };
 
 export function StarFilled({ size = 20 }: { size?: number }) {

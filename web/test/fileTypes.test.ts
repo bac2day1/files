@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageTitle, parseTime, sortEntries, typeOf } from '../src/fileTypes';
+import { isRasterName, pageTitle, parseTime, sortEntries, typeOf } from '../src/fileTypes';
 
 const e = (name: string, type: 'file' | 'dir', size = 0, mtime = 0) => ({ name, type, size, mtime });
 
@@ -28,9 +28,9 @@ describe('sortEntries', () => {
 });
 
 describe('pageTitle', () => {
-  it('shows the folder trail', () => expect(pageTitle('photos/2024')).toBe('TaG Files · photos / 2024'));
-  it('shows Home at the top', () => expect(pageTitle('')).toBe('TaG Files · Home'));
-  it('shows a section name when given one', () => expect(pageTitle('', 'Trash')).toBe('TaG Files · Trash'));
+  it('shows the folder trail', () => expect(pageTitle('photos/2024')).toBe('Files · photos / 2024'));
+  it('shows Home at the top', () => expect(pageTitle('')).toBe('Files · Home'));
+  it('shows a section name when given one', () => expect(pageTitle('', 'Trash')).toBe('Files · Trash'));
 });
 
 describe('parseTime', () => {
@@ -49,6 +49,8 @@ describe('typeOf', () => {
   it('names common types', () => {
     expect(typeOf('clip.MP4').label).toBe('MP4 video');
     expect(typeOf('notes', true).label).toBe('Folder');
+    expect(typeOf('drawing.svg').label).toBe('SVG image');
+    expect(isRasterName('drawing.SVG')).toBe(true);
     expect(typeOf('mystery.xyz').kind).toBe('other');
   });
 });

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { ApiError, DRAG_TYPE, api, baseOf, formatSize, formatWhen, join, parentOf, type Entry, type Listing } from './api';
 import { downloadFile, downloadZip, openPublic } from './actions';
-import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, VersionsModal, Toasts, useToasts } from './Dialogs';
+import { COMPACT, NO_HOVER, useMedia } from './device';
+import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, Toasts, useToasts } from './Dialogs';
+import { HistoryModal } from './HistoryModal';
+import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
 import { sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
 import { FileTile, I, StarFilled } from './Icons';
-import { Modal, PassModal, ShareModal } from './Modals';
+import { Modal, PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
 import { UploadTray, useUploads } from './UploadTray';
 import type { Conflict } from './upload';
@@ -27,6 +30,8 @@ type Dialog =
   | { kind: 'move'; paths: string[] }
   | { kind: 'versions'; path: string }
   | { kind: 'shared-move'; paths: string[]; dest: string }
+  | { kind: 'share-selection'; paths: string[] }
+  | { kind: 'delete'; paths: string[]; closeLook?: boolean }
   | { kind: 'help' }
   | null;
 
@@ -42,9 +47,11 @@ const loadSort = (): { key: SortKey; dir: SortDir } => {
 
 const SHORTCUTS: [string, string][] = [
   ['/', 'Search'],
-  ['Space', 'Quick Look at the selected file'],
+  ['Space', 'Quick Look at the selected (or pointed-at) file'],
+  ['Enter', 'Open'],
+  ['F', 'Add to or remove from favorites'],
   ['F2', 'Rename'],
-  ['Delete', 'Move to Trash (with Undo)'],
+  ['Delete', 'Move to Trash (asks first)'],
   ['Ctrl / ⌘ + A', 'Select everything'],
   ['Esc', 'Clear selection or close'],
   ['?', 'Show this list'],
@@ -69,6 +76,8 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
   const fileInput = useRef<HTMLInputElement>(null);
   const toasts = useToasts();
   const peek = useHoverPeek();
+  const touch = useMedia(NO_HOVER);
+  const compact = useMedia(COMPACT);
   pathRef.current = path;
 
   const load = useCallback(async () => {
@@ -117,20 +126,28 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
     if (!menu) return;
     const close = () => setMenu(null);
     window.addEventListener('mousedown', close);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
+    // Phone browsers resize and scroll as their toolbars slide away; the action sheet should stay put.
+    if (!compact) {
+      window.addEventListener('scroll', close, true);
+      window.addEventListener('resize', close);
+    }
     return () => {
       window.removeEventListener('mousedown', close);
       window.removeEventListener('scroll', close, true);
       window.removeEventListener('resize', close);
     };
-  }, [menu]);
+  }, [menu, compact]);
 
   const entries = useMemo(() => sortEntries(listing?.entries ?? [], sort.key, sort.dir), [listing, sort]);
   const entryOf = (name: string) => listing?.entries.find((e) => e.name === name);
 
-  const setSortKey = (key: SortKey) => {
-    const next = { key, dir: sort.key === key && sort.dir === 'asc' ? ('desc' as const) : ('asc' as const) };
+  const setSortKey = (key: SortKey, keepDir = false) => {
+    const next = { key, dir: !keepDir && sort.key === key && sort.dir === 'asc' ? ('desc' as const) : keepDir ? sort.dir : ('asc' as const) };
+    setSort(next);
+    localStorage.setItem('tag-sort', JSON.stringify(next));
+  };
+  const setSortDir = (dir: SortDir) => {
+    const next = { key: sort.key, dir };
     setSort(next);
     localStorage.setItem('tag-sort', JSON.stringify(next));
   };
@@ -222,10 +239,16 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
     }
   };
 
+  const askDelete = (paths: string[], closeLook = false) => {
+    if (paths.length > 0) setDialog({ kind: 'delete', paths, closeLook });
+  };
+
   const toggleFavorite = async (paths: string[], favorite: boolean) => {
     try {
       await Promise.all(paths.map((p) => api('POST', '/api/favorites', { path: p, favorite })));
       changed();
+      const what = paths.length === 1 ? `“${baseOf(paths[0]!)}”` : `${paths.length} items`;
+      toasts.push(favorite ? `${what} added to favorites` : `${what} removed from favorites`);
     } catch (err) {
       fail(err);
     }
@@ -321,6 +344,24 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
 
   const selectedPaths = [...selected].map((n) => join(path, n));
   const allFav = selectedPaths.length > 0 && [...selected].every((n) => entryOf(n)?.favorite);
+  const lastSel = useRef({ count: 0, allFav: false });
+  if (selected.size > 0) lastSel.current = { count: selected.size, allFav };
+
+  // Shortcuts act on the selection, or on the row under the mouse when nothing is selected.
+  const actingTargets = () => {
+    if (selected.size > 0) {
+      return [...selected].flatMap((n) => {
+        const e = entryOf(n);
+        return e ? [{ path: join(path, n), name: n, isDir: e.type === 'dir', favorite: !!e.favorite }] : [];
+      });
+    }
+    const h = peek.current();
+    if (!h) return [];
+    const here = parentOf(h.path) === path;
+    const e = here ? entryOf(h.name) : undefined;
+    if (here && !e) return [];
+    return [{ path: h.path, name: h.name, isDir: h.isDir, favorite: e ? !!e.favorite : !!listing?.favorites.some((f) => f.path === h.path) }];
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -328,24 +369,36 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
       const typing = t instanceof HTMLInputElement ? !['checkbox', 'radio', 'button'].includes(t.type) : /^(TEXTAREA|SELECT)$/.test(t.tagName);
       if (typing || t.isContentEditable || dialog || look || conflict) return;
       if (e.key === ' ' && t instanceof HTMLInputElement) return;
-      const only = selected.size === 1 ? entryOf([...selected][0]!) : undefined;
+      const targets = actingTargets();
+      const one = targets.length === 1 ? targets[0] : undefined;
+      const oneEntry = one && parentOf(one.path) === path ? entryOf(one.name) : undefined;
+      const onControl = /^(BUTTON|A|SUMMARY)$/.test(t.tagName);
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
       if (e.key === 'Escape') {
         setSelected(new Set());
         setMenu(null);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         setSelected(new Set(entries.map((x) => x.name)));
-      } else if (e.key === 'Delete' && selected.size > 0) {
+      } else if (e.key === 'Delete' && targets.length > 0) {
         e.preventDefault();
-        void trash(selectedPaths);
-      } else if (e.key === 'F2' && only) {
+        askDelete(targets.map((x) => x.path));
+      } else if (e.key === 'F2' && one) {
         e.preventDefault();
-        setDialog({ kind: 'rename', path: join(path, only.name), isDir: only.type === 'dir' });
-      } else if (e.key === ' ' && only) {
+        setDialog({ kind: 'rename', path: one.path, isDir: one.isDir });
+      } else if (plain && e.key.toLowerCase() === 'f' && targets.length > 0) {
         e.preventDefault();
-        openLook(only.name);
-      } else if (e.key === 'Enter' && only) openEntry(only);
-      else if (e.key === '?') setDialog({ kind: 'help' });
+        void toggleFavorite(
+          targets.map((x) => x.path),
+          !targets.every((x) => x.favorite),
+        );
+      } else if (e.key === ' ' && oneEntry && (selected.size > 0 || !onControl)) {
+        e.preventDefault();
+        openLook(oneEntry.name);
+      } else if (e.key === 'Enter' && one && (selected.size > 0 || !onControl)) {
+        if (oneEntry) openEntry(oneEntry);
+        else if (one.isDir) goTo(one.path);
+      } else if (e.key === '?') setDialog({ kind: 'help' });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -373,6 +426,17 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
   return (
     <div className="files-layout">
       <aside className={`sidebar${sideOpen ? ' open' : ''}`}>
+        <FavoritesPanel
+          favorites={listing?.favorites ?? []}
+          onOpen={(f) => {
+            setSideOpen(false);
+            if (f.type === 'dir') goTo(f.path);
+            else setLook({ items: [{ path: f.path, name: f.name, isDir: false }], index: 0 });
+          }}
+          onUnstar={(f) => void toggleFavorite([f.path], false)}
+          onHover={(e, f) => peek.show(e, f.path, f.name, f.type === 'dir')}
+          onLeave={peek.hide}
+        />
         <FolderTree current={path} version={treeVersion} onSelect={goTo} onDropPaths={dropMove} />
       </aside>
       {sideOpen && <div className="side-scrim" onClick={() => setSideOpen(false)} />}
@@ -401,12 +465,12 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
             })}
           </nav>
           <div className="actions">
-            <button className="ghost icon-text" onClick={() => setDialog({ kind: 'folder' })}>
+            <button className="ghost icon-text" aria-label="New folder" onClick={() => setDialog({ kind: 'folder' })}>
               <I.folderPlus size={20} /> New folder
             </button>
             {path && (
-              <button className="ghost icon-text" onClick={() => setDialog({ kind: 'pass', path })}>
-                <I.inbox size={20} /> Upload link
+              <button className="ghost icon-text" aria-label="Create an upload link" onClick={() => setDialog({ kind: 'pass', path })}>
+                <I.inbox size={20} /> <span className="lbl">Upload link</span>
               </button>
             )}
             <button className="primary icon-text" onClick={() => fileInput.current?.click()}>
@@ -427,58 +491,27 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
 
         {error && <div className="error banner">{error}</div>}
 
-        {path === '' && listing && listing.favorites.length > 0 && (
-          <section className="favs" aria-label="Favorites">
-            <h2 className="section tight">
-              <StarFilled size={18} /> Favorites
-            </h2>
-            <div className="fav-grid">
-              {listing.favorites.map((f) => (
-                <div
-                  className="fav"
-                  key={f.path}
-                  onMouseEnter={(e) => peek.show(e, f.path, f.name, f.type === 'dir')}
-                  onMouseLeave={peek.hide}
-                >
-                  <button
-                    className="fav-open"
-                    onClick={() => (f.type === 'dir' ? goTo(f.path) : setLook({ items: [{ path: f.path, name: f.name, isDir: false }], index: 0 }))}
-                  >
-                    <FileTile name={f.name} isDir={f.type === 'dir'} size={48} />
-                    <span className="fav-text">
-                      <strong>{f.name}</strong>
-                      <span className="muted tiny">{f.dir || 'Home'}</span>
-                    </span>
-                  </button>
-                  <button className="icon-btn star on" aria-label={`Remove ${f.name} from favorites`} title="Remove from favorites" onClick={() => void toggleFavorite([f.path], false)}>
-                    <StarFilled size={20} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {selected.size > 0 && (
-          <div className="selbar" role="toolbar" aria-label="Selected items">
-            <strong>{selected.size} selected</strong>
-            <button className="ghost icon-text" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
-              <I.move size={20} /> Move
-            </button>
-            <button className="ghost icon-text" onClick={() => downloadZip(selectedPaths)}>
-              <I.zip size={20} /> Download ZIP
-            </button>
-            <button className="ghost icon-text" onClick={() => void toggleFavorite(selectedPaths, !allFav)}>
-              <I.star size={20} /> {allFav ? 'Unstar' : 'Star'}
-            </button>
-            <button className="danger icon-text" onClick={() => void trash(selectedPaths)}>
-              <I.trash size={20} /> Delete
-            </button>
-            <button className="icon-btn" aria-label="Clear selection" onClick={() => setSelected(new Set())}>
-              <I.close size={20} />
-            </button>
-          </div>
-        )}
+        <div className={`selbar${selected.size > 0 ? '' : ' idle'}`} role="toolbar" aria-label="Selected items" inert={selected.size === 0} aria-hidden={selected.size === 0}>
+          <strong>{selected.size || lastSel.current.count} selected</strong>
+          <button className="ghost icon-text" aria-label="Move" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
+            <I.move size={20} /> <span className="lbl">Move</span>
+          </button>
+          <button className="ghost icon-text" aria-label="Share" onClick={() => setDialog({ kind: 'share-selection', paths: selectedPaths })}>
+            <I.link size={20} /> <span className="lbl">Share</span>
+          </button>
+          <button className="ghost icon-text" aria-label="Download ZIP" onClick={() => downloadZip(selectedPaths)}>
+            <I.zip size={20} /> <span className="lbl">Download ZIP</span>
+          </button>
+          <button className="ghost icon-text" aria-label="Star or unstar" onClick={() => void toggleFavorite(selectedPaths, !allFav)}>
+            <I.star size={20} /> <span className="lbl">{(selected.size ? allFav : lastSel.current.allFav) ? 'Unstar' : 'Star'}</span>
+          </button>
+          <button className="danger icon-text" aria-label="Delete" onClick={() => askDelete(selectedPaths)}>
+            <I.trash size={20} /> <span className="lbl">Delete</span>
+          </button>
+          <button className="icon-btn" aria-label="Clear selection" onClick={() => setSelected(new Set())}>
+            <I.close size={20} />
+          </button>
+        </div>
 
         <div className="panel list files" role="table" aria-label={`Files in ${folderName}`}>
           <div className="row head" role="row">
@@ -490,7 +523,18 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                 onChange={(e) => setSelected(e.target.checked ? new Set(entries.map((x) => x.name)) : new Set())}
               />
             </span>
-            <span />
+            <span className="c-sort">
+              <select aria-label="Sort by" value={sort.key} onChange={(e) => setSortKey(e.target.value as SortKey, true)}>
+                <option value="name">Name</option>
+                <option value="type">Type</option>
+                <option value="size">Size</option>
+                <option value="mtime">Modified</option>
+              </select>
+              <button className="icon-btn" aria-label={sort.dir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'} onClick={() => setSortDir(sort.dir === 'asc' ? 'desc' : 'asc')}>
+                {sort.dir === 'asc' ? <I.up size={20} /> : <I.down size={20} />}
+              </button>
+            </span>
+            <span className="c-tilehead" />
             {(
               [
                 ['name', 'Name', 'c-name'],
@@ -526,23 +570,33 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                 role="row"
                 aria-selected={on}
                 className={`row${on ? ' sel' : ''}${dropOn === full ? ' drop' : ''}`}
-                draggable
+                draggable={!touch}
                 onDragStart={(ev) => onRowDragStart(ev, e.name)}
-                onClick={(ev) => select(ev, e.name)}
-                onDoubleClick={() => openEntry(e)}
-                onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)}
+                onClick={(ev) => {
+                  // On a phone a tap opens the item; once something is picked, taps add or remove from the pick.
+                  if (!touch) select(ev, e.name);
+                  else if (selected.size > 0) toggleCheck(e.name);
+                  else openEntry(e);
+                }}
+                onDoubleClick={() => !touch && openEntry(e)}
+                onMouseEnter={() => peek.track(full, e.name, isDir)}
                 onMouseLeave={peek.hide}
                 {...(isDir ? dropProps(full) : {})}
               >
                 <span className="c-check" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
                   <input type="checkbox" aria-label={`Select ${e.name}`} checked={on} onChange={() => toggleCheck(e.name)} />
                 </span>
-                <FileTile name={e.name} isDir={isDir} size={44} />
+                <span className="tile-hit" onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)} onMouseLeave={peek.cancel}>
+                  <FileTile name={e.name} isDir={isDir} size={44} />
+                </span>
                 <span className="c-name name">
                   {isDir ? (
                     <button
                       className="link-name"
+                      onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)}
+                      onMouseLeave={peek.cancel}
                       onClick={(ev) => {
+                        if (touch) return;
                         ev.stopPropagation();
                         goTo(full);
                       }}
@@ -550,7 +604,9 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                       {e.name}
                     </button>
                   ) : (
-                    <span className="file-name">{e.name}</span>
+                    <span className="file-name" onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)} onMouseLeave={peek.cancel}>
+                      {e.name}
+                    </span>
                   )}
                   {e.favorite && (
                     <span className="fav-dot" title="Favorite">
@@ -561,6 +617,9 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                 <span className="c-type muted">{typeOf(e.name, isDir).label}</span>
                 <span className="c-size muted">{isDir ? '—' : formatSize(e.size)}</span>
                 <span className="c-when muted">{formatWhen(e.mtime)}</span>
+                <span className="c-meta muted">
+                  {[typeOf(e.name, isDir).label, isDir ? '' : formatSize(e.size), formatWhen(e.mtime)].filter(Boolean).join(' · ')}
+                </span>
                 <span className="c-actions row-actions" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
                   <button className={`act star${e.favorite ? ' on' : ''}`} aria-label={e.favorite ? `Unstar ${e.name}` : `Star ${e.name}`} title={e.favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={() => void toggleFavorite([full], !e.favorite)}>
                     {e.favorite ? <StarFilled size={22} /> : <I.star size={22} />}
@@ -594,11 +653,12 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
         </div>
         {listing && (
           <div className="tiny muted foot">
-            {entries.length} item{entries.length === 1 ? '' : 's'} · {formatSize(listing.freeBytes)} free · Press <kbd>?</kbd> for shortcuts
+            {entries.length} item{entries.length === 1 ? '' : 's'} · {formatSize(listing.freeBytes)} free<span className="kbd-hint"> · Press <kbd>?</kbd> for shortcuts</span>
           </div>
         )}
       </section>
 
+      {menu && <div className="menu-scrim" aria-hidden="true" />}
       {menu && (
         <div
           className="menu"
@@ -616,6 +676,22 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
             };
             return (
               <>
+                <div className="menu-title">
+                  <FileTile name={m.name} isDir={isDir} size={40} />
+                  <span>
+                    <strong>{m.name}</strong>
+                    <span className="muted tiny">{[typeOf(m.name, isDir).label, isDir ? '' : formatSize(m.size)].filter(Boolean).join(' · ')}</span>
+                  </span>
+                </div>
+                <button role="menuitem" className="m-only" onClick={run(() => openEntry(m))}>
+                  <I.eye size={20} /> {isDir ? 'Open' : 'Quick Look'}
+                </button>
+                <button role="menuitem" className="m-only" onClick={run(() => void toggleFavorite([full], !m.favorite))}>
+                  {m.favorite ? <StarFilled size={20} /> : <I.star size={20} />} {m.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                </button>
+                <button role="menuitem" className="m-only" onClick={run(() => share(m))}>
+                  <I.link size={20} /> Share link
+                </button>
                 <button role="menuitem" onClick={run(() => (isDir ? downloadZip([full]) : downloadFile(full)))}>
                   <I.download size={20} /> {isDir ? 'Download as ZIP' : 'Download'}
                 </button>
@@ -639,11 +715,8 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                     </button>
                   </>
                 )}
-                <button role="menuitem" onClick={run(() => share(m))}>
-                  <I.qr size={20} /> Link &amp; QR code
-                </button>
                 <hr />
-                <button role="menuitem" className="danger-item" onClick={run(() => void trash([full]))}>
+                <button role="menuitem" className="danger-item" onClick={run(() => askDelete([full]))}>
                   <I.trash size={20} /> Move to Trash <kbd>Del</kbd>
                 </button>
               </>
@@ -673,12 +746,20 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
           onClose={() => setLook(null)}
           onOpenTab={(it) => void openPublic(it.path).catch(fail)}
           onDownload={(it) => (it.isDir ? downloadZip([it.path]) : downloadFile(it.path))}
+          onDelete={(it) => askDelete([it.path], true)}
+          onRename={(it) => {
+            setLook(null);
+            setDialog({ kind: 'rename', path: it.path, isDir: it.isDir });
+          }}
+          onFavorite={(it) => void toggleFavorite([it.path], !entryOf(baseOf(it.path))?.favorite)}
+          onChanged={changed}
         />
       )}
 
       {conflict && <ConflictModal names={conflict.names} total={conflict.files.length} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
 
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'share-selection' && <ShareSelectionModal paths={dialog.paths} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'folder' && (
         <FolderModal
@@ -714,7 +795,24 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
           Anyone with a link to “{dialog.dest ? baseOf(dialog.dest) : 'Home'}” will be able to see what you’re moving in. Move it anyway?
         </ConfirmModal>
       )}
-      {dialog?.kind === 'versions' && <VersionsModal path={dialog.path} onClose={() => setDialog(null)} onChanged={changed} />}
+      {dialog?.kind === 'delete' && (
+        <ConfirmModal
+          title={dialog.paths.length === 1 ? `Move “${baseOf(dialog.paths[0]!)}” to Trash?` : `Move ${dialog.paths.length} items to Trash?`}
+          confirm="Move to Trash"
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={() => {
+            const { paths, closeLook } = dialog;
+            setDialog(null);
+            if (closeLook) setLook(null);
+            peek.hide();
+            void trash(paths);
+          }}
+        >
+          {dialog.paths.length === 1 ? 'It' : 'They'} will wait in the Trash, where you can bring {dialog.paths.length === 1 ? 'it' : 'them'} back. Share and upload links to {dialog.paths.length === 1 ? 'it' : 'them'} are turned off for good, so you would make new ones after a restore.
+        </ConfirmModal>
+      )}
+      {dialog?.kind === 'versions' && <HistoryModal path={dialog.path} onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog?.kind === 'help' && (
         <Modal title="Keyboard shortcuts" onClose={() => setDialog(null)}>
           <dl className="shortcuts">

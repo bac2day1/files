@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, formatWhen, type PassLink, type ShareLink } from './api';
 import { FileTile, I } from './Icons';
-import { CopyField, Modal, QrPanel } from './Modals';
+import { LinkModal } from './Modals';
 
 interface Links {
   shares: ShareLink[];
@@ -11,7 +11,7 @@ interface Links {
 export function LinksView({ onExpired }: { onExpired: () => void }) {
   const [links, setLinks] = useState<Links | null>(null);
   const [error, setError] = useState('');
-  const [show, setShow] = useState<{ url: string; name: string; qr?: boolean } | null>(null);
+  const [show, setShow] = useState<{ url: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -40,29 +40,35 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
   return (
     <>
       {error && <div className="error banner">{error}</div>}
-      <h1 className="page-title">Shared links</h1>
       <h2 className="section">Share links</h2>
       <div className="panel list">
-        {links && shares.length === 0 && <div className="empty muted">No share links yet. Use the link button next to a file or folder.</div>}
+        {links && shares.length === 0 && <div className="empty muted">No share links yet. Use the share button next to a file or folder.</div>}
         {shares.map((s) => (
           <div className="item links" key={s.id}>
-            <FileTile name={s.path.split('/').pop() ?? ''} isDir={s.kind === 'folder'} size={44} />
+            {s.kind === 'selection' ? (
+              <span className="tile tile-upload" style={{ width: 44, height: 44, ['--tile' as string]: '#16a085' }} role="img" aria-label="Picked items">
+                <I.list size={26} />
+              </span>
+            ) : (
+              <FileTile name={s.path.split('/').pop() ?? ''} isDir={s.kind === 'folder'} size={44} />
+            )}
             <span className="name">
-              {s.label || s.path}
-              {s.label && <span className="muted"> · {s.path}</span>}
+              {s.label || (s.kind === 'selection' ? `${s.names?.length ?? 0} picked items` : s.path)}
+              {s.label && s.kind !== 'selection' && <span className="muted"> · {s.path}</span>}
+              {s.kind === 'selection' && (
+                <span className="muted tiny block">
+                  From {s.path || 'Home'}: {(s.names ?? []).slice(0, 3).join(', ')}
+                  {(s.names?.length ?? 0) > 3 ? ` and ${(s.names?.length ?? 0) - 3} more` : ''}
+                </span>
+              )}
               {s.kind === 'missing' && <span className="badge off">File missing</span>}
             </span>
             {status(s.expiresAt, s.expired)}
             <span className="row-actions always">
               {!s.expired && (
-                <>
-                  <button className="btn ghost small icon-text" onClick={() => setShow({ url: s.url, name: s.label || s.path || 'Home' })}>
-                    <I.link size={18} /> Link
-                  </button>
-                  <button className="act" aria-label="Show QR code" title="QR code" onClick={() => setShow({ url: s.url, name: s.label || s.path || 'Home', qr: true })}>
-                    <I.qr size={22} />
-                  </button>
-                </>
+                <button className="btn ghost small icon-text" onClick={() => setShow({ url: s.url, name: s.label || s.path || 'Home' })}>
+                  <I.link size={18} /> Share
+                </button>
               )}
               <button className="danger small" onClick={() => void revoke('shares', s.id)}>
                 Turn off
@@ -92,14 +98,9 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
             {status(p.expiresAt, p.expired)}
             <span className="row-actions always">
               {!p.expired && (
-                <>
-                  <button className="btn ghost small icon-text" onClick={() => setShow({ url: p.url, name: p.label || p.path || 'Home' })}>
-                    <I.link size={18} /> Link
-                  </button>
-                  <button className="act" aria-label="Show QR code" title="QR code" onClick={() => setShow({ url: p.url, name: p.label || p.path || 'Home', qr: true })}>
-                    <I.qr size={22} />
-                  </button>
-                </>
+                <button className="btn ghost small icon-text" onClick={() => setShow({ url: p.url, name: p.label || p.path || 'Home' })}>
+                  <I.link size={18} /> Share
+                </button>
               )}
               <button className="danger small" onClick={() => void revoke('passes', p.id)}>
                 {p.expired ? 'Remove' : 'Turn off'}
@@ -109,17 +110,7 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
         ))}
       </div>
 
-      {show && (
-        <Modal title={show.name} onClose={() => setShow(null)}>
-          <CopyField value={show.url} />
-          {show.qr && <QrPanel url={show.url} name={show.name} />}
-          <div className="modal-actions">
-            <button className="ghost" onClick={() => setShow(null)}>
-              Close
-            </button>
-          </div>
-        </Modal>
-      )}
+      {show && <LinkModal url={show.url} name={show.name} onClose={() => setShow(null)} />}
     </>
   );
 }

@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import QRCode from 'qrcode';
+import { isAnimatedFile } from './animated.js';
 import type { Config } from './config.js';
-import { isRaster, isVideo, kindOf } from './kinds.js';
-import { HttpError, mimeFor, resolveSafe } from './paths.js';
+import { convertedPicture, isConvertible } from './convert.js';
+import { isRaster, isSvg, isVideo, kindOf } from './kinds.js';
+import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
 import type { SearchIndex } from './search.js';
 import { sendFile } from './sendFile.js';
 import { planZip, sendZip, type ZipItem } from './zip.js';
@@ -11,6 +14,9 @@ import { planZip, sendZip, type ZipItem } from './zip.js';
 const HOVER_BYTES = 1536;
 const FULL_BYTES = 128 * 1024;
 const SANDBOX = "default-src 'none'; sandbox";
+const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
+const SVG_PREVIEW_BYTES = 8 * 1024 * 1024;
+const HTML_PREVIEW_BYTES = 2 * 1024 * 1024;
 
 async function readHead(abs: string, bytes: number, size: number) {
   const handle = await fs.promises.open(abs, 'r');
@@ -53,6 +59,10 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
 
     const name = target.segments.at(-1)!;
     const kind = kindOf(name);
+    if (kind === 'image') {
+      const animated = await isAnimatedFile(target.abs, name, target.stat.size).catch(() => false);
+      return { kind, ...base, animated, converted: isConvertible(name) };
+    }
     if (kind !== 'text') return { kind, ...base };
 
     const limit = req.query.full === '1' ? FULL_BYTES : HOVER_BYTES;
@@ -61,15 +71,40 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
     return { kind, ...base, text: new TextDecoder('utf-8').decode(head), truncated: target.stat.size > head.length };
   });
 
-  // Pictures are only served when they are plain raster formats; SVG can hold script, so it is shown as text instead.
+  // Pictures are served when they are plain raster formats, SVG, or something converted below.
+  // SVG can hold script, so it only goes out with a locked-down policy (no scripts, no network) and is shown through an <img>.
+  // HEIC and Paint.NET files are converted to an ordinary picture first (the original is still what gets downloaded).
   api.get<{ Querystring: { path?: string } }>('/api/image', async (req, reply) => {
     const target = await resolveSafe(root, req.query.path);
     const name = target.segments.at(-1) ?? '';
+    const headers = { 'Cache-Control': 'private, max-age=60', 'Content-Security-Policy': SANDBOX };
+    if (target.stat?.isFile() && isConvertible(name)) {
+      const done = await convertedPicture(path.join(config.dataDir, 'previews'), target.abs, target.stat, name);
+      return sendFile(req, reply, done.file, done.stat, { mime: done.mime, fileName: name, headers });
+    }
+    if (target.stat?.isFile() && isSvg(name)) {
+      if (target.stat.size > SVG_PREVIEW_BYTES) throw new HttpError(413, 'This drawing is too big to preview');
+      return sendFile(req, reply, target.abs, target.stat, { mime: 'image/svg+xml', fileName: name, headers: { ...headers, 'Content-Security-Policy': SVG_CSP } });
+    }
     if (!target.stat?.isFile() || !isRaster(name)) throw new HttpError(404, 'Picture not found');
+    return sendFile(req, reply, target.abs, target.stat, { mime: mimeFor(name) ?? 'application/octet-stream', fileName: name, headers });
+  });
+
+  // A rendered look at an HTML page for the hover card. The page runs in a locked box: no network, no cookies, no access to this site.
+  api.get<{ Querystring: { path?: string } }>('/api/html', async (req, reply) => {
+    const target = await resolveSafe(root, req.query.path);
+    const name = target.segments.at(-1) ?? '';
+    if (!target.stat?.isFile() || !['html', 'htm'].includes(extOf(name))) throw new HttpError(404, 'Page not found');
+    if (target.stat.size > HTML_PREVIEW_BYTES) throw new HttpError(413, 'This page is too big to preview');
+    reply.removeHeader('X-Frame-Options');
     return sendFile(req, reply, target.abs, target.stat, {
-      mime: mimeFor(name) ?? 'application/octet-stream',
+      mime: 'text/html; charset=utf-8',
       fileName: name,
-      headers: { 'Cache-Control': 'private, max-age=60', 'Content-Security-Policy': SANDBOX },
+      headers: {
+        'Cache-Control': 'private, no-store',
+        'Content-Security-Policy':
+          "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
+      },
     });
   });
 
@@ -98,7 +133,7 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
       }
     }
     const files = await planZip(items, config.maxZipBytes);
-    const single = items.length === 1 ? items[0]!.name : 'TaG Files';
+    const single = items.length === 1 ? items[0]!.name : 'Files';
     return sendZip(reply, `${single}.zip`, files);
   });
 

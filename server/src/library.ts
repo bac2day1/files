@@ -3,11 +3,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from './config.js';
 import type { Store, TrashItem, VersionRecord } from './db.js';
+import { isTextual } from './kinds.js';
 import { HttpError, cleanSegments, dirSize, resolveSafe } from './paths.js';
 import { baseOf, exists, isInside, moveAcross, parentOf, rebase, uniqueName } from './tree.js';
 
 const MAX_VERSIONS_PER_FILE = 10;
+const MAX_TEXT_VERSIONS = 51; // the original upload plus the 50 most recent
+export const MAX_EDIT_BYTES = 1024 * 1024;
 const newId = () => crypto.randomBytes(6).toString('hex');
+const revOf = (st: fs.Stats) => `${Math.round(st.mtimeMs)}-${st.size}`;
+
+/** Swaps a finished temp file into place. Windows can briefly refuse a rename, so retry and then overwrite directly. */
+async function replaceFile(tmp: string, dest: string, bytes: Buffer) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      await fs.promises.rename(tmp, dest);
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM' && (err as NodeJS.ErrnoException).code !== 'EBUSY') throw err;
+      await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+    }
+  }
+  await fs.promises.writeFile(dest, bytes);
+  await fs.promises.rm(tmp, { force: true });
+}
 
 /**
  * Everything that changes where things live or keeps old copies: Trash, version history,
@@ -26,6 +45,14 @@ export class Library {
   /** Keeps links, stars and history pointing at the same things after a rename or move. */
   followMove(from: string, to: string) {
     const d = this.store.data;
+    for (const s of d.shares) {
+      if (s.names && parentOf(from) === s.path && s.names.includes(baseOf(from))) {
+        const stays = parentOf(to) === s.path;
+        s.names = s.names.filter((n) => n !== baseOf(from));
+        if (stays) s.names.push(baseOf(to));
+      }
+    }
+    d.shares = d.shares.filter((s) => !s.names || s.names.length > 0);
     for (const s of d.shares) s.path = rebase(s.path, from, to);
     for (const p of d.passes) p.path = rebase(p.path, from, to);
     d.favorites = d.favorites.map((f) => rebase(f, from, to));
@@ -57,6 +84,10 @@ export class Library {
     d.trash.push(item);
     // Links to something in Trash stay off even after it is restored; the owner makes new ones on purpose.
     d.shares = d.shares.filter((s) => !isInside(s.path, itemPath));
+    for (const s of d.shares) {
+      if (s.names && parentOf(itemPath) === s.path) s.names = s.names.filter((n) => n !== baseOf(itemPath));
+    }
+    d.shares = d.shares.filter((s) => !s.names || s.names.length > 0);
     d.passes = d.passes.filter((p) => !isInside(p.path, itemPath));
     d.favorites = d.favorites.filter((f) => !isInside(f, itemPath));
     this.store.log('delete', itemPath);
@@ -140,20 +171,75 @@ export class Library {
     await fs.promises.rm(this.versionFile(id), { force: true });
   }
 
-  /** Keeps the current bytes of a file as an older version. Uses a hard link when possible so nothing is copied. */
-  async archiveVersion(rel: string, abs: string): Promise<VersionRecord> {
+  /**
+   * Keeps the current bytes of a file as an older version. Uses a hard link when possible so nothing is copied.
+   * Text files keep a long history and every file keeps its oldest copy, so you can always get back to the start.
+   */
+  async archiveVersion(rel: string, abs: string, reason: VersionRecord['reason'] = 'upload'): Promise<VersionRecord> {
     const st = await fs.promises.stat(abs);
     const id = newId();
     await fs.promises.mkdir(this.config.versionsDir, { recursive: true });
     await fs.promises.link(abs, this.versionFile(id)).catch(() => fs.promises.copyFile(abs, this.versionFile(id)));
-    const record: VersionRecord = { id, path: rel, savedAt: st.mtimeMs, replacedAt: Date.now(), size: st.size };
+    const record: VersionRecord = { id, path: rel, savedAt: st.mtimeMs, replacedAt: Date.now(), size: st.size, reason };
     const d = this.store.data;
     d.versions.push(record);
     const mine = d.versions.filter((v) => v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
-    for (const old of mine.slice(MAX_VERSIONS_PER_FILE)) await this.dropVersionFile(old.id);
-    const dropped = new Set(mine.slice(MAX_VERSIONS_PER_FILE).map((v) => v.id));
-    d.versions = d.versions.filter((v) => !dropped.has(v.id));
+    const cap = isTextual(rel) ? MAX_TEXT_VERSIONS : MAX_VERSIONS_PER_FILE;
+    if (mine.length > cap) {
+      // Drop from the middle: the newest copies and the very first one always stay.
+      const drop = mine.slice(cap - 1, mine.length - 1);
+      for (const old of drop) await this.dropVersionFile(old.id);
+      const gone = new Set(drop.map((v) => v.id));
+      d.versions = d.versions.filter((v) => !gone.has(v.id));
+    }
     return record;
+  }
+
+  /** Reads a text file for editing. Rejects anything that is not plain text or is too big to edit comfortably. */
+  async readText(rel: string): Promise<{ text: string; rev: string; size: number; mtime: number }> {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+    if (!isTextual(target.segments.at(-1)!)) throw new HttpError(415, 'This kind of file cannot be edited here');
+    if (target.stat.size > MAX_EDIT_BYTES) throw new HttpError(413, 'This file is too big to edit here (limit 1 MB)');
+    const buf = await fs.promises.readFile(target.abs);
+    if (buf.includes(0)) throw new HttpError(415, 'This kind of file cannot be edited here');
+    return { text: buf.toString('utf8'), rev: revOf(target.stat), size: target.stat.size, mtime: target.stat.mtimeMs };
+  }
+
+  /** Saves new text. The old copy is kept as a version, and `rev` stops one editor overwriting a change it has not seen. */
+  async writeText(rel: string, text: string, rev: string, force = false): Promise<{ rev: string; size: number; mtime: number; changed: boolean }> {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+    if (!isTextual(target.segments.at(-1)!)) throw new HttpError(415, 'This kind of file cannot be edited here');
+    const bytes = Buffer.from(text, 'utf8');
+    if (bytes.length > MAX_EDIT_BYTES) throw new HttpError(413, 'This file is too big to save here (limit 1 MB)');
+    if (bytes.includes(0)) throw new HttpError(400, 'Text cannot contain null characters');
+    if (!force && revOf(target.stat) !== rev) throw new HttpError(409, 'This file was changed somewhere else since you opened it');
+
+    const current = await fs.promises.readFile(target.abs);
+    if (current.equals(bytes)) return { rev: revOf(target.stat), size: target.stat.size, mtime: target.stat.mtimeMs, changed: false };
+
+    const tmp = path.join(path.dirname(target.abs), `.save-${newId()}`);
+    await fs.promises.writeFile(tmp, bytes, { mode: target.stat.mode & 0o777 });
+    try {
+      await this.archiveVersion(rel, target.abs, 'edit');
+      await replaceFile(tmp, target.abs, bytes);
+    } catch (err) {
+      await fs.promises.rm(tmp, { force: true });
+      throw err;
+    }
+    this.store.log('edit', rel);
+    await this.store.save();
+    const st = await fs.promises.stat(target.abs);
+    return { rev: revOf(st), size: st.size, mtime: st.mtimeMs, changed: true };
+  }
+
+  async readVersionText(rel: string, id: string): Promise<string> {
+    const { abs, record } = await this.versionPath(rel, id);
+    if (record.size > MAX_EDIT_BYTES) throw new HttpError(413, 'That version is too big to compare here');
+    const buf = await fs.promises.readFile(abs);
+    if (buf.includes(0)) throw new HttpError(415, 'That version is not plain text');
+    return buf.toString('utf8');
   }
 
   versionsFor(rel: string): VersionRecord[] {
@@ -174,7 +260,7 @@ export class Library {
     const tmp = path.join(path.dirname(target.abs), `.restore-${newId()}`);
     await fs.promises.copyFile(abs, tmp);
     try {
-      await this.archiveVersion(rel, target.abs);
+      await this.archiveVersion(rel, target.abs, 'restore');
       await fs.promises.rename(tmp, target.abs);
     } catch (err) {
       await fs.promises.rm(tmp, { force: true });

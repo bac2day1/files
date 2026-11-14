@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import { api, formatSize, formatWhen, type Peek } from './api';
-import { extOf, isRasterName, isVideoName, typeOf } from './fileTypes';
+import { matches, NO_HOVER } from './device';
+import { extOf, isRasterName, isSvgName, isVideoName, typeOf } from './fileTypes';
+import { HistoryModal } from './HistoryModal';
 import { FileTile, I } from './Icons';
+import { Modal } from './Modals';
+import { TextDoc, type TextDocApi } from './TextDoc';
+import { VideoPlayer } from './VideoPlayer';
 
 const cache = new Map<string, Promise<Peek>>();
 
@@ -33,17 +38,31 @@ interface Target {
 export function useHoverPeek() {
   const [target, setTarget] = useState<Target | null>(null);
   const timer = useRef<number>(0);
+  const hovered = useRef<Pick<Target, 'path' | 'name' | 'isDir'> | null>(null);
 
   const show = useCallback((e: ReactMouseEvent, path: string, name: string, isDir: boolean) => {
     window.clearTimeout(timer.current);
+    hovered.current = { path, name, isDir };
+    if (matches(NO_HOVER)) return;
     const x = e.clientX;
     const y = e.clientY;
     timer.current = window.setTimeout(() => setTarget({ path, name, isDir, x, y }), 420);
   }, []);
   const hide = useCallback(() => {
     window.clearTimeout(timer.current);
+    hovered.current = null;
     setTarget(null);
   }, []);
+  // Remembers the row under the pointer (for keyboard shortcuts) without opening a preview.
+  const track = useCallback((path: string, name: string, isDir: boolean) => {
+    hovered.current = { path, name, isDir };
+  }, []);
+  // Closes the preview but keeps the row tracked, for leaving the icon/name while still on the row.
+  const cancel = useCallback(() => {
+    window.clearTimeout(timer.current);
+    setTarget(null);
+  }, []);
+  const current = useCallback(() => hovered.current, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   useEffect(() => {
     if (!target) return;
@@ -56,7 +75,7 @@ export function useHoverPeek() {
     };
   }, [target]);
 
-  return { show, hide, card: target ? <PeekCard target={target} /> : null };
+  return { show, hide, track, cancel, current, card: target ? <PeekCard target={target} /> : null };
 }
 
 function PeekCard({ target }: { target: Target }) {
@@ -75,10 +94,13 @@ function PeekCard({ target }: { target: Target }) {
     };
   }, [target.path]);
 
-  const W = 340;
+  const isPage = ['html', 'htm'].includes(extOf(target.name));
+  const W = isPage ? 460 : 340;
   const left = Math.min(Math.max(12, target.x + 18), window.innerWidth - W - 12);
   const flip = target.y > window.innerHeight * 0.62;
   const style = flip ? { left, bottom: window.innerHeight - target.y + 14, width: W } : { left, top: target.y + 18, width: W };
+  // the page is drawn as a 1100 x 720 window and shrunk to fit the card
+  const scale = (W - 24) / 1100;
 
   return (
     <div className="peek" style={style} role="tooltip">
@@ -91,8 +113,24 @@ function PeekCard({ target }: { target: Target }) {
           </div>
         </div>
       </div>
-      {peek?.kind === 'text' && peek.text !== undefined && <pre className="peek-text">{peek.text.split('\n').slice(0, 14).join('\n')}</pre>}
-      {peek?.kind === 'image' && isRasterName(target.name) && <img className="peek-img" alt="" src={`/api/image?path=${encodeURIComponent(target.path)}`} />}
+      {peek?.kind === 'text' && isPage && (
+        <div className="peek-page" style={{ height: 720 * scale }}>
+          <iframe
+            title={`Preview of ${target.name}`}
+            sandbox="allow-scripts"
+            tabIndex={-1}
+            src={`/api/html?path=${encodeURIComponent(target.path)}`}
+            style={{ transform: `scale(${scale})` }}
+          />
+        </div>
+      )}
+      {peek?.kind === 'text' && !isPage && peek.text !== undefined && <pre className="peek-text">{peek.text.split('\n').slice(0, 14).join('\n')}</pre>}
+      {peek?.kind === 'image' && isRasterName(target.name) && (
+        <>
+          <img className={`peek-img${isSvgName(target.name) ? ' svg' : ''}`} alt="" src={`/api/image?path=${encodeURIComponent(target.path)}`} />
+          <PicTags peek={peek} svg={isSvgName(target.name)} />
+        </>
+      )}
       {peek?.kind === 'folder' && (
         <div className="peek-list">
           <div className="muted tiny">
@@ -114,13 +152,65 @@ function PeekCard({ target }: { target: Target }) {
   );
 }
 
+function PicTags({ peek, svg }: { peek: Peek; svg?: boolean }) {
+  if (!peek.animated && !peek.converted && !svg) return null;
+  return (
+    <div className="pic-tags">
+      {svg && <span className="pic-tag">Vector drawing</span>}
+      {peek.animated && <span className="pic-tag">Animated</span>}
+      {peek.converted && <span className="pic-tag">Converted preview</span>}
+    </div>
+  );
+}
+
+function LookPicture({ item, peek, src, onOpenTab }: { item: LookItem; peek: Peek; src: string; onOpenTab: (item: LookItem) => void }) {
+  const [failed, setFailed] = useState(false);
+  const svg = isSvgName(item.name);
+  if (failed) {
+    return (
+      <div className="look-none">
+        <FileTile name={item.name} size={72} />
+        <p>This picture could not be shown. The file itself is fine, and you can still download it.</p>
+        <button className="primary" onClick={() => onOpenTab(item)}>
+          Open in a new tab
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="look-pic">
+      <img className={`look-img${svg ? ' svg' : ''}`} alt={item.name} src={src} onError={() => setFailed(true)} />
+      <PicTags peek={peek} svg={svg} />
+    </div>
+  );
+}
+
 export interface LookItem {
   path: string;
   name: string;
   isDir: boolean;
 }
 
-/** The big preview (Space, or the eye button). Arrow keys flip through the files in view. */
+function UnsavedModal({ name, saving, onKeep, onDiscard, onSave }: { name: string; saving: boolean; onKeep: () => void; onDiscard: () => void; onSave: () => void }) {
+  return (
+    <Modal title="Save your changes?" onClose={onKeep}>
+      <p className="muted modal-body">“{name}” has edits that have not been saved.</p>
+      <div className="modal-actions">
+        <button className="ghost" onClick={onKeep}>
+          Keep editing
+        </button>
+        <button className="danger" onClick={onDiscard}>
+          Discard
+        </button>
+        <button className="primary" autoFocus disabled={saving} onClick={onSave}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/** The big preview (Space, or the eye button). Arrow keys flip through the files in view. Text files are editable here. */
 export function QuickLook({
   items,
   index,
@@ -128,6 +218,10 @@ export function QuickLook({
   onClose,
   onOpenTab,
   onDownload,
+  onDelete,
+  onRename,
+  onFavorite,
+  onChanged,
 }: {
   items: LookItem[];
   index: number;
@@ -135,10 +229,27 @@ export function QuickLook({
   onClose: () => void;
   onOpenTab: (item: LookItem) => void;
   onDownload: (item: LookItem) => void;
+  onDelete?: (item: LookItem) => void;
+  onRename?: (item: LookItem) => void;
+  onFavorite?: (item: LookItem) => void;
+  onChanged?: () => void;
 }) {
   const item = items[index];
   const [peek, setPeek] = useState<Peek | null>(null);
   const [failed, setFailed] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  const [savingLeave, setSavingLeave] = useState(false);
+  const [history, setHistory] = useState(false);
+  const [theater, setTheater] = useState(false);
+  const toggleTheater = useCallback(() => setTheater((t) => !t), []);
+  const theaterRef = useRef(false);
+  const [docKey, setDocKey] = useState(0);
+  const [code, setCode] = useState(false);
+  const [svgRev, setSvgRev] = useState(0);
+  const doc = useRef<TextDocApi>(null);
+
+  useEffect(() => setCode(false), [item?.path]);
 
   useEffect(() => {
     if (!item) return;
@@ -154,25 +265,75 @@ export function QuickLook({
     };
   }, [item]);
 
+  useEffect(() => setDirty(false), [item?.path]);
+
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: ReactTouchEvent) => {
+    const t = e.touches[0];
+    swipe.current = t ? { x: t.clientX, y: t.clientY } : null;
+  };
+  const onTouchEnd = (e: ReactTouchEvent) => {
+    const s = swipe.current;
+    const t = e.changedTouches[0];
+    swipe.current = null;
+    if (!s || !t || peek?.kind === 'text') return;
+    const dx = t.clientX - s.x;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(t.clientY - s.y) * 1.5) return;
+    if (dx < 0 && index < items.length - 1) leave(() => onIndex(index + 1));
+    if (dx > 0 && index > 0) leave(() => onIndex(index - 1));
+  };
+
+  /** Runs the action now, or after the person decides what to do with unsaved edits. */
+  const leave = useCallback(
+    (action: () => void) => {
+      if (dirty) setPending(() => action);
+      else action();
+    },
+    [dirty],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === ' ') {
+      const t = e.target as HTMLElement;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable) return;
+      if (document.querySelector('.backdrop:not(.look) [role="dialog"]')) return;
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      const onControl = /^(BUTTON|A|SUMMARY)$/.test(t.tagName);
+      if (e.key === 'Escape' && theaterRef.current) {
         e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowRight' && index < items.length - 1) onIndex(index + 1);
-      else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1);
+        setTheater(false);
+      } else if (e.key === 'Escape' || (e.key === ' ' && !onControl)) {
+        e.preventDefault();
+        leave(onClose);
+      } else if (e.key === 'ArrowRight' && index < items.length - 1) leave(() => onIndex(index + 1));
+      else if (e.key === 'ArrowLeft' && index > 0) leave(() => onIndex(index - 1));
+      else if (item && onDelete && e.key === 'Delete') {
+        e.preventDefault();
+        onDelete(item);
+      } else if (item && onRename && e.key === 'F2') {
+        e.preventDefault();
+        leave(() => onRename(item));
+      } else if (item && onFavorite && plain && !onControl && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        onFavorite(item);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [index, items.length, onClose, onIndex]);
+  }, [index, item, items.length, leave, onClose, onIndex, onDelete, onRename, onFavorite]);
 
   if (!item) return null;
   const q = encodeURIComponent(item.path);
   const ext = extOf(item.name);
+  const svg = isSvgName(item.name);
+  const showCode = peek?.kind === 'text' || (svg && peek?.kind === 'image' && code);
+  const editing = showCode;
+  const watching = peek?.kind === 'video' && isVideoName(item.name);
+  theaterRef.current = theater && watching;
 
   return (
-    <div className="backdrop look" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="lookbox" role="dialog" aria-label={`Preview of ${item.name}`}>
+    <div className="backdrop look" onMouseDown={(e) => e.target === e.currentTarget && leave(onClose)}>
+      <div className={`lookbox${editing ? ' text' : ''}${theater && watching ? ' theater' : ''}`} role="dialog" aria-label={`Preview of ${item.name}`}>
         <div className="look-head">
           <FileTile name={item.name} isDir={item.isDir} size={34} />
           <div className="look-title">
@@ -183,23 +344,30 @@ export function QuickLook({
               {items.length > 1 ? ` · ${index + 1} of ${items.length}` : ''}
             </span>
           </div>
-          {!item.isDir && (
-            <>
-              <button className="ghost icon-text" onClick={() => onDownload(item)}>
-                <I.download size={18} /> Download
-              </button>
-              <button className="ghost icon-text" onClick={() => onOpenTab(item)}>
-                <I.external size={18} /> Open
-              </button>
-            </>
-          )}
-          <button className="icon-btn big" aria-label="Close preview" onClick={onClose}>
-            <I.close size={22} />
-          </button>
+          <div className="look-actions">
+            {!item.isDir && (
+              <>
+                {svg && peek?.kind === 'image' && (
+                  <button className="ghost icon-text" aria-label={code ? 'Show the drawing' : 'Edit the code'} onClick={() => leave(() => setCode((c) => !c))}>
+                    <I.eye size={18} /> <span className="lbl">{code ? 'Drawing' : 'Code'}</span>
+                  </button>
+                )}
+                <button className="ghost icon-text" aria-label="Download" onClick={() => onDownload(item)}>
+                  <I.download size={18} /> <span className="lbl">Download</span>
+                </button>
+                <button className="ghost icon-text" aria-label="Open in new tab" onClick={() => onOpenTab(item)}>
+                  <I.external size={18} /> <span className="lbl">Open</span>
+                </button>
+              </>
+            )}
+            <button className="icon-btn big" aria-label="Close preview" onClick={() => leave(onClose)}>
+              <I.close size={22} />
+            </button>
+          </div>
         </div>
-        <div className="look-body">
+        <div className={`look-body${editing ? ' text' : ''}`} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           {items.length > 1 && index > 0 && (
-            <button className="look-nav left" aria-label="Previous file" onClick={() => onIndex(index - 1)}>
+            <button className="look-nav left" aria-label="Previous file" onClick={() => leave(() => onIndex(index - 1))}>
               <span style={{ transform: 'rotate(180deg)', display: 'inline-flex' }}>
                 <I.chevron size={26} />
               </span>
@@ -207,14 +375,31 @@ export function QuickLook({
           )}
           {failed && <div className="muted">Could not load a preview.</div>}
           {!failed && !peek && <div className="muted">Loading…</div>}
-          {peek?.kind === 'text' && (
-            <pre className="look-text" tabIndex={0}>
-              {peek.text}
-              {peek.truncated ? '\n\n… (showing the beginning of this file)' : ''}
-            </pre>
+          {showCode && (
+            <TextDoc
+              key={`${item.path}:${docKey}`}
+              ref={doc}
+              path={item.path}
+              name={item.name}
+              isMarkdown={ext === 'md'}
+              onDirty={setDirty}
+              onSaved={() => {
+                setSvgRev((r) => r + 1);
+                onChanged?.();
+              }}
+              onHistory={() => setHistory(true)}
+              fallback={
+                <pre className="look-text" tabIndex={0}>
+                  {peek?.text}
+                  {peek?.truncated ? '\n\n… (showing the beginning of this file)' : ''}
+                </pre>
+              }
+            />
           )}
-          {peek?.kind === 'image' && isRasterName(item.name) && <img className="look-img" alt={item.name} src={`/api/image?path=${q}`} />}
-          {peek?.kind === 'video' && isVideoName(item.name) && <video className="look-video" controls autoPlay={false} src={`/api/media?path=${q}`} />}
+          {peek?.kind === 'image' && isRasterName(item.name) && !showCode && (
+            <LookPicture key={`${item.path}:${svgRev}`} item={item} peek={peek} src={`/api/image?path=${q}${svgRev ? `&v=${svgRev}` : ''}`} onOpenTab={onOpenTab} />
+          )}
+          {watching && <VideoPlayer key={item.path} src={`/api/media?path=${q}`} theater={theater} onTheater={toggleTheater} onDownload={() => onDownload(item)} />}
           {peek?.kind === 'folder' && (
             <div className="look-folder">
               <p className="muted">
@@ -247,12 +432,45 @@ export function QuickLook({
             </div>
           )}
           {items.length > 1 && index < items.length - 1 && (
-            <button className="look-nav right" aria-label="Next file" onClick={() => onIndex(index + 1)}>
+            <button className="look-nav right" aria-label="Next file" onClick={() => leave(() => onIndex(index + 1))}>
               <I.chevron size={26} />
             </button>
           )}
         </div>
       </div>
+      {pending && (
+        <UnsavedModal
+          name={item.name}
+          saving={savingLeave}
+          onKeep={() => setPending(null)}
+          onDiscard={() => {
+            const go = pending;
+            setPending(null);
+            setDirty(false);
+            go();
+          }}
+          onSave={async () => {
+            setSavingLeave(true);
+            const ok = (await doc.current?.save()) ?? true;
+            setSavingLeave(false);
+            if (!ok) return setPending(null);
+            const go = pending;
+            setPending(null);
+            setDirty(false);
+            go();
+          }}
+        />
+      )}
+      {history && (
+        <HistoryModal
+          path={item.path}
+          onClose={() => setHistory(false)}
+          onChanged={() => {
+            setDocKey((k) => k + 1);
+            onChanged?.();
+          }}
+        />
+      )}
     </div>
   );
 }
