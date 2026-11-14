@@ -25,6 +25,8 @@ export interface Entry {
   size: number;
   mtime: number;
   favorite?: boolean;
+  /** Number of the current version, present only when earlier copies are kept. */
+  versions?: number;
 }
 
 export interface FavoriteEntry {

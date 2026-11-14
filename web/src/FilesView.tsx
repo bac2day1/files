@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { ApiError, DRAG_TYPE, api, baseOf, formatSize, formatWhen, join, parentOf, type Entry, type Listing } from './api';
+import { ApiError, DRAG_TYPE, api, baseOf, formatAgo, formatSize, formatWhen, join, parentOf, type Entry, type Listing } from './api';
 import { downloadFile, downloadZip, openPublic } from './actions';
 import { COMPACT, NO_HOVER, useMedia } from './device';
 import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, Toasts, useToasts } from './Dialogs';
@@ -615,6 +615,20 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                       {e.name}
                     </span>
                   )}
+                  {e.versions && (
+                    <button
+                      className="ver-chip"
+                      title={`Current version (v${e.versions}). ${e.versions - 1} earlier ${e.versions === 2 ? 'copy is' : 'copies are'} kept. Click to see history.`}
+                      aria-label={`Version ${e.versions}, current. Open history of ${e.name}`}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setDialog({ kind: 'versions', path: full });
+                      }}
+                      onDoubleClick={(ev) => ev.stopPropagation()}
+                    >
+                      v{e.versions}
+                    </button>
+                  )}
                   {e.favorite && (
                     <span className="fav-dot" title="Favorite">
                       <StarFilled size={14} />
@@ -623,9 +637,11 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                 </span>
                 <span className="c-type muted">{typeOf(e.name, isDir).label}</span>
                 <span className="c-size muted">{isDir ? '—' : formatSize(e.size)}</span>
-                <span className="c-when muted">{formatWhen(e.mtime)}</span>
-                <span className="c-meta muted">
-                  {[typeOf(e.name, isDir).label, isDir ? '' : formatSize(e.size), formatWhen(e.mtime)].filter(Boolean).join(' · ')}
+                <span className="c-when muted" title={formatWhen(e.mtime)}>
+                  {formatAgo(e.mtime)}
+                </span>
+                <span className="c-meta muted" title={formatWhen(e.mtime)}>
+                  {[typeOf(e.name, isDir).label, isDir ? '' : formatSize(e.size), formatAgo(e.mtime)].filter(Boolean).join(' · ')}
                 </span>
                 <span className="c-actions row-actions" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
                   <button className={`act star${e.favorite ? ' on' : ''}`} aria-label={e.favorite ? `Unstar ${e.name}` : `Star ${e.name}`} title={e.favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={() => void toggleFavorite([full], !e.favorite)}>

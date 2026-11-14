@@ -171,6 +171,8 @@ input:focus, select:focus { border-color: var(--accent); }
 .link-name:hover { color: var(--accent); text-decoration: underline; }
 .file-name { overflow: hidden; text-overflow: ellipsis; }
 .fav-dot { color: var(--warn); display: inline-grid; flex: 0 0 auto; }
+.ver-chip { flex: 0 0 auto; min-height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 20px; }
+.ver-chip:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 .c-name { min-width: 0; }
 .tile-hit { display: inline-grid; place-items: center; width: 44px; height: 44px; }
 
@@ -516,12 +518,12 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 
 /* version history */
 .modal.xl { max-width: min(1180px, 100%); }
-.hist { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; min-height: 320px; }
-.hist-list { display: grid; align-content: start; gap: 4px; max-height: calc(100vh - 230px); overflow: auto; }
+.hist { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; height: min(640px, calc(100vh - 230px)); min-height: 320px; }
+.hist-list { display: grid; align-content: start; gap: 4px; min-height: 0; overflow: auto; }
 .hist-item { display: grid; justify-items: start; gap: 0; text-align: left; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; }
 .hist-item:hover { background: var(--panel2); }
 .hist-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-.hist-main { min-width: 0; overflow: auto; max-height: calc(100vh - 230px); }
+.hist-main { min-width: 0; min-height: 0; overflow: auto; }
 .hist-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .diff-sum { margin: 0 0 8px; font-size: 13.5px; }
 .diff-sum .plus { color: var(--ok); font-weight: 600; }
@@ -540,8 +542,8 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .diff-skip { display: block; min-width: 0; }
 .diff-gap { display: block; padding: 3px 12px; text-align: center; color: var(--muted); background: var(--panel2); font-family: system-ui, sans-serif; font-size: 12.5px; }
 @media (max-width: 720px) {
-  .hist { grid-template-columns: 1fr; }
-  .hist-list { max-height: 180px; }
+  .hist { grid-template-columns: 1fr; grid-template-rows: 180px minmax(0, 1fr); height: calc(100dvh - 200px); }
+  .hist-list { max-height: none; }
   .look-body.text { padding: 8px; }
   .lookbox.text { height: 100vh; border-radius: 0; }
 }

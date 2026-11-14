@@ -102,16 +102,20 @@ export function registerAdminApi(
       const here = target.segments.join('/');
       const starred = new Set(store.data.favorites);
       const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
+      const earlier = new Map<string, number>();
+      for (const v of store.data.versions) earlier.set(v.path, (earlier.get(v.path) ?? 0) + 1);
       const entries = [];
       for (const d of dirents) {
         if (d.name.startsWith('.') || (!d.isDirectory() && !d.isFile())) continue;
         const st = await fs.promises.stat(path.join(target.abs, d.name));
+        const rel = here ? `${here}/${d.name}` : d.name;
         entries.push({
           name: d.name,
           type: d.isDirectory() ? ('dir' as const) : ('file' as const),
           size: d.isDirectory() ? 0 : st.size,
           mtime: st.mtimeMs,
-          favorite: starred.has(here ? `${here}/${d.name}` : d.name),
+          favorite: starred.has(rel),
+          ...(d.isFile() && earlier.has(rel) ? { versions: earlier.get(rel)! + 1 } : {}),
         });
       }
       entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'dir' ? -1 : 1));

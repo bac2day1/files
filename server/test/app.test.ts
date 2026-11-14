@@ -441,6 +441,9 @@ describe('editing text files', () => {
     expect((await admin('GET', `/api/versions/text?path=page.html&id=${oldest.id}`)).json().text).toBe('<p>one</p>');
 
     await uploadAdmin('', 'pic.png', Buffer.from([137, 80, 78, 71]));
+    const listing = (await admin('GET', '/api/files')).json().entries as { name: string; versions?: number }[];
+    expect(listing.find((e) => e.name === 'page.html')?.versions).toBe(3);
+    expect(listing.find((e) => e.name === 'pic.png')?.versions).toBeUndefined();
     expect((await admin('GET', '/api/text?path=pic.png')).statusCode).toBe(415);
     expect((await save('pic.png', 'x', 'whatever', true)).statusCode).toBe(415);
     expect((await save('../escape.txt', 'x', 'r', true)).statusCode).toBeGreaterThanOrEqual(400);
