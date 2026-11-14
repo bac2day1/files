@@ -93,11 +93,17 @@ describe('admin access', () => {
     expect((await admin('POST', '/api/login', { code: totp(secret) })).statusCode).toBe(401);
   });
 
-  it('rate limits wrong codes', async () => {
+  it('rate limits wrong codes, pausing and then backing off', async () => {
     await enroll();
     cookie = '';
-    for (let i = 0; i < 5; i++) expect((await admin('POST', '/api/login', { code: '000000' })).statusCode).toBe(401);
-    expect((await admin('POST', '/api/login', { code: '000000' })).statusCode).toBe(429);
+    expect((await admin('POST', '/api/login', { code: '000000' })).json().error).toBe('That code did not work.');
+    expect((await admin('POST', '/api/login', { code: '000000' })).json().error).toContain('1 more wrong code,');
+    const third = await admin('POST', '/api/login', { code: '000000' });
+    expect(third.statusCode).toBe(401);
+    expect(third.json().error).toContain('paused');
+    const blocked = await admin('POST', '/api/login', { code: '000000' });
+    expect(blocked.statusCode).toBe(429);
+    expect((await admin('GET', '/api/session')).json().codes.mode).toBe('paused');
   });
 
   it('only answers on its own hostname and rejects cross-site writes', async () => {
@@ -714,6 +720,17 @@ describe('activity and passkeys', () => {
     expect(act.health.missing).toHaveLength(0);
     fs.rmSync(path.join(dataDir, 'files', 'Docs', 'b.txt'));
     expect((await admin('GET', '/api/activity')).json().health.missing).toHaveLength(1);
+
+    const page1 = (await admin('GET', '/api/activity?limit=2')).json();
+    expect(page1.items).toHaveLength(2);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.items[0].at).toBeGreaterThanOrEqual(page1.items[1].at);
+    const page2 = (await admin('GET', `/api/activity?limit=2&offset=2`)).json();
+    expect(page2.health).toBeUndefined();
+    expect(page2.items.every((i: { at: number; kind: string }) => !page1.items.includes(i))).toBe(true);
+    const renames = (await admin('GET', '/api/activity?group=changes&q=b.txt')).json();
+    expect(renames.items.map((i: { kind: string }) => i.kind)).toEqual(['rename']);
+    expect((await admin('GET', '/api/activity?group=security')).json().total).toBe(0);
   });
 
   it('keeps passkey sign-in closed until a passkey exists and demands a signed-in owner to add one', async () => {

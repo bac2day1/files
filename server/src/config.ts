@@ -27,6 +27,8 @@ export interface Config {
   chunkSize: number;
   sessionTtlMs: number;
   passGraceMs: number;
+  /** Set UNLOCK_CODES=1 for one start to re-open authenticator-code sign-in after a lock-out. */
+  unlockCodes: boolean;
 }
 
 const GB = 1024 ** 3;
@@ -87,6 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     chunkSize: 8 * 1024 * 1024,
     sessionTtlMs: num(env.SESSION_DAYS, 7) * 24 * 3600 * 1000,
     passGraceMs: 15 * 60 * 1000,
+    unlockCodes: env.UNLOCK_CODES === '1' || env.UNLOCK_CODES === 'true',
     ...overrides,
   };
 }

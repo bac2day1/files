@@ -15,7 +15,7 @@ import { TrashView } from './TrashView';
 type SessionState = 'loading' | 'needs-setup' | 'logged-out' | 'logged-in';
 type Tab = 'files' | 'trash' | 'settings';
 
-const SETTINGS_NAMES: Record<SettingsTab, string> = { links: 'Shared links', activity: 'Activity', security: 'Security', general: 'General' };
+const SETTINGS_NAMES: Record<SettingsTab, string> = { activity: 'Activity', links: 'Shared links', security: 'Security' };
 
 const ThemeIcon = ({ mode, size }: { mode: ThemeMode; size: number }) => {
   const Icon = mode === 'auto' ? I.auto : mode === 'light' ? I.sun : I.moon;
@@ -26,7 +26,7 @@ export function App() {
   const [state, setState] = useState<SessionState>('loading');
   const [passkeys, setPasskeys] = useState(false);
   const [tab, setTab] = useState<Tab>('files');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('links');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('activity');
   const [path, setPath] = useState('');
   const [query, setQuery] = useState('');
   const [trashCount, setTrashCount] = useState(0);

@@ -27,10 +27,19 @@ export interface Pass {
   approval?: boolean;
 }
 
+export interface CodeLock {
+  /** Wrong codes in a row, from anywhere, since the last successful sign-in. */
+  strikes: number;
+  pausedUntil: number;
+  /** Code sign-in is switched off until a passkey is used. */
+  off: boolean;
+}
+
 export interface AuthData {
   secret: string;
   backupHashes: string[];
   lastStep: number;
+  codeLock?: CodeLock;
 }
 
 export interface SessionRecord {
@@ -97,7 +106,7 @@ export interface DbData {
   settings: Settings;
 }
 
-const MAX_ACTIVITY = 400;
+const MAX_ACTIVITY = 2000;
 
 const defaults = (): DbData => ({
   auth: null,

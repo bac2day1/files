@@ -20,6 +20,15 @@ const MAX_SHARE_SECONDS = 365 * 24 * 3600;
 const MAX_PASS_SECONDS = 7 * 24 * 3600;
 const PREVIEW_SECONDS = 600;
 
+const DAY_MS = 24 * 3600 * 1000;
+const RANGE_MS: Record<string, number> = { day: DAY_MS, week: 7 * DAY_MS, month: 30 * DAY_MS };
+const ACTIVITY_GROUPS: Record<string, string[]> = {
+  uploads: ['upload', 'pass-upload', 'replace', 'approve', 'reject'],
+  changes: ['rename', 'move', 'delete', 'restore', 'restore-version', 'edit'],
+  sharing: ['share', 'upload-link'],
+  security: ['passkey-added', 'passkey-removed', 'passkey-login', 'codes-off', 'codes-on'],
+};
+
 const newToken = () => crypto.randomBytes(32).toString('base64url');
 const newId = () => crypto.randomBytes(6).toString('hex');
 
@@ -372,8 +381,25 @@ export function registerAdminApi(
       return { ok: true };
     });
 
-    api.get('/api/activity', async () => {
+    api.get<{ Querystring: { offset?: string; limit?: string; q?: string; group?: string; range?: string } }>('/api/activity', async (req) => {
       const now = Date.now();
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit) || 40)));
+      const kinds = ACTIVITY_GROUPS[req.query.group ?? ''];
+      const since = RANGE_MS[req.query.range ?? ''] ? now - RANGE_MS[req.query.range ?? '']! : 0;
+      const words = (req.query.q ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+      const matches = store.data.activity.filter((a) => {
+        if (kinds && !kinds.includes(a.kind)) return false;
+        if (a.at < since) return false;
+        if (words.length === 0) return true;
+        const hay = `${a.path} ${a.detail ?? ''} ${a.kind}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+      const total = matches.length;
+      const items = matches.slice(Math.max(0, total - offset - limit), total - offset).reverse();
+      const page = { items, total, hasMore: offset + items.length < total };
+      if (offset > 0) return page;
+
       const week = now + 7 * 24 * 3600 * 1000;
       const expiringSoon: { id: string; path: string; label: string; expiresAt: number; kind: 'share' | 'upload' }[] = [];
       const missing: { id: string; path: string; label: string; kind: 'share' | 'upload' }[] = [];
@@ -390,8 +416,7 @@ export function registerAdminApi(
       };
       for (const s of store.data.shares) await check(s.id, s.path, s.label, s.expiresAt, 'share');
       for (const p of store.data.passes) await check(p.id, p.path, p.label, p.expiresAt, 'upload');
-      const items = [...store.data.activity].reverse().slice(0, 150);
-      return { items, health: { expiringSoon, missing, expired } };
+      return { ...page, health: { expiringSoon, missing, expired } };
     });
 
     api.get('/api/links', async () => {

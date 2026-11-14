@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import QRCode from 'qrcode';
 import type { Config } from './config.js';
-import type { Store } from './db.js';
+import { CodeGuard, describeWait, freshLock, type CodeStatus, type WrongResult } from './codeGuard.js';
+import type { CodeLock, Store } from './db.js';
 import { HttpError } from './paths.js';
 import { generateSecret, otpauthUri, verifyTotp } from './totp.js';
 
@@ -60,16 +61,61 @@ export class Auth {
   private global = new FailureLimiter(30, 15 * 60 * 1000);
   private setupKey: string | null = null;
   private pending: { secret: string; expiresAt: number } | null = null;
+  private guard: CodeGuard;
 
   constructor(
     private store: Store,
     private config: Config,
     private log: (msg: string) => void,
   ) {
+    this.guard = new CodeGuard(
+      () => this.codeLock(),
+      () => this.store.data.passkeys.length > 0,
+    );
     if (!store.data.auth) {
       this.setupKey = crypto.randomBytes(18).toString('base64url');
       this.log(`FIRST-TIME SETUP: open ${config.adminOrigin}/ and enter this setup key: ${this.setupKey}`);
+    } else if (config.unlockCodes) {
+      this.guard.clear();
+      void store.save();
+      this.log('UNLOCK_CODES is set: authenticator-code sign-in has been re-opened. Remove the setting once you are in.');
     }
+  }
+
+  private codeLock(): CodeLock {
+    const auth = this.store.data.auth;
+    if (!auth) return freshLock();
+    return (auth.codeLock ??= freshLock());
+  }
+
+  /** Where authenticator-code sign-in stands for this visitor. */
+  codeStatus(req: FastifyRequest): CodeStatus {
+    return this.guard.status(clientIp(req));
+  }
+
+  /** A passkey sign-in re-opens code sign-in. */
+  passkeyUnlock() {
+    if (this.guard.passkey()) this.store.log('codes-on', '');
+  }
+
+  /** Removing the last passkey must never leave codes switched off with no way back. */
+  passkeysChanged() {
+    if (this.store.data.passkeys.length === 0 && this.codeLock().off) this.guard.clear();
+  }
+
+  private blockedMessage(status: CodeStatus): string {
+    const hint = this.store.data.passkeys.length > 0 ? ' Your passkey still works.' : '';
+    if (status.mode === 'off') return 'Code sign-in is switched off after too many wrong codes. Sign in with your passkey to turn it back on.';
+    if (status.mode === 'paused') return `Too many wrong codes. Code sign-in is paused for ${describeWait(status.until - Date.now())}.${hint}`;
+    return '';
+  }
+
+  private wrongMessage(r: WrongResult): string {
+    if (r.status.mode !== 'open') return `That code did not work. ${this.blockedMessage(r.status)}`;
+    const tries = (n: number) => `${n} more wrong code${n === 1 ? '' : 's'}`;
+    if (r.offIn !== null) return `That code did not work. After ${tries(r.offIn)}, code sign-in switches off until you use a passkey.`;
+    if (r.triesLeft !== null && r.triesLeft <= 1) return `That code did not work. After ${tries(r.triesLeft)}, sign-in pauses for a while.`;
+    return 'That code did not work.';
   }
 
   get enrolled(): boolean {
@@ -123,6 +169,7 @@ export class Auth {
     app.get('/api/session', async (req) => ({
       state: !this.enrolled ? 'needs-setup' : this.isLoggedIn(req) ? 'logged-in' : 'logged-out',
       passkeys: this.store.data.passkeys.length > 0,
+      codes: this.codeStatus(req),
     }));
 
     app.post<{ Body: { setupKey?: string } }>('/api/setup/begin', async (req) => {
@@ -166,7 +213,9 @@ export class Auth {
     app.post<{ Body: { code?: string } }>('/api/login', async (req, reply) => {
       const auth = this.store.data.auth;
       if (!auth) throw new HttpError(409, 'Setup is not finished');
-      this.checkThrottle(req);
+      const status = this.codeStatus(req);
+      if (status.mode !== 'open') throw new HttpError(429, this.blockedMessage(status));
+      const ip = clientIp(req);
       const input = typeof req.body?.code === 'string' ? req.body.code.replace(/[\s]/g, '') : '';
       const step = verifyTotp(auth.secret, input, auth.lastStep);
       let ok = false;
@@ -184,10 +233,12 @@ export class Auth {
         }
       }
       if (!ok) {
-        this.recordFailure(req);
-        throw new HttpError(401, 'That code did not work.');
+        const result = this.guard.wrong(ip);
+        if (result.switchedOff) this.store.log('codes-off', '');
+        await this.store.save();
+        throw new HttpError(401, this.wrongMessage(result));
       }
-      this.perIp.reset(clientIp(req));
+      this.guard.right(ip);
       await this.startSession(reply);
       return { ok: true, backupCodesLeft: auth.backupHashes.length, usedBackup };
     });

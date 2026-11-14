@@ -90,6 +90,14 @@ input:focus, select:focus { border-color: var(--accent); }
 .auth.wide { max-width: 460px; }
 .auth form { display: grid; gap: 12px; }
 .auth p { margin: 0; }
+.passkey-main { min-height: 52px; font-size: 16px; }
+.link-btn { border: 0; background: transparent; color: var(--accent); min-height: 0; padding: 6px; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { background: transparent; text-decoration-thickness: 2px; }
+.code-backup { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.code-backup.plain { padding-top: 0; border-top: 0; }
+.warn-note { margin: 8px 0 12px; text-align: left; font-size: 14px; padding: 10px 14px; border-radius: 10px; color: var(--text); background: color-mix(in srgb, var(--warn) 14%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
+.auth .warn-note { margin: 0; }
+.passkey-add button { white-space: nowrap; }
 .logo { display: inline-grid; place-items: center; color: var(--accent); }
 .logo.big { width: 64px; height: 64px; margin: 0 auto; border-radius: 18px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .code { text-align: center; font-size: 26px; letter-spacing: 0.2em; padding: 12px; font-variant-numeric: tabular-nums; }
@@ -164,6 +172,14 @@ input:focus, select:focus { border-color: var(--accent); }
 .item { grid-template-columns: 44px minmax(0, 1fr) auto auto auto; min-height: var(--row); }
 .item.links { grid-template-columns: 44px minmax(0, 1fr) auto auto auto; }
 .item.feed { grid-template-columns: minmax(0, 1fr) auto; min-height: 48px; }
+.feed-day { padding: 10px 16px 6px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); background: var(--panel2); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+.feed-more { display: grid; place-items: center; padding: 14px; }
+.act-search { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 0 8px 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); max-width: 520px; }
+.act-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.act-search svg { flex: 0 0 auto; color: var(--muted); }
+.act-search input { border: 0; background: transparent; padding: 10px 4px; min-width: 0; outline: 0; }
+.trash-keep { margin-bottom: 14px; }
+.trash-keep .filter-label { width: auto; white-space: nowrap; }
 .item:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; text-align: left; display: flex; align-items: center; gap: 8px; }
 .item .name { display: block; }

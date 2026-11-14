@@ -39,12 +39,14 @@ export function registerPasskeys(app: FastifyInstance, deps: { config: Config; s
 
   const needLogin = { onRequest: auth.requireLogin };
 
-  app.get('/api/passkeys', needLogin, async () => ({
+  app.get('/api/passkeys', needLogin, async (req) => ({
     passkeys: store.data.passkeys.map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt })),
+    codes: auth.codeStatus(req),
   }));
 
   app.delete<{ Params: { id: string } }>('/api/passkeys/:id', needLogin, async (req) => {
     store.data.passkeys = store.data.passkeys.filter((p) => p.id !== req.params.id);
+    auth.passkeysChanged();
     store.log('passkey-removed', '');
     await store.save();
     return { ok: true };
@@ -140,6 +142,7 @@ export function registerPasskeys(app: FastifyInstance, deps: { config: Config; s
     record.counter = verification.authenticationInfo.newCounter;
     record.lastUsedAt = Date.now();
     auth.recordSuccess(req);
+    auth.passkeyUnlock();
     store.log('passkey-login', '');
     await auth.startSession(reply);
     return { ok: true };

@@ -5,7 +5,7 @@ import { api, formatAgo } from './api';
 import { I } from './Icons';
 import { LinksView } from './LinksView';
 
-export type SettingsTab = 'links' | 'activity' | 'security' | 'general';
+export type SettingsTab = 'activity' | 'links' | 'security';
 
 interface Passkey {
   id: string;
@@ -14,15 +14,9 @@ interface Passkey {
   lastUsedAt: number | null;
 }
 
-const KEEP = [
-  { label: '7 days', days: 7 },
-  { label: '30 days', days: 30 },
-  { label: '90 days', days: 90 },
-  { label: 'Until I empty it', days: 0 },
-];
-
 function Security() {
   const [keys, setKeys] = useState<Passkey[]>([]);
+  const [codes, setCodes] = useState<{ mode: 'open' | 'paused' | 'off'; until: number }>({ mode: 'open', until: 0 });
   const [name, setName] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -31,7 +25,9 @@ function Security() {
 
   const load = useCallback(async () => {
     try {
-      setKeys((await api<{ passkeys: Passkey[] }>('GET', '/api/passkeys')).passkeys);
+      const r = await api<{ passkeys: Passkey[]; codes?: { mode: 'open' | 'paused' | 'off'; until?: number } }>('GET', '/api/passkeys');
+      setKeys(r.passkeys);
+      setCodes({ mode: r.codes?.mode ?? 'open', until: r.codes?.until ?? 0 });
     } catch (err) {
       setError((err as Error).message);
     }
@@ -62,7 +58,10 @@ function Security() {
   return (
     <>
       <h2 className="section">Passkeys</h2>
-      <p className="muted lead">Sign in with your fingerprint, face or device PIN instead of a code. Your authenticator app still works as the backup, so adding a passkey never locks you out.</p>
+      <p className="muted lead">Your passkey is the main way to sign in: fingerprint, face or device PIN. Your authenticator app stays as the backup.</p>
+      {keys.length === 0 && (
+        <div className="warn-note">Add a passkey to make it your main sign-in. Until you do, everyone signs in with the authenticator code.</div>
+      )}
       <div className="panel list">
         {keys.length === 0 && <div className="empty muted">No passkeys yet.</div>}
         {keys.map((k) => (
@@ -100,46 +99,16 @@ function Security() {
       <p className="muted tiny">
         Tip: open this page on your phone to add the phone itself. Add at least two (for example phone and laptop) so losing one device never matters.
       </p>
-      {msg && <div className="ok-note">{msg}</div>}
-      {error && <div className="error">{error}</div>}
-    </>
-  );
-}
-
-function General() {
-  const [days, setDays] = useState<number | null>(null);
-  const [msg, setMsg] = useState('');
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    api<{ trashDays: number }>('GET', '/api/settings').then(
-      (s) => setDays(s.trashDays),
-      (err: Error) => setError(err.message),
-    );
-  }, []);
-
-  const saveDays = async (d: number) => {
-    setDays(d);
-    try {
-      await api('PUT', '/api/settings', { trashDays: d });
-      setMsg('Saved');
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  return (
-    <>
-      <h2 className="section">Trash</h2>
-      <p className="muted lead">How long deleted items wait before they are removed for good.</p>
-      <div className="seg" role="group" aria-label="Keep deleted items for">
-        {KEEP.map((k) => (
-          <button key={k.days} className={days === k.days ? 'on' : ''} onClick={() => void saveDays(k.days)}>
-            {k.label}
-          </button>
-        ))}
+      <h2 className="section">Backup: authenticator code</h2>
+      <p className="muted lead">
+        Wrong codes are met with growing pauses, from a minute up to an hour. After 10 wrong codes in a row, code sign-in switches off completely until you sign in with a passkey.
+        {keys.length === 0 && ' (The full switch-off only applies once you have a passkey, so you can never lock yourself out.)'}
+      </p>
+      <div className={codes.mode === 'open' ? 'ok-note' : 'warn-note'}>
+        {codes.mode === 'open' && 'Code sign-in is on.'}
+        {codes.mode === 'paused' && `Code sign-in is paused until ${new Date(codes.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} after wrong codes.`}
+        {codes.mode === 'off' && 'Code sign-in is switched off after too many wrong codes. Signing in with a passkey turns it back on.'}
       </div>
-      {days !== null && !KEEP.some((k) => k.days === days) && <p className="tiny muted">Currently {days} days.</p>}
       {msg && <div className="ok-note">{msg}</div>}
       {error && <div className="error">{error}</div>}
     </>
@@ -147,10 +116,9 @@ function General() {
 }
 
 const TABS: { id: SettingsTab; label: string; icon: keyof typeof I }[] = [
-  { id: 'links', label: 'Shared links', icon: 'link' },
   { id: 'activity', label: 'Activity', icon: 'activity' },
+  { id: 'links', label: 'Shared links', icon: 'link' },
   { id: 'security', label: 'Security', icon: 'shield' },
-  { id: 'general', label: 'General', icon: 'gear' },
 ];
 
 export function SettingsView({
@@ -181,7 +149,6 @@ export function SettingsView({
         {tab === 'links' && <LinksView onExpired={onExpired} />}
         {tab === 'activity' && <ActivityView onExpired={onExpired} notify={notify} />}
         {tab === 'security' && <Security />}
-        {tab === 'general' && <General />}
       </div>
     </>
   );

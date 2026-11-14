@@ -9,6 +9,13 @@ interface TrashData {
   totalBytes: number;
 }
 
+const KEEP = [
+  { label: '7 days', days: 7 },
+  { label: '30 days', days: 30 },
+  { label: '90 days', days: 90 },
+  { label: 'Until I empty it', days: 0 },
+];
+
 const daysLeft = (purgeAt: number | null) => {
   if (purgeAt === null) return 'Kept until you delete it';
   const d = Math.ceil((purgeAt - Date.now()) / 86400000);
@@ -55,6 +62,20 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
     await load();
   };
 
+  const saveDays = async (d: number) => {
+    if (!data || d === data.trashDays) return;
+    const before = data.trashDays;
+    setData({ ...data, trashDays: d });
+    try {
+      await api('PUT', '/api/settings', { trashDays: d });
+      notify(d === 0 ? 'Deleted items will stay until you empty the trash' : `Deleted items will clear out after ${d} days`);
+    } catch (err) {
+      setData((cur) => (cur ? { ...cur, trashDays: before } : cur));
+      notify((err as Error).message, 'error');
+    }
+    await load();
+  };
+
   const items = data?.items ?? [];
   return (
     <>
@@ -69,9 +90,22 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
       <p className="muted lead">
         {data?.trashDays === 0
           ? 'Deleted items stay here until you remove them.'
-          : `Deleted items stay here for ${data?.trashDays ?? 30} days, then clear out by themselves. You can change this in Settings.`}
+          : `Deleted items stay here for ${data?.trashDays ?? 30} days, then clear out by themselves.`}
         {data && items.length > 0 && ` Using ${formatSize(data.totalBytes)}.`}
       </p>
+      {data && (
+        <div className="filters trash-keep">
+          <span className="filter-label">Keep for</span>
+          <div className="seg" role="group" aria-label="Keep deleted items for">
+            {KEEP.map((k) => (
+              <button key={k.days} className={data.trashDays === k.days ? 'on' : ''} aria-pressed={data.trashDays === k.days} onClick={() => void saveDays(k.days)}>
+                {k.label}
+              </button>
+            ))}
+          </div>
+          {!KEEP.some((k) => k.days === data.trashDays) && <span className="muted tiny">Currently {data.trashDays} days.</span>}
+        </div>
+      )}
       <div className="panel list">
         {data && items.length === 0 && (
           <div className="empty">

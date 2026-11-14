@@ -187,7 +187,8 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Sortable columns, a file-type column, multi-select with a quick action bar
 - Right-click a file (or a selection) for a full action menu, including group actions like move, share and ZIP
 - "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
-- Trash with auto-pruning, restore, and an empty button
+- Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page
+- Settings has three tabs: **Activity** (a searchable, filterable history with infinite scroll, link health and approvals), **Shared links**, and **Security**
 
 **Find**
 - One search box for file names and file contents (word matches and meaning-style matches), including `.docx` text
@@ -220,7 +221,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Upload tray lists the newest items first, with long names trimmed so nothing scrolls sideways
 
 **Safe by design**
-- Sign in with a 6-digit authenticator code (auto-submits) or a passkey; backup codes included
+- Sign in with a **passkey** (the main way: fingerprint, face or device PIN). The 6-digit authenticator code (auto-submits) and backup codes stay as the fallback, with escalating pauses on wrong codes and a full switch-off until your next passkey sign-in after 10 misses
 - Confirmed deletes and sign-out
 - Admin and content hosts are separate origins; shared HTML is sandboxed
 
@@ -237,6 +238,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 | `MAX_FOLDER_GB` / `MAX_ZIP_GB` | `20` | Folder size and ZIP download limits |
 | `MIN_FREE_GB` | `1` | Uploads stop when free disk space falls below this |
 | `SESSION_DAYS` | `7` | How long you stay signed in |
+| `UNLOCK_CODES` | unset | Set to `1` for one start to re-open authenticator-code sign-in if it was switched off and you can't use a passkey. Remove it afterwards |
 
 ## Run it without Docker
 
@@ -269,7 +271,7 @@ For local work, use two `*.localhost` names, for example `ADMIN_ORIGIN=http://ad
 - **Web**: React 19 + Vite. Editors use TipTap.
 - **Documents**: `mammoth` reads Word files and `docx` writes them back.
 - **Pictures**: `heic-decode` and `jpeg-js` convert HEIC; a built-in reader flattens Paint.NET layers. Converted copies are cached (400 MB cap) and originals are never touched.
-- **Login**: TOTP (RFC 6238) and WebAuthn passkeys via `@simplewebauthn`.
+- **Login**: WebAuthn passkeys via `@simplewebauthn` as the main sign-in; TOTP (RFC 6238) and backup codes as the guarded fallback (see `server/src/codeGuard.ts`).
 - **Tests**: Vitest, covering the API end to end plus the diff, Markdown-safety, theme, upload-tray and image code.
 
 ```

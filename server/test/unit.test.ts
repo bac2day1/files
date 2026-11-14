@@ -3,6 +3,7 @@ import { base32Decode, base32Encode, hotp, totp, verifyTotp } from '../src/totp.
 import { parseRange } from '../src/range.js';
 import { cleanName, cleanSegments, isAllowedUpload } from '../src/paths.js';
 import { FailureLimiter } from '../src/auth.js';
+import { CodeGuard, freshLock } from '../src/codeGuard.js';
 import { groupTypes } from '../src/pages.js';
 
 describe('groupTypes', () => {
@@ -66,6 +67,46 @@ describe('path safety', () => {
     expect(isAllowedUpload('pic.svg', 'pass')).toBe(false);
     expect(isAllowedUpload('movie.mp4', 'pass')).toBe(true);
     expect(isAllowedUpload('run.exe', 'admin')).toBe(false);
+  });
+});
+
+describe('CodeGuard', () => {
+  const make = (passkeys: boolean) => {
+    const lock = freshLock();
+    return { lock, guard: new CodeGuard(() => lock, () => passkeys) };
+  };
+
+  it('pauses after three wrong codes from one address and clears on success', () => {
+    const { guard } = make(true);
+    expect(guard.wrong('a', 0).status.mode).toBe('open');
+    expect(guard.wrong('a', 1).status.mode).toBe('open');
+    expect(guard.wrong('a', 2).status.mode).toBe('paused');
+    expect(guard.status('a', 60_000).mode).toBe('paused');
+    expect(guard.status('a', 11 * 60_000).mode).toBe('open');
+    guard.right('a');
+    expect(guard.wrong('a', 20 * 60_000).status.mode).toBe('open');
+  });
+
+  it('switches code sign-in off after ten wrong codes until a passkey is used', () => {
+    const { guard, lock } = make(true);
+    let t = 0;
+    let last;
+    for (let i = 0; i < 10; i++) {
+      t += 25 * 60 * 60_000;
+      last = guard.wrong(`ip${i}`, t);
+    }
+    expect(last?.switchedOff).toBe(true);
+    expect(lock.off).toBe(true);
+    expect(guard.status('fresh', t + 1e12).mode).toBe('off');
+    expect(guard.passkey()).toBe(true);
+    expect(guard.status('fresh', t + 1e12).mode).toBe('open');
+  });
+
+  it('never switches off when there is no passkey to turn it back on', () => {
+    const { guard, lock } = make(false);
+    for (let i = 0; i < 12; i++) guard.wrong(`ip${i}`, i);
+    expect(lock.off).toBe(false);
+    expect(guard.status('x', 100).mode).toBe('paused');
   });
 });
 

@@ -22,10 +22,34 @@ function useAutoSubmit(code: string, busy: boolean, submit: () => void) {
   }, [code, busy]);
 }
 
+type CodeStatus = { mode: 'open' } | { mode: 'paused'; until: number } | { mode: 'off' };
+
 export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boolean }) {
+  const canPasskey = !!passkeys && !!window.PublicKeyCredential;
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showCode, setShowCode] = useState(!canPasskey);
+  const [codes, setCodes] = useState<CodeStatus>({ mode: 'open' });
+  const [now, setNow] = useState(Date.now());
+
+  const refreshCodes = () =>
+    api<{ codes?: CodeStatus }>('GET', '/api/session').then(
+      (s) => setCodes(s.codes ?? { mode: 'open' }),
+      () => undefined,
+    );
+  useEffect(() => {
+    void refreshCodes();
+  }, []);
+
+  const paused = codes.mode === 'paused' && codes.until > now;
+  useEffect(() => {
+    if (codes.mode !== 'paused') return;
+    const t = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, [codes]);
+
+  const codesOpen = codes.mode === 'open' || (codes.mode === 'paused' && !paused);
 
   const send = async () => {
     setBusy(true);
@@ -36,15 +60,17 @@ export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boo
     } catch (err) {
       setError((err as Error).message);
       setCode('');
+      setNow(Date.now());
+      void refreshCodes();
     } finally {
       setBusy(false);
     }
   };
-  useAutoSubmit(code, busy, () => void send());
+  useAutoSubmit(code, busy || !codesOpen, () => void send());
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!busy) void send();
+    if (!busy && codesOpen) void send();
   };
 
   const withPasskey = async () => {
@@ -63,6 +89,14 @@ export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boo
     }
   };
 
+  const wait = codes.mode === 'paused' ? Math.max(1, Math.ceil((codes.until - now) / 60000)) : 0;
+  const codeNote =
+    codes.mode === 'off'
+      ? 'Code sign-in is switched off after too many wrong codes. Use your passkey to turn it back on.'
+      : paused
+        ? `Code sign-in is paused for about ${wait >= 60 ? `${Math.ceil(wait / 60)} hour${wait > 60 ? 's' : ''}` : `${wait} minute${wait === 1 ? '' : 's'}`} after too many wrong codes.${canPasskey ? ' Your passkey still works.' : ''}`
+        : '';
+
   return (
     <div className="center">
       <form className="panel auth" onSubmit={submit}>
@@ -70,27 +104,43 @@ export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boo
           <I.folder size={34} />
         </div>
         <h1>Files</h1>
-        <p className="muted">Enter the 6-digit code from your authenticator app. It signs you in as soon as the sixth digit is typed.</p>
-        <input
-          className="code"
-          autoFocus
-          autoComplete="one-time-code"
-          inputMode="text"
-          placeholder="123456"
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          aria-label="Authenticator code"
-        />
-        {error && <div className="error">{error}</div>}
-        <button className="primary" disabled={busy || code.trim().length < 6}>
-          {busy ? 'Checking…' : 'Sign in'}
-        </button>
-        {passkeys && window.PublicKeyCredential && (
-          <button type="button" className="ghost icon-text" disabled={busy} onClick={() => void withPasskey()}>
-            <I.key size={20} /> Sign in with a passkey
-          </button>
+        {canPasskey && (
+          <>
+            <p className="muted">Sign in with your fingerprint, face or device PIN.</p>
+            <button type="button" className="primary icon-text passkey-main" autoFocus disabled={busy} onClick={() => void withPasskey()}>
+              <I.key size={20} /> {busy && !showCode ? 'Waiting for your passkey…' : 'Sign in with a passkey'}
+            </button>
+            {!showCode && codes.mode !== 'off' && (
+              <button type="button" className="link-btn" onClick={() => setShowCode(true)}>
+                Use an authenticator code instead
+              </button>
+            )}
+          </>
         )}
-        <p className="tiny muted">Lost your phone? Type one of your backup codes instead, then press Sign in.</p>
+        {!canPasskey && <p className="muted">Enter the 6-digit code from your authenticator app. It signs you in as soon as the sixth digit is typed.</p>}
+        {passkeys && !window.PublicKeyCredential && <p className="tiny muted">This browser can’t use passkeys, so use your authenticator code.</p>}
+        {showCode && codes.mode !== 'off' && (
+          <div className={canPasskey ? 'code-backup' : 'code-backup plain'}>
+            {canPasskey && <p className="muted tiny">Backup: the 6-digit code from your authenticator app signs you in as soon as the sixth digit is typed.</p>}
+            <input
+              className="code"
+              autoFocus={!canPasskey}
+              autoComplete="one-time-code"
+              inputMode="text"
+              placeholder="123456"
+              value={code}
+              disabled={!codesOpen}
+              onChange={(e) => setCode(e.target.value)}
+              aria-label="Authenticator code"
+            />
+            <button className={canPasskey ? 'ghost' : 'primary'} disabled={busy || !codesOpen || code.trim().length < 6}>
+              {busy ? 'Checking…' : 'Sign in with code'}
+            </button>
+            <p className="tiny muted">Lost your phone? Type one of your backup codes instead, then press Sign in.</p>
+          </div>
+        )}
+        {codeNote && <div className="warn-note">{codeNote}</div>}
+        {error && !codeNote && <div className="error">{error}</div>}
       </form>
     </div>
   );
