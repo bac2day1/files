@@ -45,7 +45,7 @@ export const I = {
   down: (p: P) => base(<path d="m6 9 6 6 6-6" />, p),
   home: (p: P) => base(<><path d="m3 11 9-7 9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-5h4v5" /></>, p),
   activity: (p: P) => base(<path d="M3 12h4l3-8 4 16 3-8h4" />, p),
-  key: (p: P) => base(<><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M16 7l3 3" /></>, p),
+  key: (p: P) => base(<><circle cx="7.5" cy="12" r="4.5" /><circle cx="6.5" cy="12" r="0.9" fill="currentColor" stroke="none" /><path d="M12 12h9M17.5 12v3.5M21 12v2.5" /></>, p),
   shield: (p: P) => base(<><path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z" /><path d="m9 12 2.2 2.2L15 10" /></>, p),
   undo: (p: P) => base(<><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></>, p),
   zip: (p: P) => base(<><path d="M5 3h9l5 5v13H5V3Z" /><path d="M14 3v5h5M10 8h1.5M10 11h1.5M10 14h1.5" /><rect x="9.5" y="16" width="3" height="3" rx=".5" /></>, p),

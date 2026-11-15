@@ -165,12 +165,20 @@ function PicTags({ peek, svg }: { peek: Peek; svg?: boolean }) {
 
 function LookPicture({ item, peek, src, onOpenTab }: { item: LookItem; peek: Peek; src: string; onOpenTab: (item: LookItem) => void }) {
   const [failed, setFailed] = useState(false);
+  const [tooBig, setTooBig] = useState(false);
   const svg = isSvgName(item.name);
+  const onError = () => {
+    setFailed(true);
+    fetch(src, { credentials: 'same-origin', headers: { Range: 'bytes=0-0' } }).then(
+      (r) => setTooBig(r.status === 413),
+      () => undefined,
+    );
+  };
   if (failed) {
     return (
       <div className="look-none">
-        <FileTile name={item.name} size={72} />
-        <p>This picture could not be shown. The file itself is fine, and you can still download it.</p>
+        <FileTile name={item.name} size={tooBig ? 120 : 72} />
+        <p>{tooBig ? 'Too large to preview here. Download it to see the whole picture.' : 'This picture could not be shown. The file itself is fine, and you can still download it.'}</p>
         <button className="primary" onClick={() => onOpenTab(item)}>
           Open in a new tab
         </button>
@@ -179,7 +187,7 @@ function LookPicture({ item, peek, src, onOpenTab }: { item: LookItem; peek: Pee
   }
   return (
     <div className={`look-pic${peek.animated || peek.converted || svg ? ' tagged' : ''}`}>
-      <img className={`look-img${svg ? ' svg' : ''}`} alt={item.name} src={src} onError={() => setFailed(true)} />
+      <img className={`look-img${svg ? ' svg' : ''}`} alt={item.name} src={src} onError={onError} />
       <PicTags peek={peek} svg={svg} />
     </div>
   );
@@ -392,10 +400,11 @@ export function QuickLook({
                 onChanged?.();
               }}
               onHistory={() => setHistory(true)}
-              fallback={
+              fallback={(reason) =>
                 word ? (
                   <div className="look-none">
-                    <FileTile name={item.name} size={72} />
+                    <FileTile name={item.name} size={reason ? 120 : 72} />
+                    {reason && <p>{reason.replace(/\.$/, '')}. Download it to open it in Word.</p>}
                     <button className="primary" onClick={() => onDownload(item)}>
                       Download
                     </button>

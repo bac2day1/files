@@ -25,6 +25,22 @@ export interface Pass {
   allowedTypes?: string[];
   /** When true, uploads wait in an "Incoming" area until the owner approves them. */
   approval?: boolean;
+  /** What visitors sent through this link, so each can see (and take back) their own files. */
+  uploads?: PassUpload[];
+}
+
+export interface PassUpload {
+  id: string;
+  /** SHA-256 of the private id the visitor's browser keeps; it is how a visitor is recognised without any sign-in. */
+  guest: string;
+  /** The name the visitor chose, shown back to them. */
+  name: string;
+  /** What the file is called on disk. It differs from `name` when that name was already taken. */
+  stored: string;
+  size: number;
+  at: number;
+  /** live: in the folder. waiting: held for the owner's OK. approved: the owner accepted it, so it is theirs now. */
+  state: 'live' | 'waiting' | 'approved';
 }
 
 export interface CodeLock {

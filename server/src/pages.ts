@@ -187,6 +187,10 @@ ${groups}
 </section>
 ${opts.approval ? '<div class="hint">The owner looks over uploads before they are added.</div>' : ''}
 <div class="uploads" id="list"></div>
+<section class="mine" id="mine" aria-label="Your uploads" hidden>
+<div class="mine-head"><strong>Your uploads</strong><span>Only visible on this device while the link is open</span></div>
+<div id="mine-list"></div>
+</section>
 <div class="thanks" id="thanks" hidden><strong>All done, thank you!</strong><span>${opts.approval ? 'Your files were sent for the owner to review.' : 'Your files were delivered.'}</span></div>
 <input type="file" id="file" multiple hidden accept="${esc(accept)}">
 </main>`,

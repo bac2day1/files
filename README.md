@@ -200,7 +200,8 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Hover preview on the file icon or name: text, images, PDFs, media, and rendered HTML pages
 - Quick Look viewer with keyboard navigation
 - Pictures: PNG, JPEG, GIF, WebP, **SVG** (rendered through a locked-down response so scripts never run; "Code" button edits the source), **HEIC/HEIF** and **Paint.NET (.pdn)** shown as converted previews
-- Video: speed chips, volume, picture-in-picture, download, theater mode and large play/pause icons, in Quick Look and on shared video pages; while playing, → skips 10 s and ← back 5 s with a YouTube-style marker showing the seconds skipped (keys Space or K to play/pause, J, L, M, T, P, `[`, `]`)
+- Video: speed chips, volume, download, picture-in-picture, theater mode and large play/pause icons, in Quick Look and on shared video pages; hovering the progress bar with a mouse shows a small frame of the video at that spot (a silent second copy of the video that only seeks); while playing, → skips 10 s and ← back 5 s with a YouTube-style marker showing the seconds skipped (keys Space or K to play/pause, J, L, M, T, P, `[`, `]`)
+- Upload (request) links: visitors see the files their own browser sent (size, time, status) and can remove them; re-sending a name replaces their own copy and clashes with others' files are renamed on the server. A private per-browser id (no cookies) sent in an `X-Guest` header, stored hashed on the link, is how a visitor is recognised. Files already approved by the owner can no longer be changed by the visitor.
 - Animated GIF/WebP/APNG flagged "Animated"; transparent images shown on a checkerboard when you hover
 
 **Edit**

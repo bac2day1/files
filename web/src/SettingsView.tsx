@@ -71,7 +71,9 @@ function Security({ admin }: { admin: boolean }) {
         {keys.length === 0 && <div className="empty muted">No passkeys yet.</div>}
         {keys.map((k) => (
           <div className="item" key={k.id}>
-            <I.key size={26} />
+            <span className="tile" style={{ width: 44, height: 44, ['--tile' as string]: '#5aa2ff' }}>
+              <I.key size={26} />
+            </span>
             <span className="name">
               {k.name}
               <span className="muted tiny block">

@@ -227,6 +227,40 @@
   seek.addEventListener('pointermove', function (ev) { if (dragging) seekTo(ev); });
   seek.addEventListener('pointerup', function () { dragging = false; seek.classList.remove('drag'); });
 
+  // Hovering the bar shows the frame at that spot, from a silent second copy of the video that only seeks (one jump at a time, always to the newest spot).
+  var scrub = el('div', 'p-scrub');
+  var sv = document.createElement('video');
+  sv.muted = true; sv.playsInline = true; sv.preload = 'metadata'; sv.tabIndex = -1;
+  var sl = el('span');
+  scrub.setAttribute('aria-hidden', 'true');
+  scrub.append(sv, sl);
+  seek.appendChild(scrub);
+  var canHover = window.matchMedia && window.matchMedia('(hover: hover)').matches;
+  var want = null;
+  function scrubGo() {
+    if (want === null || sv.seeking || sv.readyState < 1) return;
+    sv.currentTime = Math.min(want, Math.max(0, (sv.duration || video.duration || 0) - 0.05));
+    want = null;
+  }
+  sv.addEventListener('loadedmetadata', function () {
+    if (sv.videoWidth) sv.style.aspectRatio = sv.videoWidth + ' / ' + sv.videoHeight;
+    scrubGo();
+  });
+  sv.addEventListener('seeked', function () { sv.classList.add('on'); scrubGo(); });
+  seek.addEventListener('pointermove', function (ev) {
+    if (!canHover || !video.duration || ev.pointerType === 'touch') return;
+    var r = seek.getBoundingClientRect();
+    var f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+    var t = Math.round(f * video.duration * 2) / 2;
+    if (!sv.src) sv.src = video.currentSrc || video.src;
+    scrub.style.left = Math.min(Math.max(f * r.width, 84), Math.max(84, r.width - 84)) + 'px';
+    sl.textContent = fmt(t);
+    scrub.classList.add('shown');
+    want = t;
+    scrubGo();
+  });
+  seek.addEventListener('pointerleave', function () { scrub.classList.remove('shown'); });
+
   function nudgeVolume(by) {
     var now = video.muted ? 0 : video.volume;
     var next = Math.round(Math.min(1, Math.max(0, now + by)) * 100) / 100;

@@ -658,6 +658,68 @@ describe('upload link options', () => {
     expect((await admin('GET', '/api/incoming')).json().items).toHaveLength(0);
     expect(fs.readdirSync(path.join(dataDir, 'files', 'Inbox'))).toEqual([]);
   });
+
+  describe('visitor upload list', () => {
+    const A = 'a'.repeat(32);
+    const B = 'b'.repeat(32);
+    const send = async (token: string, guest: string, name: string, data: string) => {
+      const headers = { host: CONTENT, 'x-guest': guest };
+      const init = (await app.inject({ method: 'POST', url: `/u/${token}/api`, headers: { ...headers, 'content-type': 'application/json' }, payload: { name, size: data.length } })).json();
+      await app.inject({ method: 'PUT', url: `/u/${token}/api/${init.id}?offset=0`, headers: { ...headers, 'content-type': 'application/octet-stream' }, payload: Buffer.from(data) });
+      await app.inject({ method: 'POST', url: `/u/${token}/api/${init.id}/complete`, headers: { ...headers, 'content-type': 'application/json' }, payload: {} });
+    };
+    const mine = async (token: string, guest?: string) =>
+      (await app.inject({ method: 'GET', url: `/u/${token}/api/mine`, headers: { host: CONTENT, ...(guest ? { 'x-guest': guest } : {}) } })).json().items as { id: string; name: string; size: number; state: string }[];
+
+    it('shows each visitor their own files, renames clashes quietly and lets them replace or delete', async () => {
+      await enroll();
+      await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
+      await uploadAdmin('Inbox', 'doc.txt', Buffer.from('owner'));
+      const made = (await admin('POST', '/api/passes', { path: 'Inbox', expiresInSeconds: 3600 })).json();
+      const token = new URL(made.url).pathname.split('/')[2]!;
+
+      await send(token, A, 'doc.txt', 'mine');
+      await send(token, B, 'other.txt', 'theirs');
+      const list = await mine(token, A);
+      expect(list.map((i) => [i.name, i.size, i.state])).toEqual([['doc.txt', 4, 'live']]);
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'Inbox', 'doc.txt'), 'utf8')).toBe('owner');
+      expect(fs.readdirSync(path.join(dataDir, 'files', 'Inbox')).sort()).toEqual(['doc (1).txt', 'doc.txt', 'other.txt']);
+      expect(await mine(token)).toEqual([]);
+
+      await send(token, A, 'doc.txt', 'newer!');
+      expect(fs.readdirSync(path.join(dataDir, 'files', 'Inbox')).sort()).toEqual(['doc (1).txt', 'doc.txt', 'other.txt']);
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'Inbox', 'doc (1).txt'), 'utf8')).toBe('newer!');
+      expect((await mine(token, A)).map((i) => i.size)).toEqual([6]);
+
+      const del = (guest: string, id: string) => app.inject({ method: 'DELETE', url: `/u/${token}/api/mine/${id}`, headers: { host: CONTENT, 'x-guest': guest } });
+      const id = (await mine(token, A))[0]!.id;
+      expect((await del(B, id)).statusCode).toBe(404);
+      expect((await del(A, id)).statusCode).toBe(200);
+      expect(await mine(token, A)).toEqual([]);
+      expect(fs.existsSync(path.join(dataDir, 'files', 'Inbox', 'doc (1).txt'))).toBe(false);
+      expect(fs.existsSync(path.join(dataDir, 'files', 'Inbox', 'doc.txt'))).toBe(true);
+    });
+
+    it('lets visitors withdraw held files but not ones the owner has accepted', async () => {
+      await enroll();
+      await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
+      const made = (await admin('POST', '/api/passes', { path: 'Inbox', expiresInSeconds: 3600, approval: true })).json();
+      const token = new URL(made.url).pathname.split('/')[2]!;
+      await send(token, A, 'one.txt', '1');
+      await send(token, A, 'two.txt', '2');
+      expect((await mine(token, A)).map((i) => i.state)).toEqual(['waiting', 'waiting']);
+
+      const items = (await admin('GET', '/api/incoming')).json().items as { id: string; name: string }[];
+      await admin('POST', '/api/incoming/approve', { ids: [items.find((i) => i.name === 'one.txt')!.id] });
+      const after = await mine(token, A);
+      expect(after.find((i) => i.name === 'one.txt')!.state).toBe('approved');
+      const del = (id: string) => app.inject({ method: 'DELETE', url: `/u/${token}/api/mine/${id}`, headers: { host: CONTENT, 'x-guest': A } });
+      expect((await del(after.find((i) => i.name === 'one.txt')!.id)).statusCode).toBe(403);
+      expect((await del(after.find((i) => i.name === 'two.txt')!.id)).statusCode).toBe(200);
+      expect((await admin('GET', '/api/incoming')).json().items).toHaveLength(0);
+      expect(fs.existsSync(path.join(dataDir, 'files', 'Inbox', 'one.txt'))).toBe(true);
+    });
+  });
 });
 
 describe('search', () => {

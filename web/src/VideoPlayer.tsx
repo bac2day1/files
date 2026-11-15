@@ -90,6 +90,97 @@ function Tip({ children }: { children: ReactNode }) {
   return <span className="vp-tip">{children}</span>;
 }
 
+/** Where the pointer is along a bar of the given width, as a time clamped to the video, in half-second steps. */
+export function scrubTime(offsetX: number, width: number, duration: number): number {
+  if (!(width > 0) || !(duration > 0)) return 0;
+  const f = Math.min(1, Math.max(0, offsetX / width));
+  return Math.round(f * duration * 2) / 2;
+}
+
+/**
+ * The small picture above the seek bar. It uses a second, silent copy of the video that only seeks (one jump at a time, always to the newest spot),
+ * so the cost is a few range requests while the pointer moves. It is only created once someone actually hovers, and never on touch screens.
+ */
+function ScrubPreview({ src, hover, duration, width, shown }: { src: string; hover: { x: number; t: number }; duration: number; width: number; shown: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const want = useRef<number | null>(null);
+  const [ready, setReady] = useState(false);
+  const [ratio, setRatio] = useState(16 / 9);
+
+  const go = useCallback(() => {
+    const v = ref.current;
+    if (!v || want.current === null || v.seeking || v.readyState < 1) return;
+    v.currentTime = Math.min(want.current, Math.max(0, (v.duration || duration) - 0.05));
+    want.current = null;
+  }, [duration]);
+
+  useEffect(() => {
+    want.current = hover.t;
+    go();
+  }, [hover.t, go]);
+
+  const half = 84;
+  const left = Math.min(Math.max(hover.x, half), Math.max(half, width - half));
+  return (
+    <div className={`vp-scrub${shown ? ' shown' : ''}`} style={{ left }} aria-hidden="true">
+      <video
+        ref={ref}
+        src={src}
+        muted
+        playsInline
+        preload="metadata"
+        tabIndex={-1}
+        className={ready ? 'on' : ''}
+        style={{ aspectRatio: ratio }}
+        onLoadedMetadata={(e) => {
+          if (e.currentTarget.videoWidth) setRatio(e.currentTarget.videoWidth / e.currentTarget.videoHeight);
+          go();
+        }}
+        onSeeked={() => {
+          setReady(true);
+          go();
+        }}
+      />
+      <span>{clockTime(hover.t)}</span>
+    </div>
+  );
+}
+
+function SeekBar({ src, time, duration, onSeek }: { src: string; time: number; duration: number; onSeek: (t: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{ x: number; t: number } | null>(null);
+  const [shown, setShown] = useState(false);
+  const canHover = typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches;
+  const width = box.current?.clientWidth ?? 0;
+
+  return (
+    <div
+      className="vp-seekwrap"
+      ref={box}
+      onPointerMove={(e) => {
+        if (!canHover || !duration || e.pointerType === 'touch') return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const x = e.clientX - r.left;
+        setShown(true);
+        setHover({ x, t: scrubTime(x, r.width, duration) });
+      }}
+      onPointerLeave={() => setShown(false)}
+    >
+      {hover && <ScrubPreview src={src} hover={hover} duration={duration} width={width} shown={shown} />}
+      <input
+        className="vp-seek"
+        type="range"
+        min={0}
+        max={duration || 0}
+        step="any"
+        value={Math.min(time, duration || 0)}
+        aria-label="Seek"
+        onChange={(e) => onSeek(Number(e.target.value))}
+      />
+    </div>
+  );
+}
+
 export function VideoPlayer({
   src,
   theater,
@@ -320,17 +411,13 @@ export function VideoPlayer({
         )}
         {flash && <div className="vp-flash" role="status">{flash}</div>}
       </div>
-      <input
-        className="vp-seek"
-        type="range"
-        min={0}
-        max={duration || 0}
-        step="any"
-        value={Math.min(time, duration || 0)}
-        aria-label="Seek"
-        onChange={(e) => {
+      <SeekBar
+        src={src}
+        time={time}
+        duration={duration}
+        onSeek={(t) => {
           const v = video.current;
-          if (v) v.currentTime = Number(e.target.value);
+          if (v) v.currentTime = t;
         }}
       />
       <div className="vp-row">
@@ -376,6 +463,10 @@ export function VideoPlayer({
               </button>
             ))}
           </div>
+          <button className="vp-btn" aria-label="Download" onClick={onDownload}>
+            <I.download size={22} />
+            <Tip>Download</Tip>
+          </button>
           {canPip && (
             <button className="vp-btn" aria-label="Picture in picture" onClick={() => void pip()}>
               <Pip />
@@ -385,10 +476,6 @@ export function VideoPlayer({
           <button className={`vp-btn vp-theater${theater ? ' on' : ''}`} aria-label={theater ? 'Exit theater mode' : 'Theater mode'} aria-pressed={theater} onClick={onTheater}>
             <Theater on={theater} />
             <Tip>{theater ? 'Exit theater' : 'Theater mode'} (T)</Tip>
-          </button>
-          <button className="vp-btn" aria-label="Download" onClick={onDownload}>
-            <I.download size={22} />
-            <Tip>Download</Tip>
           </button>
           <button className="vp-btn" aria-label="Full screen" onClick={fullscreen}>
             <Full />

@@ -25,6 +25,7 @@ const daysLeft = (purgeAt: number | null) => {
 export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => void; onChanged: () => void; notify: (text: string, tone?: 'ok' | 'error') => void }) {
   const [data, setData] = useState<TrashData | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'one'; item: TrashEntry } | { kind: 'all' } | null>(null);
+  const [shorten, setShorten] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +61,14 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
     }
     setConfirm(null);
     await load();
+  };
+
+  const shortens = (d: number) => !!data && d !== 0 && (data.trashDays === 0 || d < data.trashDays);
+
+  const pickDays = (d: number) => {
+    if (!data || d === data.trashDays) return;
+    if (shortens(d)) setShorten(d);
+    else void saveDays(d);
   };
 
   const saveDays = async (d: number) => {
@@ -98,7 +107,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
           <span className="filter-label">Keep for</span>
           <div className="seg" role="group" aria-label="Keep deleted items for">
             {KEEP.map((k) => (
-              <button key={k.days} className={data.trashDays === k.days ? 'on' : ''} aria-pressed={data.trashDays === k.days} onClick={() => void saveDays(k.days)}>
+              <button key={k.days} className={data.trashDays === k.days ? 'on' : ''} aria-pressed={data.trashDays === k.days} onClick={() => pickDays(k.days)}>
                 {k.label}
               </button>
             ))}
@@ -136,6 +145,21 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
           </div>
         ))}
       </div>
+      {shorten !== null && (
+        <ConfirmModal
+          title={`Keep deleted items for ${shorten} days?`}
+          confirm="Shorten it"
+          danger
+          onClose={() => setShorten(null)}
+          onConfirm={() => {
+            const d = shorten;
+            setShorten(null);
+            void saveDays(d);
+          }}
+        >
+          Anything that has already been in the trash longer than {shorten} days will be removed for good the next time the trash is cleaned up. This can’t be undone.
+        </ConfirmModal>
+      )}
       {confirm && (
         <ConfirmModal
           title={confirm.kind === 'all' ? 'Empty the trash?' : `Delete “${confirm.item.name}” forever?`}

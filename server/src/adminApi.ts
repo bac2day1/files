@@ -628,6 +628,8 @@ export function registerAdminApi(
           if (!dest.stat?.isDirectory()) throw new HttpError(404, 'The destination folder is gone');
           const finalName = await uniqueName(dest.abs, name);
           await moveAcross(abs, path.join(dest.abs, finalName));
+          const sent = pass.uploads?.find((u) => u.state === 'waiting' && u.stored === name);
+          if (sent) Object.assign(sent, { state: 'approved', stored: finalName });
           store.log('approve', pass.path ? `${pass.path}/${finalName}` : finalName);
           approved.push(String(id));
         } catch (err) {
@@ -643,8 +645,10 @@ export function registerAdminApi(
       const ids = req.body?.ids;
       if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200) throw new HttpError(400, 'Nothing selected');
       for (const id of ids) {
-        const { name, abs } = incomingAbs(id);
+        const { passId, name, abs } = incomingAbs(id);
         await fs.promises.rm(abs, { force: true });
+        const pass = store.data.passes.find((p) => p.id === passId);
+        if (pass?.uploads) pass.uploads = pass.uploads.filter((u) => !(u.state === 'waiting' && u.stored === name));
         store.log('reject', name);
       }
       await store.save();

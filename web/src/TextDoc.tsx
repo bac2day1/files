@@ -29,7 +29,7 @@ interface Props {
   onSaved: () => void;
   onHistory: () => void;
   /** Shown instead when the file can't be edited here (too big, or not plain text). */
-  fallback: ReactNode;
+  fallback: ReactNode | ((reason: string) => ReactNode);
 }
 
 type Mode = 'rich' | 'source';
@@ -193,8 +193,8 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
   if (unavailable) {
     return (
       <div className="doc-fallback">
-        <div className="note-bar">{unavailable}. Showing a read-only view instead.</div>
-        {fallback}
+        {!isWord && <div className="note-bar">{unavailable}. Showing a read-only view instead.</div>}
+        {typeof fallback === 'function' ? fallback(unavailable) : fallback}
       </div>
     );
   }

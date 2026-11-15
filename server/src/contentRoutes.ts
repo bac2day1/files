@@ -1,11 +1,12 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { FailureLimiter, clientIp } from './auth.js';
 import type { Config } from './config.js';
-import type { Pass, Share, Store } from './db.js';
-import { HttpError, allowedExtensions, joinRel, mimeFor, resolveSafe } from './paths.js';
+import type { Pass, PassUpload, Share, Store } from './db.js';
+import { HttpError, allowedExtensions, cleanName, joinRel, mimeFor, resolveSafe } from './paths.js';
 import { listingPage, messagePage, playerPage, uploadPage, type ListEntry } from './pages.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
@@ -69,10 +70,12 @@ export function registerContentRoutes(
     const mime = ASSETS.get(req.params.file);
     if (!mime) return reply.code(404).send();
     baseHeaders(reply);
-    return reply
-      .header('Content-Type', mime)
-      .header('Cache-Control', 'public, max-age=3600')
-      .send(await fs.promises.readFile(path.join(config.assetsDir, req.params.file)));
+    // Always revalidate, so a new player or style shows up on the next visit instead of an hour later.
+    const body = await fs.promises.readFile(path.join(config.assetsDir, req.params.file));
+    const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
+    reply.header('Cache-Control', 'no-cache').header('ETag', etag);
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
+    return reply.header('Content-Type', mime).send(body);
   });
 
   const gone = (reply: FastifyReply, req: FastifyRequest) => {
@@ -246,9 +249,45 @@ export function registerContentRoutes(
       };
     }
 
+    // Visitors aren't signed in, so their browser keeps a private random id and sends it along; only its hash is stored.
+    const guestOf = (req: FastifyRequest) => {
+      const raw = req.headers['x-guest'];
+      return typeof raw === 'string' && /^[a-f0-9]{32}$/.test(raw) ? crypto.createHash('sha256').update(raw).digest('hex') : undefined;
+    };
+    const incomingFor = (pass: Pass) => path.join(config.incomingDir, pass.id);
+    const folderFor = async (pass: Pass) => (await resolveSafe(root, pass.path).catch(() => null))?.abs;
+    const unsent = new Map<string, { guest: string; shown: string; record?: string }>();
+    const MAX_RECORDS = 500;
+
     api.post<{ Params: { token: string }; Body: { name?: string; size?: number } }>('/u/:token/api', async (req) => {
-      const { ctx } = await ctxFor(req, req.params.token, false);
-      return uploads.init(ctx, req.body?.name, req.body?.size);
+      const { ctx, pass } = await ctxFor(req, req.params.token, false);
+      const guest = guestOf(req);
+      const shown = cleanName(req.body?.name);
+      // Sending a file again under the same name replaces the visitor's own earlier copy; a clash with anyone else's file gets a new name.
+      let own = guest && shown ? pass.uploads?.find((u) => u.guest === guest && u.state !== 'approved' && u.name.toLowerCase() === shown.toLowerCase()) : undefined;
+      if (own && !(await fs.promises.lstat(path.join(ctx.dirAbs, own.stored)).then((s) => s.isFile(), () => false))) {
+        pass.uploads = pass.uploads?.filter((u) => u !== own);
+        own = undefined;
+      }
+      const replacing = own;
+      const created = await uploads.init(
+        replacing
+          ? {
+              ...ctx,
+              conflict: 'replace',
+              onReplace: async (abs) => {
+                if (!pass.approval) await (req.tenant ?? tenants.owner).library.archiveVersion(joinRel(pass.path, replacing.stored), abs);
+              },
+            }
+          : ctx,
+        replacing ? replacing.stored : req.body?.name,
+        req.body?.size,
+      );
+      if (guest && shown) {
+        if (unsent.size > 2000) unsent.delete(unsent.keys().next().value!);
+        unsent.set(created.id, { guest, shown, record: replacing?.id });
+      }
+      return created;
     });
 
     api.get<{ Params: { token: string; id: string } }>('/u/:token/api/:id', async (req) => {
@@ -264,12 +303,63 @@ export function registerContentRoutes(
     });
 
     api.post<{ Params: { token: string; id: string } }>('/u/:token/api/:id/complete', async (req) => {
-      const { owner, pass } = await ctxFor(req, req.params.token, true);
+      const { owner, pass, ctx } = await ctxFor(req, req.params.token, true);
       const out = await uploads.complete(req.params.id, owner);
+      const meta = unsent.get(req.params.id);
+      unsent.delete(req.params.id);
+      if (meta && !out.skipped) {
+        const size = (await fs.promises.stat(path.join(ctx.dirAbs, out.name)).catch(() => null))?.size ?? 0;
+        const list = (pass.uploads ??= []);
+        const again = meta.record ? list.find((u) => u.id === meta.record) : undefined;
+        if (again) Object.assign(again, { stored: out.name, size, at: Date.now() });
+        else list.push({ id: crypto.randomBytes(8).toString('hex'), guest: meta.guest, name: meta.shown, stored: out.name, size, at: Date.now(), state: pass.approval ? 'waiting' : 'live' });
+        if (list.length > MAX_RECORDS) list.splice(0, list.length - MAX_RECORDS);
+      }
       store.log('pass-upload', pass.approval ? `${pass.path || 'Home'} (waiting for OK)` : [pass.path, out.name].filter(Boolean).join('/'), pass.label || undefined);
       void store.save();
       if (!pass.approval) search.markDirty();
       return { name: out.name };
+    });
+
+    // What this visitor has sent through the link (only while the link is open), with a way to take a file back.
+    api.get<{ Params: { token: string } }>('/u/:token/api/mine', async (req, reply) => {
+      const pass = activePass(req, req.params.token, false);
+      reply.header('Cache-Control', 'no-store');
+      const guest = guestOf(req);
+      const mine = guest ? (pass.uploads ?? []).filter((u) => u.guest === guest) : [];
+      const folder = await folderFor(pass);
+      const gone: PassUpload[] = [];
+      const items: { id: string; name: string; size: number; at: number; state: PassUpload['state'] }[] = [];
+      for (const u of mine) {
+        if (u.state !== 'approved') {
+          const where = u.state === 'waiting' ? incomingFor(pass) : folder;
+          const here = where ? await fs.promises.lstat(path.join(where, u.stored)).then((s) => s.isFile(), () => false) : false;
+          if (!here) {
+            gone.push(u);
+            continue;
+          }
+        }
+        items.push({ id: u.id, name: u.name, size: u.size, at: u.at, state: u.state });
+      }
+      if (gone.length) {
+        pass.uploads = pass.uploads?.filter((u) => !gone.includes(u));
+        void store.save();
+      }
+      return { items: items.sort((a, b) => b.at - a.at) };
+    });
+
+    api.delete<{ Params: { token: string; rid: string } }>('/u/:token/api/mine/:rid', async (req) => {
+      const pass = activePass(req, req.params.token, false);
+      const guest = guestOf(req);
+      const rec = guest ? pass.uploads?.find((u) => u.id === req.params.rid && u.guest === guest) : undefined;
+      if (!rec) throw new HttpError(404, 'That file is not in your list');
+      if (rec.state === 'approved') throw new HttpError(403, 'The owner has already accepted this file, so it can only be removed by them.');
+      if (rec.state === 'waiting') await fs.promises.rm(path.join(incomingFor(pass), rec.stored), { force: true });
+      else await (req.tenant ?? tenants.owner).library.trash(joinRel(pass.path, rec.stored)).catch(() => undefined);
+      pass.uploads = pass.uploads?.filter((u) => u !== rec);
+      await store.save();
+      if (rec.state === 'live') search.markDirty();
+      return { ok: true };
     });
   });
 }
