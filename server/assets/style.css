@@ -71,7 +71,7 @@ h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em
 .addbtn { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .addbtn:hover { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 520px) { .mine-head { flex-wrap: wrap; } .mine-head span { order: 3; flex-basis: 100%; } .mine-head .addbtn { margin-left: auto; } }
-#mine-list { display: grid; gap: 8px; }
+#mine-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .mine-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
 .mine-info { display: grid; min-width: 0; }
 .mine-info strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -96,10 +96,12 @@ h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em
 .tray-actions { display: flex; gap: 6px; margin-left: auto; }
 .tray-btn { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .tray-btn:hover { border-color: var(--accent); color: var(--accent); }
-.tray-list { overflow-y: auto; padding: 8px 12px 12px; display: grid; gap: 10px; }
-.tray .up-top { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-.tray .up-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tray .up-state { color: var(--muted); white-space: nowrap; font-size: 12px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.tray-list { overflow-y: auto; overflow-x: hidden; padding: 8px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.tray .up { min-width: 0; }
+.tray .up-top { display: flex; align-items: center; gap: 10px; font-size: 13px; min-width: 0; }
+.tray .up-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tray .up-state { flex: 0 0 auto; color: var(--muted); white-space: nowrap; font-size: 12px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.up-btns { flex: 0 0 auto; }
 .tray .up.done .up-state { color: #3fb950; }
 .tray .up.error .up-state { color: var(--danger); }
 .tray .up.done .bar > i { background: #3fb950; }
