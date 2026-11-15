@@ -300,6 +300,11 @@ describe('upload passes', () => {
       app.inject({ method: method as 'GET', url, headers: { host: CONTENT, 'content-type': type }, payload: body as object });
 
     expect((await content(`/u/${token}`)).statusCode).toBe(200);
+    const pageHtml = (await content(`/u/${token}`)).body;
+    const version = /\/_assets\/upload\.js\?v=([0-9a-f]{10})"/.exec(pageHtml)?.[1];
+    expect(version).toBeTruthy();
+    expect(pageHtml).toContain(`/_assets/style.css?v=${version}`);
+    expect((await content(`/_assets/upload.js?v=${version}`)).statusCode).toBe(200);
     expect((await pub('POST', `/u/${token}/api`, { name: 'x.html', size: 3 })).statusCode).toBe(415);
 
     const init = (await pub('POST', `/u/${token}/api`, { name: 'hello.txt', size: 5 })).json();

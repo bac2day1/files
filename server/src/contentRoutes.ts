@@ -7,7 +7,7 @@ import { FailureLimiter, clientIp } from './auth.js';
 import type { Config } from './config.js';
 import type { Pass, PassUpload, Share, Store } from './db.js';
 import { HttpError, allowedExtensions, cleanName, joinRel, mimeFor, resolveSafe } from './paths.js';
-import { listingPage, messagePage, playerPage, uploadPage, type ListEntry } from './pages.js';
+import { listingPage, messagePage, playerPage, setAssetVersion, uploadPage, type ListEntry } from './pages.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
 import { runAs, type Tenants } from './tenants.js';
@@ -47,6 +47,16 @@ export function registerContentRoutes(
   const root = () => config.filesDir;
   const badTokens = new FailureLimiter(40, 60 * 1000);
 
+  // Computed on the first request, because the config only resolves inside a request.
+  let stamped = false;
+  function stampAssets() {
+    if (stamped) return;
+    const hash = crypto.createHash('sha1');
+    for (const file of ASSETS.keys()) hash.update(fs.readFileSync(path.join(config.assetsDir, file)));
+    setAssetVersion(hash.digest('hex').slice(0, 10));
+    stamped = true;
+  }
+
   // Whoever's data holds the link's token owns it. An unknown token falls back to the owner's data, where it is simply not found.
   app.addHook('onRequest', (req, _reply, done) => {
     const token = /^\/[su]\/([^/?]+)/.exec(req.url)?.[1];
@@ -60,6 +70,7 @@ export function registerContentRoutes(
       baseHeaders(reply);
       return reply.code(404).send();
     }
+    stampAssets();
     // Visitors never get cookies on this host, so nothing here can touch the admin session.
     if (badTokens.blocked(clientIp(req))) {
       return sendPage(reply, 429, messagePage('Slow down', 'Too many bad links from your address. Try again in a minute.'));

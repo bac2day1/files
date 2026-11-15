@@ -2,6 +2,12 @@ export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+// Stamped on asset links so a browser holding an old copy fetches the new one at once.
+let assetVersion = '';
+export function setAssetVersion(version: string) {
+  assetVersion = version ? `?v=${version}` : '';
+}
+
 function layout(title: string, body: string, opts: { bodyClass?: string; script?: string } = {}): string {
   return `<!doctype html>
 <html lang="en">
@@ -10,11 +16,11 @@ function layout(title: string, body: string, opts: { bodyClass?: string; script?
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>${esc(title)}</title>
-<link rel="stylesheet" href="/_assets/style.css">
+<link rel="stylesheet" href="/_assets/style.css${assetVersion}">
 </head>
 <body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ''}>
 ${body}
-${opts.script ? `<script src="/_assets/${opts.script}"></script>` : ''}
+${opts.script ? `<script src="/_assets/${opts.script}${assetVersion}"></script>` : ''}
 </body>
 </html>`;
 }
