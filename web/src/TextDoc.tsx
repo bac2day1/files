@@ -3,9 +3,12 @@ import { ApiError, api, formatAgo, formatSize } from './api';
 import { I } from './Icons';
 import { richEditRisk } from './mdSafety';
 import { forgetPeeks } from './Peek';
+import { extOf } from './fileTypes';
+import { canFormat, formatCode, hasCodeView } from './format';
 import { TextEditor, type EditorApi, type EditorState } from './TextEditor';
 
 const RichEditor = lazy(() => import('./RichEditor'));
+const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 
 interface Loaded {
   text: string;
@@ -68,6 +71,9 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
     });
   const rev = useRef('');
   const editor = useRef<EditorApi>(null);
+  const ext = extOf(name);
+  const [tidying, setTidying] = useState(false);
+  const [tidyNote, setTidyNote] = useState('');
   const live = useRef({ draft: '', baseline: '' });
   live.current = { draft, baseline };
 
@@ -177,6 +183,20 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
     }
   }, []);
 
+  const tidy = async () => {
+    setTidying(true);
+    setTidyNote('');
+    try {
+      const out = await formatCode(ext, live.current.draft);
+      if (out === live.current.draft) setTidyNote('Already tidy.');
+      else editor.current?.replaceAll?.(out);
+    } catch (err) {
+      setTidyNote((err as Error).message);
+    } finally {
+      setTidying(false);
+    }
+  };
+
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
@@ -226,6 +246,11 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
             <I.wrap size={18} /> Wrap
           </button>
         )}
+        {mode === 'source' && canFormat(ext) && !isWord && (
+          <button className="ghost icon-text" disabled={tidying} onClick={() => void tidy()} title="Tidy the layout: indentation, spacing and line breaks (undoable)">
+            <I.tidy size={18} /> {tidying ? 'Tidying…' : 'Tidy up'}
+          </button>
+        )}
         <span className={`doc-status${dirty ? ' dirty' : ''}`} role="status" aria-live="polite">
           {status}
         </span>
@@ -241,6 +266,7 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
         )}
       </div>
       {modeNote && mode === 'source' && <div className="note-bar">{modeNote}</div>}
+      {tidyNote && <div className="note-bar">{tidyNote}</div>}
       {isWord && (
         <div className="note-bar">
           Simple Word editor: headings, bold, italic, underline, lists, links and tables are kept.
@@ -275,8 +301,12 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
               onReadyMarkdown={onRichReady}
             />
           </Suspense>
+        ) : hasCodeView(ext) && !isWord ? (
+          <Suspense fallback={<div className="muted pad">Loading editor…</div>}>
+            <CodeEditor key={`src-${editorKey}`} ref={editor} value={draft} ext={ext} onChange={setDraft} onState={setState} label={`Editing ${name}`} wrap={wrap} />
+          </Suspense>
         ) : (
-          <TextEditor key={`src-${editorKey}`} ref={editor} value={draft} onChange={setDraft}           onState={setState} label={`Editing ${name}`} wrap={wrap} />
+          <TextEditor key={`src-${editorKey}`} ref={editor} value={draft} onChange={setDraft} onState={setState} label={`Editing ${name}`} wrap={wrap} />
         )}
       </div>
     </div>

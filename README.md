@@ -205,7 +205,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Animated GIF/WebP/APNG flagged "Animated"; transparent images shown on a checkerboard when you hover
 
 **Edit**
-- Plain editor for text and code, rich Formatted/Markdown editor for `.md`
+- Plain editor for text, logs and CSV; a CodeMirror editor for `.html`, `.css`, `.js`, `.json`, `.svg` and Markdown source with syntax colours, code folding and a **Tidy up** button (Prettier, loaded only on demand; a file with a syntax error is left unchanged); rich Formatted/Markdown editor for `.md`
 - **Word documents (.docx):** light editing for text, headings, lists, tables, links and basic formatting. Pictures, headers/footers and complex layout are simplified, and the untouched original stays in History
 - Save, undo, redo, revert; conflict protection if the file changed elsewhere
 - Version history back to the original, with a side-by-side diff and one-click restore
@@ -271,7 +271,7 @@ For local work, use two `*.localhost` names, for example `ADMIN_ORIGIN=http://ad
 ## How it is built
 
 - **Server**: Fastify 5 (TypeScript). A JSON file database, plain folders on disk for your files, chunked resumable uploads, range requests for media, streaming ZIPs.
-- **Web**: React 19 + Vite. Editors use TipTap.
+- **Web**: React 19 + Vite. Editors use TipTap (rich text) and CodeMirror 6 (code); Prettier powers Tidy up.
 - **Documents**: `mammoth` reads Word files and `docx` writes them back.
 - **Pictures**: `heic-decode` and `jpeg-js` convert HEIC; a built-in reader flattens Paint.NET layers. Converted copies are cached (400 MB cap) and originals are never touched.
 - **Login**: WebAuthn passkeys via `@simplewebauthn` as the main sign-in; TOTP (RFC 6238) and backup codes as the guarded fallback (see `server/src/codeGuard.ts`).

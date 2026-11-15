@@ -4,6 +4,8 @@ export interface EditorApi {
   undo: () => void;
   redo: () => void;
   focus: () => void;
+  /** Swaps in new text as one undoable step (the code editor only). */
+  replaceAll?: (text: string) => void;
 }
 
 export interface EditorState {

@@ -533,6 +533,11 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .ted-gutter { overflow: hidden; padding: 12px 8px 12px 12px; text-align: right; color: var(--muted); user-select: none; font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; background: var(--panel); border-right: 1px solid var(--line); white-space: pre; }
 .ted-area { width: 100%; height: 100%; min-height: 0; resize: none; border: 0; outline: 0; padding: 12px; background: transparent; color: var(--text); font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre; overflow: auto; tab-size: 2; }
 .ted { position: relative; }
+:root { --syn-kw: #8b3fc4; --syn-str: #1f7a3a; --syn-num: #b45309; --syn-com: #6b7280; --syn-fn: #1d4ed8; --syn-tag: #c0392b; --syn-attr: #9a6700; }
+:root[data-theme='dark'] { --syn-kw: #c792ea; --syn-str: #a5d6a7; --syn-num: #f2b077; --syn-com: #7d8794; --syn-fn: #82aaff; --syn-tag: #f07178; --syn-attr: #ffcb6b; }
+.cm-host { min-height: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; display: grid; }
+.cm-host:focus-within { border-color: var(--accent); }
+.cm-host .cm-editor { min-height: 0; min-width: 0; }
 .ted.wrap .ted-area { white-space: pre-wrap; overflow-wrap: break-word; overflow-x: hidden; }
 .ted-gutter > div { white-space: pre; }
 .ted-mirror { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; box-sizing: border-box; padding: 12px; font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 2; }
