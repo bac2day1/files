@@ -10,6 +10,7 @@ describe('page addresses', () => {
   it('round-trips every kind of page, including awkward folder and file names', () => {
     const routes: Route[] = [
       { page: 'files', path: '' },
+      { page: 'files', path: '', view: 'Welcome.txt' },
       { page: 'files', path: 'Trips/Lisbon 2026' },
       { page: 'files', path: 'Odd #1/50% off?/café', view: 'Odd #1/50% off?/café/notes & plans.md' },
       { page: 'files', path: 'Trips', view: 'Recipes/Garlic noodles.md' },

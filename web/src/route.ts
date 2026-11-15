@@ -27,7 +27,7 @@ export function parseRoute(pathname: string, search: string, hash = ''): Route {
   if (hash.startsWith('#/')) return { page: 'files', path: clean(decode(hash.slice(2))) };
   const parts = pathname.split('/').filter(Boolean).map(decode);
   const q = new URLSearchParams(search);
-  if (parts[0] === 'files') {
+  if (parts[0] === 'files' || parts.length === 0) {
     const view = q.get('view');
     return { page: 'files', path: clean(parts.slice(1).join('/')), ...(view ? { view: clean(view) } : {}) };
   }

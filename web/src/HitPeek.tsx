@@ -42,6 +42,15 @@ export function useHitPeek(query: string) {
   );
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Clicking a result (or Back/Forward) closes the card and any card about to appear.
+  useEffect(() => {
+    window.addEventListener('pointerdown', hide, true);
+    window.addEventListener('popstate', hide);
+    return () => {
+      window.removeEventListener('pointerdown', hide, true);
+      window.removeEventListener('popstate', hide);
+    };
+  }, [hide]);
   useEffect(() => {
     if (!target) return;
     window.addEventListener('scroll', hide, true);

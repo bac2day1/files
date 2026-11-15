@@ -65,6 +65,16 @@ export function useHoverPeek() {
   }, []);
   const current = useCallback(() => hovered.current, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // A click (opening a folder or file, selecting, anything) or Back/Forward closes the card and any card about to appear.
+  // Opening something swaps the row out from under the pointer, so the row's own "pointer left" never comes.
+  useEffect(() => {
+    window.addEventListener('pointerdown', cancel, true);
+    window.addEventListener('popstate', cancel);
+    return () => {
+      window.removeEventListener('pointerdown', cancel, true);
+      window.removeEventListener('popstate', cancel);
+    };
+  }, [cancel]);
   useEffect(() => {
     if (!target) return;
     const off = () => setTarget(null);

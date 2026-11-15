@@ -115,12 +115,14 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
     ),
   );
 
+  const cancelPeek = peek.cancel;
   useEffect(() => {
+    cancelPeek();
     setSelected(new Set());
     setAnchor(null);
     setSideOpen(false);
     void load();
-  }, [path, load]);
+  }, [path, load, cancelPeek]);
 
   useEffect(() => {
     if (!menu) return;
