@@ -85,9 +85,9 @@ function PasskeysModal({ person, onClose, onChanged }: { person: Person; onClose
       {error && <div className="error">{error}</div>}
       {!keys && <div className="muted">Loading…</div>}
       {keys?.length === 0 && <div className="muted modal-body">No passkeys. Use “New link” to let them sign up again.</div>}
-      <div className="list">
+      <div className="panel list">
         {keys?.map((k) => (
-          <div className="item" key={k.id}>
+          <div className="item key" key={k.id}>
             <span className="name">
               {k.name}
               <span className="muted tiny block">

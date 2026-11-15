@@ -10,7 +10,7 @@
     "dev:server": "tsx watch server/src/index.ts",
     "dev:web": "vite",
     "build:web": "vite build",
-    "build:server": "tsc -p server/tsconfig.json",
+    "build:server": "node scripts/pack-walkthrough.mjs && tsc -p server/tsconfig.json",
     "build": "npm run build:web && npm run build:server",
     "start": "node dist/server/index.js",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",

@@ -67,7 +67,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, .btn:focus-visi
 .ghost:hover { background: var(--panel2); }
 .danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 .danger:hover { background: color-mix(in srgb, var(--danger) 24%, transparent); }
-.small { padding: 5px 12px; font-size: 13.5px; }
+.small { padding: 5px 12px; font-size: 13.5px; min-height: 38px; }
 .icon-text { gap: 8px; min-height: 42px; }
 .small.icon-text { min-height: 38px; }
 .icon-btn { padding: 8px; border-radius: 10px; opacity: 0.75; min-width: 40px; min-height: 40px; }
@@ -389,7 +389,10 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .copy-btn > span { grid-area: 1 / 1; text-align: center; }
 .copy-btn > .ghosted { visibility: hidden; }
 .icon-only { display: inline-grid; place-items: center; min-width: 40px; padding-left: 0; padding-right: 0; }
+.small.icon-only { min-width: 38px; }
+.row-actions.always { gap: 8px; }
 .item.person { grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+.item.key { grid-template-columns: minmax(0, 1fr) auto; }
 .avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); font-weight: 700; font-size: 17px; }
 .search-filters { justify-content: flex-start; row-gap: 10px; column-gap: 14px; }
 .type-chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -433,6 +436,7 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
   .item, .item.links { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .item.feed { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; padding: 8px 12px; }
   .item.person { grid-template-columns: 40px minmax(0, 1fr); row-gap: 6px; }
+  .item.key { grid-template-columns: minmax(0, 1fr) auto; }
   .item.person > .badge, .item.person > .row-actions { grid-column: 2; justify-self: start; }
   .item.links > .badge, .item:not(.feed) > .muted.tiny:not(.block) { display: none; }
   .act-bar { gap: 8px; }

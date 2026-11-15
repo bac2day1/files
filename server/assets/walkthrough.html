@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files · The interactive tour</title>
+<meta name="description" content="A guided, hands-on tour of Files, a private cloud drive you run yourself.">
+<style>
+:root{--bg:#0d1117;--panel:#151b24;--panel2:#1c2430;--line:#263041;--text:#e8edf5;--muted:#8d99ab;--accent:#5aa2ff;--ok:#3fb97a;--warn:#f0b341;--bad:#ef6b73;--shield:#9b7bff;--bolt:#f5b83d}
+@media (prefers-color-scheme:light){:root{--bg:#f5f7fb;--panel:#fff;--panel2:#eef2f8;--line:#d9e0ec;--text:#18202c;--muted:#5d6b80;--accent:#1f6feb}}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input{font:inherit;color:inherit}
+a{color:var(--accent)}
+.shell{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}
+nav.side{position:sticky;top:0;height:100vh;overflow:auto;padding:22px 16px;border-right:1px solid var(--line);background:var(--panel)}
+nav.side h1{font-size:18px;margin:0 0 2px}nav.side .sub{color:var(--muted);font-size:13px;margin-bottom:16px}
+nav.side a{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:15px}
+nav.side a:hover{background:var(--panel2);color:var(--text)}
+nav.side a.on{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--text);font-weight:600}
+nav.side .count{margin-left:auto;font-size:12px;color:var(--muted)}
+main{padding:34px clamp(18px,4vw,56px) 120px;max-width:1100px}
+.hero{padding:30px;border-radius:22px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 22%,var(--panel)),var(--panel));border:1px solid var(--line)}
+.hero h2{font-size:clamp(26px,4vw,40px);line-height:1.15;margin:0 0 10px}
+.hero p{color:var(--muted);max-width:62ch;margin:6px 0}
+.stats{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:10px 16px}.stat b{display:block;font-size:24px}.stat span{color:var(--muted);font-size:13px}
+.tools{position:sticky;top:0;z-index:6;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 0;margin-top:10px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px)}
+.tools input[type=search]{flex:1;min-width:200px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:8px 14px;cursor:pointer;min-height:40px}
+.chip.on{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
+section.area{margin-top:44px}
+section.area>header{display:flex;gap:14px;align-items:flex-start;margin-bottom:14px}
+.badge-big{font-size:30px;width:52px;height:52px;display:grid;place-items:center;border-radius:16px;background:var(--panel2);flex:0 0 auto}
+section.area h3{margin:0;font-size:24px}section.area header p{margin:2px 0 0;color:var(--muted)}
+.cards{display:grid;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.card>button.head{all:unset;box-sizing:border-box;display:flex;gap:12px;align-items:center;width:100%;padding:14px 16px;cursor:pointer}
+.card>button.head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.card h4{margin:0;font-size:17px}.card .one{color:var(--muted);font-size:14.5px}
+.tag{font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.tags{margin-left:auto;display:grid;grid-template-columns:84px 76px 64px 64px;gap:8px;justify-items:center;align-items:center;flex:0 0 auto}
+.tag.v1{color:var(--muted)}
+.tag.v2{color:#06121f;background:var(--ok);border-color:var(--ok);font-weight:600}
+.tag.v12{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+.card>button.head>.ttl{flex:1 1 auto;min-width:0}
+@media(max-width:720px){.card>button.head{flex-wrap:wrap}.card>button.head>.ttl{flex-basis:calc(100% - 40px)}.tags{order:3;margin-left:0;grid-template-columns:repeat(4,auto);justify-items:start;flex:1 0 100%}.tags:empty{display:none}}
+.tag.ask{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.tag.sec{color:var(--shield);border-color:color-mix(in srgb,var(--shield) 45%,transparent)}
+.tag.fast{color:var(--bolt);border-color:color-mix(in srgb,var(--bolt) 45%,transparent)}
+.card .chev{margin-left:0;flex:0 0 auto;transition:transform .15s;color:var(--muted)}
+.card.open .chev{transform:rotate(90deg)}
+.body{display:none;padding:2px 18px 18px;border-top:1px solid var(--line)}
+.card.open .body{display:block}
+.body dl{display:grid;grid-template-columns:130px 1fr;gap:8px 14px;margin:14px 0 0}
+.body dt{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}.body dd{margin:0}
+.recreate{margin-top:28px;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.recreate>summary{cursor:pointer;list-style:none;display:flex;gap:14px;align-items:center;padding:18px 20px;font-size:19px;font-weight:700}
+.recreate>summary::-webkit-details-marker{display:none}
+.recreate>summary small{display:block;font-weight:400;color:var(--muted);font-size:14px}
+.recreate>summary::after{content:"›";margin-left:auto;font-size:26px;color:var(--muted);transition:transform .15s}
+.recreate[open]>summary::after{transform:rotate(90deg)}
+.recreate .inner{padding:4px 22px 24px;border-top:1px solid var(--line)}
+.recreate h4{margin:22px 0 6px;font-size:17px}
+.recreate pre{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.recreate code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}
+.recreate li{margin:4px 0}
+.copy{float:right}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:9px 14px;cursor:pointer;min-height:40px}
+.btn.primary{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
+.table{width:100%;border-collapse:collapse;margin-top:8px}.table td,.table th{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.table th{color:var(--muted);font-weight:600;font-size:13px}
+.good{color:var(--ok)}.no{color:var(--bad)}.warn{color:var(--warn)}
+.note{padding:14px 16px;border-radius:14px;background:var(--panel);border-left:4px solid var(--warn);margin:12px 0}
+.empty{display:none;text-align:center;color:var(--muted);padding:40px}
+footer{margin-top:60px;color:var(--muted);font-size:14px}
+@media (max-width:900px){.shell{grid-template-columns:1fr}nav.side{position:static;height:auto;border:0;border-bottom:1px solid var(--line)}nav.side .links{display:flex;flex-wrap:wrap;gap:4px}.body dl{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;scroll-behavior:auto!important}}
+@media print{nav.side,.tools{display:none}.shell{display:block}.card .body{display:block!important}}
+.tag.v3{color:#06121f;background:var(--accent);border-color:var(--accent);font-weight:600}
+.tag.v23{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
+/* tour */
+.eyebrow{display:inline-block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:6px}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.cta a{text-decoration:none}
+.step{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;padding:24px;border:1px solid var(--line);border-radius:22px;background:var(--panel);margin-bottom:22px}
+.step .num{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#06121f;font-weight:800;margin-bottom:10px}
+.step h4{font-size:21px;margin:0 0 6px}.step p{margin:6px 0;color:var(--muted)}
+.step ul{margin:8px 0;padding-left:20px;color:var(--muted)}
+.step .vis{display:grid;gap:14px;align-content:start;min-width:0}
+.shot{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.25);cursor:zoom-in;background:var(--panel2)}
+.shots2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.shot.phone{max-width:240px;margin:0 auto}
+.cap{font-size:13px;color:var(--muted);margin-top:-6px}
+#toTop{position:fixed;right:22px;bottom:22px;z-index:40;width:52px;height:52px;border-radius:50%;border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent);color:#06121f;display:grid;place-items:center;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s,filter .15s}
+#toTop.on{opacity:1;transform:none;pointer-events:auto}
+#toTop:hover{filter:brightness(1.1);transform:translateY(-2px)}
+#toTop:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+#toTop svg{width:24px;height:24px}
+@media(max-width:900px){#toTop{right:14px;bottom:14px}}
+#lb{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:none;place-items:center;padding:20px;cursor:zoom-out}
+#lb.on{display:grid}#lb img{max-width:100%;max-height:100%;border-radius:12px}
+.kbd{font:12px ui-monospace,Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px;background:var(--panel)}
+@media(max-width:900px){.step{grid-template-columns:1fr}.shots2{grid-template-columns:1fr}}
+</style>
+<style>.shots2:not(:has(img)){display:none}.vis:not(:has(img)):not(:has(.note)){display:none}</style>
+</head>
+<body>
+<div class="shell">
+<nav class="side" aria-label="Feature areas">
+  <h1>Files</h1><div class="sub">The interactive tour</div>
+  <div class="links" id="navLinks"></div>
+</nav>
+
+<main>
+  <div class="hero">
+    <span class="eyebrow">Private cloud drive · self-hosted</span>
+    <h2>Your files. Your hardware. Your rules.</h2>
+    <p>Files is a small app you run yourself. Drop files in, find anything in a blink, edit documents in the browser, and hand out secure links, QR codes and upload passes. This page is a <b>guided tour</b> with real screenshots, then a card for every feature, then instructions a coding agent can follow to run your own copy.</p>
+        <div class="cta"><a class="btn primary" href="#tour">Start the tour</a><a class="btn" href="#run">Run it yourself</a><a class="btn" href="#explorer">Browse every feature</a></div>
+    <div class="stats" id="stats"></div>
+  </div>
+
+  <section class="area" id="tour">
+    <header><div class="badge-big">🎬</div><div><h3>The guided tour</h3><p>Nine stops. Click any screenshot to enlarge it.</p></div></header>
+
+    <article class="step" id="t1">
+      <div class="txt"><div class="num">1</div>      <h4>Sign in with a touch</h4>
+              <p>Your main login is a <b>passkey</b>: fingerprint, face or device PIN. There is no password to steal. An authenticator-app code stays available as the backup, tucked behind “Use an authenticator code instead”.</p>
+              <ul><li>The code page signs you in the moment the sixth digit lands. No button.</li><li>Lost your phone? A one-time backup code works instead.</li><li>Wrong codes get slower and slower. After ten in a row, code sign-in switches off until you use a passkey.</li><li>Guessing codes can never block your passkey.</li></ul></div>
+            <div class="vis"></div>
+    </article>
+
+    <article class="step" id="t2">
+      <div class="txt"><div class="num">2</div><h4>Browse, sort, star and peek</h4>
+        <p>Folders live on the left. Favorites sit above them. Click a column header to sort, click a row to select it, and rest the pointer on a file name to peek inside without opening it.</p>
+        <ul><li>Big, easy-to-hit icons and a file-type column.</li><li>Photos and videos show a small square picture of themselves instead of a plain icon.</li><li>Drag rows onto folders, or drag files from your desktop onto the page to upload.</li></ul></div>
+      <div class="vis">      </div>
+    </article>
+
+    <article class="step" id="t3">
+      <div class="txt"><div class="num">3</div><h4>Hover for a peek, Space for Quick Look</h4>
+        <p>Text, pictures, PDFs, video and even web pages show what is inside. Web pages are drawn as they will look, inside a locked box with no network. Press <span class="kbd">Space</span> for a big viewer, then the arrow keys flip through your files.</p>
+        <p><b>Video is a first-class citizen:</b> volume sits beside play, and the speed choice, picture-in-picture, theater, download and full screen are grouped on the right. While a video plays, <span class="kbd">→</span> jumps ahead 10 seconds and <span class="kbd">←</span> back 5, with a YouTube-style marker on the side of the picture, and <span class="kbd">↑</span> / <span class="kbd">↓</span> change the volume instead of scrolling the page. When it is paused, the arrows change files. Shared video pages have the same layout and markers.</p></div>
+      <div class="vis"><div class="shots2">      </div></div>
+    </article>
+
+    <article class="step" id="t4">
+      <div class="txt"><div class="num">4</div><h4>Find anything, even inside files</h4>
+        <p>One search box covers file names <i>and</i> what is written inside, including Word documents. It also finds similar meanings, so “invoice” can surface a file full of costs.</p>
+        <ul><li>Rest on a result for a larger preview that jumps to the first match.</li><li>Every result has the full options menu, plus <b>Go to folder</b>.</li><li>Everything runs on your own server. Nothing is sent anywhere.</li></ul></div>
+      <div class="vis"><div class="shots2">      </div></div>
+    </article>
+
+    <article class="step" id="t5">
+      <div class="txt"><div class="num">5</div><h4>Edit in place, with a safety net</h4>
+        <p>Text, code and Markdown open ready to type in, with line numbers and a <b>Wrap</b> switch for long lines (the numbers stay lined up when lines wrap). <b>Word documents (.docx)</b> get a light editor too: headings, lists, tables, bold, italic, underline and links.</p>
+        <p>Every save keeps the one before it, back to the original upload. Pick any version to compare side by side and restore it with one click. If the file changed somewhere else, Files stops and asks instead of overwriting.</p>
+        <p class="hint">Honest note: the Word editor simplifies pictures, headers, footers and fancy layout. Your original is always kept in History.</p></div>
+      <div class="vis"><div class="shots2">      </div></div>
+    </article>
+
+    <article class="step" id="t6">
+      <div class="txt"><div class="num">6</div><h4>Share safely, with a QR code</h4>
+        <p>Pick how long a link lasts, then Files gives you the link, a QR code you can save as PNG or SVG, and a Copy button that keeps its size when it says “Copied”. A link to one file opens a small page holding only that file. A link to a folder keeps one secure address for everything inside it, so relative links like <code>./photo.png</code> just work.</p>
+        <p>Shared pages come from a <b>second web address</b> that has no idea who you are, so a shared page can never touch your login. Upload links can also limit which file types are accepted.</p></div>
+      <div class="vis"></div>
+    </article>
+
+    <article class="step" id="t7">
+      <div class="txt"><div class="num">7</div><h4>Let others send you files, with your approval</h4>
+        <p>Give someone a pass and they get a clean upload page with the accepted file types grouped and easy to read. Their files wait in a private holding area. You are told straight away: a pop-up with <b>Approve</b> and <b>Deny</b>, and a mail icon with a badge.</p></div>
+      <div class="vis"><div class="shots2"></div>
+        </div>
+    </article>
+
+    <article class="step" id="t8">
+      <div class="txt"><div class="num">8</div><h4>Looks right everywhere</h4>
+        <p>Light, dark, or <b>Auto</b> (the default) which follows your device, so it flips whenever your device does. Your choice is remembered, and applied before the page paints, so there is no flash.</p>
+        <p>On a phone the header slims down, file actions slide up into a menu, and every target is thumb-sized.</p></div>
+      <div class="vis"><div class="shots2">      </div></div>
+    </article>
+
+    <article class="step" id="t9">
+      <div class="txt"><div class="num">9</div><h4>Add other people, each with a private drive</h4>
+        <p>In Settings → <b>People</b> (only you see it) type a name and Files gives you a one-time invite, as a link <i>and</i> a QR code, just like a share. The person opens it, creates their own passkey, and gets a completely separate drive with every feature you have.</p>
+        <ul><li>You cannot see their files, links or history. You see only their name, how much space they use and when they last signed in.</li><li>They sign in with a passkey only: no authenticator code, no backup codes.</li><li>Lost or stolen device? Open <b>Passkeys</b> to remove that one key (they are signed out everywhere at once), then send a <b>New link</b>. You can only remove passkeys, never add them for someone.</li><li>You can also re-invite, switch someone off (nothing is deleted), or delete them by typing their name.</li></ul></div>
+      <div class="vis"><div class="note"><b>Locked down on purpose.</b> Removing a passkey can only lock someone out, never let anyone in. Invite links work once, expire after 7 days, and are stored hashed, so a leaked database cannot be used to sign up.</div></div>
+    </article>
+  </section>
+
+  <section class="area" id="run">
+    <header><div class="badge-big">🚀</div><div><h3>Run it yourself</h3><p>Hand the instructions below to a coding agent and it builds your own copy.</p></div></header>
+    <details class="recreate" id="recreate">
+    <summary><span>🤖</span><span>Recreate this tool somewhere else<small>Detailed instructions for a coding agent. Open it, copy, and paste into a fresh agent session.</small></span></summary>
+    <div class="inner">
+      <p><button class="btn primary copy" id="copyRecipe" type="button">Copy all instructions</button>Hand this to a coding agent (Copilot, Claude Code, etc.) in an empty folder. It is written so the agent can work without asking questions.</p>
+      <div id="recipe">
+      <h4>1. Source</h4>
+      <p>The finished project lives at <a href="https://github.com/bac2day1/files">https://github.com/bac2day1/files</a> (<code>git clone https://github.com/bac2day1/files.git</code>). The simplest way to “create the same tool” is to clone it, run it, then change what you want. To rebuild from scratch, follow the rest of this recipe and use the repo as the reference. The README in the repo root has the quick start.</p>
+      <h4>2. Goal in one paragraph</h4>
+      <p>A self-hosted private file drive for one owner. A React web app (admin) plus a Fastify server. The owner signs in with an authenticator app code (TOTP) or a passkey. Files are plain folders on disk. The owner can browse, search, preview, edit text and Markdown, favorite, trash, version, and share files by secret links, QR codes and upload links. Shared content is served from a second hostname so it can never see the admin session.</p>
+      <h4>3. Stack and commands</h4>
+      <ul>
+        <li>Node 22+, TypeScript, ES modules. Fastify 5, <code>@fastify/cookie</code>, <code>@simplewebauthn/server</code> and <code>/browser</code>, <code>qrcode</code>, <code>yazl</code> (ZIP), <code>heic-decode</code>, <code>jpeg-js</code>, <code>mammoth</code> (read Word) and <code>docx</code> (write Word).</li>
+        <li>Web: React 19 and Vite. TipTap (<code>@tiptap/react</code>, <code>starter-kit</code>, <code>markdown</code>, <code>table</code>, <code>image</code>, <code>placeholder</code>) for the Markdown editor.</li>
+        <li>Tests: Vitest over <code>server/test/**</code> and <code>web/test/**</code>.</li>
+        <li>One <code>package.json</code> at the root. Scripts: <code>dev:server</code> (tsx watch), <code>dev:web</code> (vite), <code>build</code> (vite build to <code>dist/web</code> and tsc to <code>dist/server</code>), <code>start</code>, <code>typecheck</code> (both tsconfigs), <code>test</code>.</li>
+        <li>Layout: <code>server/src</code> (app, config, auth, passkeys, totp, db, library, paths, kinds, uploads, search, tree, zip, range, sendFile, pages, adminApi, adminExtras, contentRoutes, convert, pdn, pixels, animated), <code>server/test</code>, <code>web/src</code>, <code>web/test</code>, <code>docs</code>, <code>Dockerfile</code>, <code>docker-compose.yml</code>.</li>
+      </ul>
+      <h4>4. Hosts, environment and storage</h4>
+      <ul>
+        <li><code>ADMIN_ORIGIN</code> and <code>CONTENT_ORIGIN</code> are required and must have <b>different hostnames</b> (refuse to start otherwise). Cookie <code>secure</code> follows the admin scheme.</li>
+        <li>Optional: <code>DATA_DIR</code> (default <code>./data</code>), <code>PORT</code> 8080, <code>BIND_HOST</code> 0.0.0.0, <code>MAX_ADMIN_FILE_GB</code> 20, <code>MAX_PASS_FILE_GB</code> 2, <code>MAX_FOLDER_GB</code> 20, <code>MAX_ZIP_GB</code> 20, <code>MIN_FREE_GB</code> 1, <code>SESSION_DAYS</code> 7.</li>
+        <li>Data folder: <code>files/</code>, <code>trash/</code>, <code>versions/</code>, <code>incoming/</code> (guest uploads awaiting approval), <code>tmp/</code>, <code>previews/</code> (converted-image cache, pruned to 400 MB) and a JSON database <code>db.json</code> written atomically.</li>
+        <li>Routing is by <code>Host</code> header: the admin host serves the SPA (<code>dist/web</code>) and <code>/api/*</code>; the content host serves only shared links and upload pages. Local testing: <code>admin.localhost</code> and <code>content.localhost</code> on one port.</li>
+      </ul>
+      <h4>5. Security rules to keep (do not weaken)</h4>
+      <ul>
+        <li>First run prints a one-time setup key to the log. Enrollment: begin (returns TOTP secret) then confirm with a code, which creates the session. Session id in an httpOnly <code>sid</code> cookie. State-changing admin requests require an <code>Origin</code> equal to the admin origin.</li>
+        <li>TOTP is RFC 6238 (SHA-1, 6 digits, 30 s), each code usable once. Passkeys (WebAuthn, user verification required, tied to the admin host) are the main sign-in; codes are the guarded backup. Wrong codes escalate: from one address 3 misses pause 5 min, then 30 min, then 24 h; from anywhere 3 pause 1 min, 5 pause 15 min, 7 pause 1 h; 10 in a row switch code sign-in off until a passkey is used (only when a passkey exists, so nobody locks themselves out; <code>UNLOCK_CODES=1</code> is the operator escape hatch). Passkey sign-in has its own limiter, so code guessing can never block the owner's passkey. Backup codes are stored hashed and are single-use.</li>
+        <li>Admin CSP: <code>default-src 'self'</code>, <code>frame-ancestors 'none'</code> plus <code>X-Frame-Options: DENY</code>. Only the HTML preview route may relax this, and it answers with <code>sandbox allow-scripts; default-src 'none'</code> plus inline script and style only, <code>connect-src 'none'</code>.</li>
+        <li>Every path from the client is resolved against the files root: no <code>..</code>, no symlinks, no hidden or system names. ZIPs skip links and hidden files. Public files are served with <code>nosniff</code> and sandboxing. Guests can never upload web pages, scripts, styles, SVG or icons.</li>
+        <li>Share tokens are 256-bit random, can expire, and are revocable. Trashing an item deletes its shares and passes and clears its favorite.</li>
+        <li>Docker: read-only filesystem, <code>cap_drop: [ALL]</code>, <code>no-new-privileges</code>.</li>
+      </ul>
+      <h4>6. Features to build (match the cards above)</h4>
+      <ul>
+        <li><b>Sign-in</b>: auto-submit on the sixth digit, passkeys, backup codes, setup screen.</li>
+        <li><b>Browse</b>: folder tree sidebar (also a drag target), sortable Name/Type/Size/Modified columns (folders first, natural sort, remembered), file-type tiles, 44 px tiles and 42 px action buttons, checkboxes and click/Ctrl/Shift selection, a selection bar whose space is reserved and that fades in and out, breadcrumbs, logo as home, page titles that follow the folder, light/dark toggle saved to the device, mobile drawer under 900 px.</li>
+        <li><b>Favorites</b>: star or press <code>F</code>; a collapsible Favorites panel at the top of the left sidebar. Stars follow renames and moves.</li>
+        <li><b>Organize</b>: rename (F2), move by drag and drop or a picker, warn before moving into a shared folder, new folder. Links, favorites and versions follow renames and moves.</li>
+        <li><b>Preview</b>: hover card after 0.4 s only over the file icon or name (text excerpt, thumbnail, folder summary, rendered HTML page in a scaled sandboxed iframe), Quick Look with arrow keys, keyboard shortcuts that act on the row under the pointer even while a preview is open (<code>/</code>, Space, Enter, F, F2, Delete, Ctrl+A, Esc, ?). Shortcuts ignore typing fields and dialogs.</li>
+        <li><b>Pictures</b>: serve PNG/JPEG/GIF/WebP/AVIF directly. Convert HEIC/HEIF (<code>heic-decode</code>, downscale to 2560 px, JPEG or PNG when transparent) and Paint.NET <code>.pdn</code> (own bounded .NET-BinaryFormatter parser, flatten layers) into cached previews, one conversion at a time, source limit 80 MB. Flag animated GIF/WebP/APNG. In Quick Look, show a dark checkerboard behind a picture only while the pointer is over it (transparent otherwise). Downloads return the original.</li>
+        <li><b>SVG</b>: <code>/api/image</code> serves <code>.svg</code> as <code>image/svg+xml</code> with <code>default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox</code> (8 MB cap), and the app only ever shows it through an <code>&lt;img&gt;</code>. The server reports SVG as a picture; Quick Look has a Code/Drawing toggle that opens the same text editor (guests still cannot upload SVG). Drawings without a size get a fixed stage (<code>object-fit: contain</code>).</li>
+        <li><b>Video</b>: Quick Look uses a custom player (<code>VideoPlayer.tsx</code>) with a control bar below the picture. Left: play, mute plus an always-visible volume slider (remembered), time. Right, as one group: a single encased speed control 0.5/1/1.25/1.5/2× (remembered, with a gap after the volume), picture-in-picture, theater (enlarges the Quick Look box to the window; the video is absolutely positioned inside a <code>minmax(0,1fr)</code> grid row so controls never overflow), download and full screen. The Quick Look header has no Download button for video (the control bar has it). A 96 px centered play/pause overlay pulses on change, and J/L/arrow skips show a side marker with the running seconds. Keys: K, J/L (∓10 s), M, T, P, <code>[ ]</code> speed. A capture-phase key handler makes → +10 s and ← −5 s <i>only while playing</i> and stops file navigation; when paused the arrows navigate files. The public page (<code>server/assets/player.js</code>) mirrors this layout (speed group, then download, PiP, full screen on the right), volume, overlay and the same ←/→ skip markers (always on); no theater there.</li>
+        <li><b>Edit</b>: plain editor for text and code with line numbers and a remembered Wrap toggle (with wrapping on, each number sits beside the first row of its line; a hidden mirror of the text measures row heights), formatted/Markdown toggle for <code>.md</code>, save, undo, redo, revert, 1 MB limit, a stale-revision check that returns 409 and offers “Reload (lose my edits)” or “Save mine anyway”, an unsaved-changes guard. Keep the original plus the 50 most recent versions for text files with a side-by-side diff and restore. Writes retry on Windows rename errors.</li>
+        <li><b>Transfer</b>: drag-and-drop anywhere to upload with Replace / Keep both / Skip, 8 MB resumable chunks, a progress tray that fades when done and offers Try again, a remove ✕ per failed row, Clear finished and Close. Download any file; ZIP folders and selections as a stream (already-compressed files stored as-is).</li>
+        <li><b>Safety</b>: confirmed deletes and sign-out, Trash (icon with a count badge, restore never overwrites, empty), Undo toast, auto-pruning trash (7/30/90 days or never), replacement versions (10 per file).</li>
+        <li><b>Word</b>: <code>GET/PUT /api/docx</code>. Read with <code>mammoth</code> to HTML, edit in the TipTap editor (underline enabled), write back with <code>docx</code> from a JSON document tree. The edited copy is lossy (no pictures, headers or footers), so archive the original as a version first; 415 for non-docx, 422 for unreadable files. Index docx text for search (10 MB cap).</li>
+        <li><b>Approvals</b>: poll <code>/api/incoming</code> every 4 s; show a toast with Approve/Deny per new file and a mail icon with a count badge. Deny deletes permanently.</li>
+        <li><b>Theme</b>: Auto (default, follows <code>prefers-color-scheme</code>), Light, Dark; remembered; applied by a tiny script before first paint.</li>
+        <li><b>Search</b>: one box for names and contents, always Smart (word matches plus similar-meaning matches from a small on-server model and synonyms); type chips; an Everywhere / This folder toggle on the left of the filter row; honest coverage line; incremental index.</li>
+        <li><b>Sharing</b>: one merged Share panel with link, QR (PNG and SVG), expiry (never/1 h/1 day/7 days/30 days), a private note, an accepted-type filter, optional video start time. The Copy button never changes size when it shows “Copied ✓”. One secure address per folder so relative links work, or a per-file link. Share from a selection: whole folder shares the folder, otherwise it creates an informal folder of just those files. QR only encodes links of this site (and sign-up invite links, for the owner). Removing a link asks first.</li>
+        <li><b>Collecting</b>: upload links (15 minutes to 7 days) with accepted-type groups, welcome message, optional approval queue, and a phone-friendly upload page.</li>
+        <li><b>Phones</b>: one media rule, <code>(max-width: 900px), (hover: none)</code>. Header becomes logo, search and a ⋯ menu (Trash, Settings, Theme, Sign out). Rows become two lines (name, then “Type · size · date”) with a 44 px checkbox and a single ⋯ button that opens a bottom sheet of every action; tap opens or toggles selection; sort becomes a dropdown; no hover preview on <code>(hover: none)</code>; Quick Look is full screen with swipe left/right; inputs are 16 px (no iOS zoom); grid columns use <code>minmax(0, 1fr)</code> so nothing scrolls sideways; long names ellipsize (also in the upload tray).</li>
+        <li><b>Home-screen icon</b>: <code>scripts/make-icons.mjs</code> (dependency-free) writes <code>web/public/apple-touch-icon.png</code> (180 px, opaque, full-bleed), <code>icon-192.png</code>, <code>icon-512.png</code>. <code>index.html</code> links the touch icon and <code>/site.webmanifest</code> (name “Files”, standalone) and sets <code>apple-mobile-web-app-capable</code>. The server serves <code>.webmanifest</code> as <code>application/manifest+json</code> with no login. After deploying, delete and re-add the iOS shortcut.</li>
+        <li><b>Settings</b> (gear) with sub-tabs: Activity (one bar with search, a type dropdown and a time-range dropdown above an infinitely scrolling feed with round icons and a time-ago on each row; no link-health cards), Shared links (trash-icon remove with a confirm), Security (passkeys, backup-code status; people other than the owner see no authenticator or backup-code parts) and People (owner only). Approvals live in the header mail icon, with the count badge there. Trash retention lives on the Trash page.</li>
+        <li><b>Thumbnails</b>: in file lists, photos and videos show a square cropped preview inside the same 44 px tile footprint (<code>EntryTile.tsx</code>): lazy-loaded with an IntersectionObserver, the picture from <code>/api/image?v=mtime</code> (cached a day) and a video's first frame via <code>#t=0.1</code>, with the type icon underneath until it loads or if it fails.</li>
+        <li><b>More than one person</b>: each person is a tenant with their own folder (<code>data/users/&lt;id&gt;/</code>, own <code>db.json</code>); the owner's data stays at the top level so nothing migrates. An <code>AsyncLocalStorage</code> holds the signed-in tenant and <code>scoped()</code> proxies forward the store, library and search to it, so all file and link code is shared. Body parsing drops that context, so a <code>preValidation</code> hook re-enters it. Owner-only <code>/api/users</code>: add (returns a one-time invite URL, 7 days, stored hashed), re-invite (replaces old passkeys only after the new one verifies), list and remove a person's passkeys (names and dates only; removal also signs them out everywhere, and nothing can be added for them), switch off/on, delete (the name must be repeated in <code>?confirm=</code>). The owner can see only name, passkey count, last sign-in and storage size, never files, links or history. Members are passkey-only (no TOTP or backup codes) and cannot remove their last passkey. Invite links get the same Copy field and QR code as a share (<code>/api/qr</code> also accepts <code>ADMIN_ORIGIN/?invite=</code>).</li>
+      </ul>
+      <h4>7. Build order that works</h4>
+      <ol>
+        <li>Config, JSON db, path safety helpers, TOTP and sessions, setup flow. Tests for each.</li>
+        <li>Listing, uploads (chunked), download, rename, move, trash, ZIP. Then shares and the content host.</li>
+        <li>Search, versions, text API with revisions, image conversion, HTML preview route.</li>
+        <li>Web app: login, files view, sidebar, selection, preview, editor, share panel, settings.</li>
+        <li>Docker image and compose file, README, setup guide.</li>
+      </ol>
+      <h4>8. Definition of done</h4>
+      <ul>
+        <li><code>npm run typecheck</code>, <code>npm test</code> and <code>npm run build</code> all pass (the reference has 103 tests).</li>
+        <li>Browser check on two <code>*.localhost</code> hosts: sign in, upload, hover preview, edit and save, share link opens on the content host, and a share link never works on the admin host.</li>
+        <li>Keep tests meaningful: path traps, token reuse per folder, trash restore, approvals, passkey rules, search and ZIP limits, 409 on stale edits, HTML sandbox headers.</li>
+      </ul>
+      </div>
+    </div>
+    </details>
+  </section>
+
+  <h2 id="explorer" style="margin:56px 0 0;font-size:30px">Every feature, in detail</h2>
+  <p style="color:var(--muted);margin:4px 0 0">Search, filter and open any card.</p>
+
+  <div class="tools" role="search">
+    <input type="search" id="q" placeholder="Search this guide (e.g. QR, trash, passkey)…" aria-label="Search this guide">
+    <button class="chip on" data-f="all">Everything</button>
+    <button class="chip" data-f="v2">Added in v2</button>
+    <button class="chip" data-f="v3">Newest (v3)</button>
+    <button class="chip" data-f="ask">You asked for</button>
+    <button class="chip" data-f="sec">Security</button>
+    <button class="chip" data-f="fast">Speed</button>
+    <button class="chip" id="toggleAll">Open all</button>
+  </div>
+
+  <div id="areas"></div>
+  <div class="empty" id="empty">Nothing matches that. Try a simpler word.</div>
+
+  <section class="area" id="limits">
+    <header><div class="badge-big">🧭</div><div><h3>Honest limits</h3><p>What it does not do, so nothing surprises you.</p></div></header>
+    <div class="note"><b>“Smart” search is lightweight, not an AI chatbot.</b> It learns word relationships from your own files and uses a small synonym list, all on your server. It finds “budget.csv” when you search “invoice”, but it won’t answer questions or understand paragraphs the way a large AI model would.</div>
+    <div class="note"><b>Only text-like files and Word documents are searched by contents:</b> txt, md, csv, json, log, html, css, js, svg (up to 1 MB each, 24 MB total) plus .docx (up to 10 MB each). PDFs, images and videos are searchable by <i>name</i> only. Reading inside them needs separate text-recognition tooling.</div>
+    <div class="note"><b>The Word editor is deliberately simple.</b> Headings, lists, tables, links, bold, italic and underline survive. Pictures, headers, footers, columns and other fancy layout are dropped from the edited copy. The untouched original is always kept in Version history (original plus the 10 most recent versions for Word files).</div>
+    <div class="note"><b>HEIC and Paint.NET (.pdn) are shown as converted copies.</b> Downloads always return the original file. Public share pages serve the original too (a HEIC may not display in every browser, and a .pdn downloads). The .pdn reader flattens layers with eight common blend modes and was built from the file format, so a rare file may show “could not be shown”.</div>
+    <div class="note"><b>HTML hover previews run in a locked box.</b> Scripts work inside it, but it has no network, no cookies, and cannot load outside pictures, styles or CDN files. Pages up to 2 MB preview; bigger ones show “too big to preview”. Double-click or the view icon opens the real editor.</div>
+    <div class="note"><b>Other people on your server have no safety net from you.</b> They sign in with a passkey only, so if they lose every device the way back is a New link from you (their files are untouched). Deleting a person erases their files for good, and there is no per-person storage limit yet. Photo thumbnails load the real picture, so a folder of very large photos uses more data.</div>
+    <div class="note"><b>The editor handles files up to 1 MB.</b> Markdown opened in the formatted editor can tidy its own formatting; raw HTML or unusual Markdown opens as source instead. Text files keep the original plus the 50 most recent saved versions.</div>
+    <div class="note"><b>Public shared pages keep their own titles.</b> “Files · [folder]” is the title of your private app. Visitors see the title of the page they were sent.</div>
+    <div class="note"><b>Approval alerts are not instant-instant.</b> The app checks for new guest uploads every few seconds, so a pop-up can take a moment to appear. <b>Deny</b> deletes the file permanently.</div>
+    <div class="note"><b>Phones use the browser’s “Add to Home screen” for now.</b> It is the same site, opened full screen. There is no store app yet.</div>
+    <div class="note"><b>Trashing turns a file’s links off for good.</b> Restoring from Trash brings the file back but not its old links, passes or favorite star. Share it again if you want a new link.</div>
+    <div class="note"><b>Renaming a file can break links written inside your own web pages</b> (for example an <code>&lt;img src="photo.png"&gt;</code> inside an HTML file). The share link itself keeps working.</div>
+    <div class="note"><b>No built-in backup.</b> Trash and version history cover accidents, not disk failure. Keep an outside copy of your data folder.</div>
+  </section>
+
+  <footer>Everything above is in the app now, grouped by what you do. <a href="#limits">Limits</a> are listed honestly. Source: <a href="https://github.com/bac2day1/files">github.com/bac2day1/files</a>.</footer>
+</main>
+</div>
+
+<div id="lb" role="dialog" aria-label="Enlarged screenshot" aria-hidden="true"><img alt=""></div>
+<script>
+/* One entry per feature. area keys match AREAS. tags: ask = you requested it, sec = security-relevant, fast = speed-relevant. */
+var AREAS=[
+ {id:'signin',icon:'🔑',name:'Signing in',blurb:'Quick for you, hard for everyone else.'},
+ {id:'browse',icon:'🗂️',name:'Browsing your files',blurb:'The main screen: calm, big, and clear.'},
+ {id:'organize',icon:'🧩',name:'Organizing',blurb:'Rename, move, pin, and arrange without friction.'},
+ {id:'preview',icon:'👀',name:'Previewing',blurb:'See what a file is before you open it.'},
+ {id:'edit',icon:'✏️',name:'Editing & history',blurb:'Change text and Markdown right in the page, with a safety net.'},
+ {id:'transfer',icon:'📦',name:'Getting files in and out',blurb:'Uploading, downloading, and ZIPs.'},
+ {id:'safety',icon:'🛟',name:'Safety net',blurb:'Trash, undo, and older versions.'},
+ {id:'search',icon:'🔎',name:'Search',blurb:'Find by name, by words inside, or by meaning.'},
+ {id:'sharing',icon:'🔗',name:'Sharing',blurb:'Links that make sense and carry a QR code.'},
+ {id:'collect',icon:'📥',name:'Collecting from others',blurb:'Upload links, with guardrails and approval.'},
+ {id:'activity',icon:'📰',name:'Activity',blurb:'What happened, in plain language.'},
+ {id:'people',icon:'👥',name:'More than one person',blurb:'Private drives for people you invite.'},
+ {id:'app',icon:'🧰',name:'Header, Settings & phone',blurb:'The top bar, the Settings page, themes and the phone layout.'},
+ {id:'security',icon:'🛡️',name:'Security under the hood',blurb:'The protections you never have to think about.'},
+ {id:'speed',icon:'⚡',name:'Speed & efficiency',blurb:'Why it stays quick as the library grows.'}
+];
+var F=[
+/* Signing in */
+{a:'signin',t:'Auto-submit the code',tags:['ask'],one:'Type six digits and you are in.',what:'As soon as the sixth digit is entered the form submits itself. No button press. It is guarded so it can never send twice, and the first-time setup confirmation works the same way.',ux:'Backup codes contain letters, so they still use the Sign in button. That keeps the fast path fast without breaking the fallback.'},
+{a:'signin',t:'Passkeys (Face ID, Touch ID, security key)',v:12,tags:['sec'],one:'One-tap sign-in, no code to type.',what:'In Settings → Security you can add, list and remove passkeys. Once one exists, the login page leads with a big “Sign in with a passkey” button, and the authenticator code tucks away behind “Use an authenticator code instead”. A phone guide walks through adding one from your phone or via “use a phone” on a laptop.',sec:'The device must verify <i>you</i> (face, finger or PIN), not just be present. Each passkey is bound to your private address, so a look-alike site cannot use it. Adding and removing passkeys is logged.'},
+{a:'signin',t:'Wrong codes get slower, then stop',tags:['sec'],one:'Guessing is pointless.',what:'Each authenticator code works once. Three wrong codes in a row pause code sign-in (from the same device the pauses grow from 5 minutes up to a day; from anywhere they grow from a minute up to an hour). After ten wrong codes in a row, code sign-in <b>switches off</b> until you sign in with your passkey, which turns it back on. Your passkey keeps working the whole time, so someone guessing codes can never lock <i>you</i> out. Without a passkey the switch-off never happens, so you cannot lock yourself out either. Settings → Security shows the current state.',sec:'Replaying a code you just used is rejected, including the one from setup. Switch-offs and switch-ons appear in Activity. If you lose every passkey, start the server once with UNLOCK_CODES=1.'},
+/* Browsing */
+{a:'browse',t:'Folder sidebar',tags:['ask'],one:'Your folders on the left, always visible.',what:'A tree you can expand and collapse. Click to jump anywhere. It is also a drop target: drag files onto any folder in it to move them. On phones it becomes a slide-out drawer behind a folder button.',ux:'The current folder is highlighted, folder icons are warm yellow, and Home is neutral grey so the tree reads at a glance.'},
+{a:'browse',t:'Bigger icons and 44-pixel tap targets',tags:['ask'],one:'Everything is easy to hit, by mouse or thumb.',what:'Folders, files (colored by type), Trash and every action use larger icons. Rows are 60 px tall with 44 px tiles. Action buttons are 42 px, and every one has a text label for screen readers and a hover tooltip.',ux:'Frequent actions (star, quick look, share, download) sit in the row. Less frequent ones (rename, move, version history, open in tab, link &amp; QR, trash) live behind a ⋯ menu so rows stay calm. On small screens only star and ⋯ show.'},
+{a:'browse',t:'File type column and colored tiles',tags:['ask'],one:'See what each thing is at a glance.',what:'A Type column (“PDF document”, “MP4 video”, “Web page”) plus a colored tile per kind: folders amber, images pink, video blue, PDF red, data green, web orange. Unknown types get a neutral tile.'},
+{a:'browse',t:'Sortable column headers',tags:['ask'],one:'Click Name, Type, Size or Modified to sort.',what:'Click again to flip the direction. Folders always stay above files. Names sort naturally, so file2 comes before file10. Your choice is remembered next time.'},
+{a:'browse',t:'Click to select, with checkboxes',v:12,tags:['ask'],one:'Select like a desktop file manager.',what:'Click a row to select it. Ctrl/Cmd-click adds, Shift-click selects a range, the checkbox toggles one, and the header checkbox selects all. An action bar with Move, Share, Download ZIP, Star, Delete and Clear appears for the selection.',ux:'In v2 the bar’s space is reserved above the list and the bar quickly fades in and out, so the page no longer jumps when you select. Single-click selects, double-click opens, so nothing opens by accident.'},
+{a:'browse',t:'Keyboard shortcuts',v:12,tags:[],one:'Fast for people who like keys.',what:'<b>/</b> search · <b>Space</b> or <b>Enter</b> quick look · <b>F</b> favorite or unfavorite · <b>F2</b> rename · <b>Delete</b> to Trash (asks first) · <b>Ctrl+A</b> select all · <b>Esc</b> clear · <b>?</b> shows this list. They act on the selected files, or the row under your pointer. Shortcuts never fire while you are typing in a text box, and they keep working while a hover preview is showing.'},
+{a:'browse',t:'Page title shows where you are',tags:['ask'],one:'“Files · docs / reports”.',what:'The browser tab title follows your folder trail, or the section name (Trash, Settings), or your search. Handy with many tabs and in your history.'},
+{a:'browse',t:'Favorites in the sidebar',v:12,tags:['ask'],one:'Pinned items sit above your folders, always in reach.',what:'Star any file or folder (the star in its row, or press <b>F</b> on selected files). A collapsible <b>Favorites</b> panel at the top of the left sidebar lists each pinned item; click to open it, hover its name for a preview, or remove it with the ✕. Unstarring only unpins, it never deletes. Stars follow renames and moves. In v1 favorites were a strip on the Home page.'},
+{a:'app',t:'Made for phones',v:12,tags:['ask'],one:'A real phone layout, not a squeezed desktop.',what:'On phones and tablets (or any touch screen) the header is one tidy row: logo, search, and a <b>⋯ menu</b> holding Trash, Settings, Theme and Sign out. Each file is a two-line row (name, then “Type · size · date”) with a big checkbox and one <b>⋯</b> button; tapping it slides up a <b>bottom sheet</b> with every action (Quick Look, favorite, share, download, rename, move…). Tapping a row opens it, or toggles it if you are already selecting. Sorting moves into a dropdown. There is <b>no hover preview</b> on touch, and in Quick Look you <b>swipe</b> left and right. All buttons are at least 44 px and text boxes are 16 px so iPhones never zoom in.',ux:'On a narrow desktop window you still get hover previews; only real touch screens lose them.'},
+{a:'app',t:'Home-screen icon on iPhone',v:2,tags:['ask'],one:'“Add to Home Screen” now shows the Files icon, not a gray T.',what:'iPhones ignore the old vector icon and need a PNG. Files now ships a 180 px touch icon plus a small web-app manifest, so the home-screen shortcut shows the blue folder, is named “Files”, and opens full screen without browser bars.',ux:'Remove the old shortcut and add it again after the update; iOS saves the icon at the moment you add it. The home-screen app keeps its own sign-in, so you sign in once there.'},
+{a:'app',t:'Logo and title go home',v:2,tags:['ask'],one:'Click the logo (or name) to return to all files.',what:'From anywhere (Settings, Trash, a search) the logo takes you back to the Home folder.'},
+{a:'app',t:'Trash icon with a count badge',v:2,tags:['ask'],one:'Trash lives in the header.',what:'A trash icon beside Settings shows a small badge with how many items are inside, so you can see at a glance whether something is waiting.',ux:'Sign out, Settings, Theme and Trash all share one button style, so the header looks even.'},
+{a:'app',t:'Settings with sub-tabs',v:3,tags:['ask'],one:'One Settings page: Activity, Shared links, Security, People.',what:'The gear opens a page (not a pop-up) that starts on <b>Activity</b>: the recent-changes history in one tidy bar with a <b>search box</b>, a type dropdown (everything, uploads, changes, sharing, security) and a time dropdown (24 hours, 7 or 30 days). It loads <b>as you scroll</b>, newest first, grouped by day. <b>Shared links</b> lists every share and upload link, <b>Security</b> manages passkeys and shows whether backup-code sign-in is on, paused or switched off, and <b>People</b> (owner only) manages everyone else.'},
+{a:'app',t:'Automatic light and dark themes',v:23,tags:['ask'],one:'Auto is the default, and your choice is remembered.',what:'The theme button cycles <b>Auto → Light → Dark</b> and its icon changes to match. Auto follows your device, and switches whenever your device does. The choice is applied before the page paints, so there is no flash.'},
+{a:'app',t:'Confirmed sign-out and deletes',v:2,tags:['ask','sec'],one:'No accidents from a stray click or key.',what:'Sign out and every delete (button, menu or the Delete key) ask “Are you sure?” first. Deleting still goes to Trash, and the Undo toast stays.'},
+{a:'app',t:'Renamed back to “Files”',v:2,tags:['ask'],one:'Simple name, everywhere.',what:'The “TaG” branding is gone from the title, login, header, docs and README. Your saved settings (theme, sort, favorites panel) keep working because their internal names were left alone.'},
+/* Editing */
+{a:'edit',t:'Edit text and Markdown in place',v:2,tags:['ask'],one:'Open a text file and just type.',what:'Quick Look opens text, Markdown, JSON, CSV and similar files ready to edit. Markdown gets a friendly editor with a toolbar (bold, headings, lists, links); other text uses a plain editor. Save with the button or Ctrl/⌘+S. There is undo, redo and a “Saved” indicator.',ux:'Markdown that uses unusual HTML or exotic syntax opens as plain source instead, so nothing is silently rewritten.',sec:'Rendered Markdown is cleaned of scripts and unsafe links before it is shown. The editor limit is 1 MB per file.'},
+{a:'edit',t:'Word documents (.docx)',v:3,tags:['ask'],one:'Open, read, search and lightly edit Word files.',what:'Quick Look shows a Word document as a readable page, and you can edit it in the same friendly editor used for Markdown: headings, bold, italic, underline, lists, links and tables. Saving writes a real .docx back to the same name. Word text is also searchable.',ux:'The editor tells you plainly that it is a simplified editor.',sec:'The untouched original upload is always kept in Version history, so nothing is lost if the simplified copy drops something. Documents the reader cannot understand fall back to a Download button.'},
+{a:'edit',t:'PDFs',v:3,tags:['ask'],one:'Previewed, opened, searched by name, and accepted from guests.',what:'PDFs show in hover peek and open in their own tab at full size. Guests may upload them, and they are listed under Documents on the upload page.'},
+{a:'edit',t:'Conflict protection',v:2,tags:['sec'],one:'Two edits can’t silently overwrite each other.',what:'If the file changed since you opened it (another tab, a replaced upload) saving stops, tells you your edits were not saved, and lets you decide, instead of overwriting the newer version.'},
+{a:'edit',t:'Version history with side-by-side compare',v:2,tags:['ask'],one:'Every save is kept; see exactly what changed.',what:'The history window lists saved versions with time and size. Pick one to see a side-by-side comparison with the current text (added lines in green, removed in red), then restore it or download it. Text files keep the original plus the 50 most recent versions; replaced pictures and other files keep 10.',fast:'Restoring keeps the version you are leaving, so it can itself be undone.'},
+/* Organizing */
+{a:'organize',t:'Right-click menu',v:3,tags:['ask'],one:'Right-click a file, or a group of files, for every action.',what:'Right-clicking a row replaces the browser’s menu with ours. On one file it lists everything that is in the row buttons and the ⋯ menu: Quick Look, favorite, share, download, rename, move, version history, open in a new tab and trash. If several files are selected, right-click any of them and the menu switches to group actions: move, share links, download as ZIP, star, clear selection and trash. Right-clicking a file that is not selected selects it first.',ux:'It opens at the pointer and slides back inside the window if it would run off the edge. Phones keep the ⋯ bottom sheet.'},
+{a:'organize',t:'Current version chip and “time ago” dates',v:3,tags:['ask'],one:'See at a glance which files have history.',what:'A file with earlier copies shows a small <b>v3</b> style chip beside its name (the current version). Click it to open the history. The Modified column reads “5 min ago”, and hover cards say the same; hover the column for the exact date and time. Because old copies are pruned, the number can drop once the cap is reached.'},
+{a:'organize',t:'Rename',tags:['ask'],one:'Change a name in place.',what:'From the ⋯ menu or press F2. If the name is taken it tells you plainly instead of overwriting. Links, favorites and version history follow the new name.'},
+{a:'organize',t:'Move with drag and drop',tags:['ask'],one:'Drag rows onto folders, the sidebar or the breadcrumbs.',what:'Drag one row or the whole selection. Drop on a folder row, a sidebar folder, or a breadcrumb (to go up). There is also a Move picker for keyboard and touch users. Partial failures are listed, never glossed over.',ux:'A drop target lights up with a dashed outline so you know where it will land.'},
+{a:'organize',t:'Warning before exposing a file',tags:['sec'],one:'Moving into a shared folder asks first.',what:'If the destination folder is shared, you see a confirmation that says so, because moving a file there makes it visible to anyone with that link.',sec:'Without this, a drag-and-drop could silently publish something private.'},
+{a:'organize',t:'Everything follows the file',tags:[],one:'Links, stars and versions track moves and renames.',what:'Share links, upload links, favorites and version history are all updated when a file or folder is renamed or moved, so nothing is orphaned.'},
+{a:'organize',t:'New folder',tags:[],one:'A single button, current location.',what:'Creates a folder where you are, with name checks (no slashes, no hidden names).'},
+/* Previewing */
+{a:'preview',t:'Hover peek',v:12,tags:['ask'],one:'Hover a file’s icon or name for a preview card.',what:'After a short pause (about 0.4 s) over the <b>file icon or the file name</b> (not the rest of the row), a card appears: the first lines of a text file, a thumbnail for a picture, a <b>rendered page for HTML files</b>, or a summary for a folder (“3 folders · 12 files” plus a few names). Other types show a small info card. It disappears when you move away.',sec:'Pictures shown are restricted to safe raster formats (PNG, JPEG, GIF, WebP, AVIF, and converted HEIC/PDN) and sent with locked-down headers. SVG drawings are shown through an image tag with a no-scripts, no-network policy. HTML previews run in a sandbox with no network and no cookies.',fast:'Peeks are fetched on demand and remembered, so hovering the same file again is instant.'},
+{a:'preview',t:'Quick Look',v:12,tags:['ask'],one:'Press Space for a big preview, arrows to flip through.',what:'A large viewer for text, pictures, video (with controls) and folder summaries, with next and previous through the files in view and a Download button. Text and Markdown open ready to edit (see Editing). PDFs open in their own tab for a safe full-size view. Esc closes it and returns focus to where you were. Double-click or the eye icon on HTML files opens this viewer, not the hover page.'},
+{a:'preview',t:'HEIC and Paint.NET pictures',v:2,tags:['ask'],one:'Apple photos and Paint.NET files just show up.',what:'HEIC/HEIF photos (from iPhones) and Paint.NET <code>.pdn</code> files are accepted as uploads and shown in hover peek and Quick Look as pictures. They are converted on the server into a cached preview (up to 2560 px). Downloading gives you the original file untouched.',ux:'A “Converted preview” chip tells you it is a converted copy.',sec:'Files are decoded with strict size and memory limits, and a bad file shows “could not be shown” instead of crashing anything.'},
+{a:'preview',t:'Animated pictures and transparency',v:2,tags:['ask'],one:'GIF and WebP move; see-through pictures show a checkerboard on hover.',what:'Animated GIF, WebP and PNG play in the preview and carry an “Animated” chip. In Quick Look, pictures with see-through areas show the page behind them, and a dark checkerboard appears only while your pointer is over the picture, so you can see exactly which parts are transparent.'},
+{a:'preview',t:'SVG drawings',v:2,tags:['ask','sec'],one:'Logos and vector art now show as pictures.',what:'SVG files appear in the hover peek and Quick Look as real drawings (with a “Vector drawing” chip) and get the same hover checkerboard as other transparent pictures. A <b>Code</b> button in Quick Look flips to the editable source; saving refreshes the drawing, and <b>Drawing</b> flips back.',sec:'The drawing is displayed as an image with a policy that blocks scripts, outside loads and everything else, so even a booby-trapped SVG cannot do anything. Guests still cannot upload SVG.'},
+{a:'preview',t:'Video player: speed, volume, theater',v:3,tags:['ask'],one:'The controls you need are right under the video.',what:'Play, volume (with mute, reaching a full 100%) and the time sit on the left. On the right, one rounded speed control (0.5×, 1×, 1.25×, 1.5×, 2×, remembered next time), then picture-in-picture, <b>theater mode</b> (fills the browser window), download and full screen. Large play/pause icons sit in the middle of the picture. Keys: <b>K</b> play/pause, <b>J / L</b> back/forward 10 s, <b>M</b> mute, <b>T</b> theater, <b>P</b> picture-in-picture, <b>[ ]</b> change speed.',ux:'Phones get a tidy layout without theater, with speed on its own row.'},
+{a:'preview',t:'Arrow keys and Space while a video plays',v:23,tags:['ask'],one:'Right = +10 s, Left = −5 s, Up/Down = volume, Space = play/pause.',what:'While a video plays, → jumps forward 10 seconds and ← back 5 seconds instead of changing file (J and L skip 10 s either way), and ↑ / ↓ raise and lower the volume by 10% instead of scrolling the page (a small “Volume 60%” note appears in Quick Look). A YouTube-style marker fades in on the left or right of the picture with arrows and the running total, so quick repeated presses read “20 seconds”. When it is paused, the arrows flip to the next/previous file as before. Space plays and pauses the video in Quick Look, instead of closing it. Shared video pages do the same.'},
+{a:'sharing',t:'Same player on shared video pages',v:3,tags:['ask'],one:'Direct video links get the same layout and skip markers.',what:'The public video page has the speed control, download and picture-in-picture grouped on the right, volume beside play, big play/pause icons, and the same arrow-key skipping with a marker on the side that was skipped (always on, since that page has no file list). Theater is left out because the page is already full-window.'},
+/* Transfer */
+{a:'transfer',t:'Drop files anywhere to upload',tags:['ask'],one:'Drag from your desktop onto any part of the page.',what:'A soft veil appears saying where the files will land (the folder you are in). Before uploading, name clashes are checked and you choose Replace, Keep both, or Skip.'},
+{a:'transfer',t:'Upload progress tray that fades away',tags:['ask'],one:'Shows progress, then tidies itself up.',what:'Each file has its own bar and a ✕ to cancel it, and the newest uploads are listed first so you always see what just happened. When the last one finishes the tray waits three seconds, fades out, then clears. If anything failed it stays open with the reason; you can retry a file, remove it, “Clear finished”, or Close the whole tray. Long file names are cut with “…” so the tray never scrolls sideways.',ux:'Reduced-motion users get the fade without sliding.'},
+{a:'transfer',t:'Big files, resumable',tags:[],one:'Pieces of 8 MB, so a flaky connection does not start over.',what:'Uploads go up in chunks, which also fits through Cloudflare’s per-request limit. Up to 20 GB per file for you and 2 GB per guest.',fast:'Space is checked before the upload starts so a full disk fails early and clearly.'},
+{a:'transfer',t:'Download any file',tags:['ask'],one:'A download button in every row.',what:'One click saves the original file with its real name. Search results and Quick Look have it too.'},
+{a:'transfer',t:'Download folders and selections as ZIP',tags:[],one:'One file from many.',what:'Download a whole folder, or select several things and press Download ZIP. It streams as it builds, so even big folders start instantly and never fill memory.',sec:'ZIPs are size-capped, refuse links and hidden files, and never include anything outside the chosen folders.',fast:'Files that are already compressed (video, images, zip) are stored as-is instead of being squeezed again.'},
+/* Safety */
+{a:'safety',t:'Trash instead of permanent delete',v:12,tags:['ask'],one:'Delete is never final.',what:'Everything you delete goes to Trash, reached from the trash icon in the header (with a count badge). Each item shows where it came from, when, its size and how many days it has left. Put it back, delete it forever (asks first), or Empty trash.',ux:'Restoring never overwrites: if the original name is taken you get “name (restored)”. A trashed item’s share links are switched off for good, even if you restore it.'},
+{a:'safety',t:'Undo after delete',tags:[],one:'A friendly “Undo” toast.',what:'Deleting shows a message with an Undo button for several seconds. Press it and the files return exactly where they were.'},
+{a:'safety',t:'Auto-pruning Trash',tags:['ask'],one:'Old trash clears itself.',what:'A “Keep for” switch at the top of the Trash page lets you choose 7, 30 or 90 days, or keep forever. The default is 30. A tidy-up runs about once an hour and only touches items past their deadline.',sec:'Pruning only ever removes things inside the Trash folder.'},
+{a:'safety',t:'Version history',v:12,tags:[],one:'Replace or edit a file and the old one is kept.',what:'When an upload replaces a file, or you save an edit, the previous version is kept: the original plus the 50 most recent for text files and 10 for everything else. The ⋯ menu shows the list; download, restore or delete any version. Restoring itself keeps the version you are leaving.',fast:'Older versions are hard-linked where the disk allows, so they cost almost no extra space until the file actually changes.'},
+/* Search */
+{a:'search',t:'Names and contents together',v:23,tags:['ask'],one:'Search finds the file and the words inside it.',what:'Press / and type. Results show a highlighted snippet of the matching passage, the folder it is in, and a label for why it matched (“Name”, “Found inside”, “Similar meaning”). Text files and Word documents are read for their contents.'},
+{a:'search',t:'Full options and a bigger preview on each result',v:3,tags:['ask'],one:'Act on a file without leaving the results.',what:'Each result has the same ⋯ menu as the file list (Quick Look, favorite, share, download, rename, move, history, trash) plus <b>Go to folder</b>. Rest the pointer on the result, anywhere except the action buttons, and a larger preview opens at the first match with every hit highlighted.'},
+{a:'search',t:'Always smart',v:3,tags:['ask'],one:'No mode to pick.',what:'Search blends word matches with similar-meaning matches, so “invoice” can surface a file full of costs, and strong exact matches still come first. The only choice left is the <b>Everywhere / This folder</b> switch, which sits at the left of the filter row.'},
+{a:'search',t:'Type filters and “only this folder”',v:12,tags:[],one:'Two labeled rows: SHOW and WHERE.',what:'Under the search box, <b>SHOW</b> has chips for Documents, Pictures, Videos, PDFs and Folders, and <b>WHERE</b> switches between <b>Everywhere</b> and <b>Only in “&lt;folder&gt;”</b>. The folder option needs you to be inside a folder (at Home it is greyed with a hint). Open the folder first, then search.'},
+{a:'search',t:'Honest coverage line',tags:[],one:'It tells you what was searched.',what:'A footer says how many files are indexed and how many are readable as text, and when it is still working. See Honest limits for what is not read.',fast:'The index updates incrementally when files are added, renamed, moved or deleted, and large or oversized files are skipped rather than slowing things.'},
+{a:'search',t:'Private to this server',tags:['sec'],one:'Nothing is sent anywhere.',what:'Indexing and the similar-meaning model run on your server. No third-party service sees your files. Search is for you only; shared links can never search your library.'},
+/* Sharing */
+{a:'sharing',t:'One secure address per folder',tags:['ask','sec'],one:'Every file in a folder shares the same link base.',what:'When you share, you choose <b>“Just this file”</b> (its own private link) or <b>“Use the folder’s link”</b>. With the folder link, two files from one folder get addresses that differ only in the file name, so pages can link to each other with ordinary relative links like <code>./photo.png</code>. Preview from the app uses a reusable folder link that quietly renews while in use.',ux:'You asked for “Let me choose each time”, so the Share window always asks, with a plain-language sentence under each option about who can see what.',sec:'A folder link opens that folder and below only. A file-only link opens just that file. The wording makes the difference clear before you create it.'},
+{a:'sharing',t:'One Share panel with QR',v:12,tags:['ask'],one:'Link, QR and options together.',what:'One Share window shows the link with Copy, the QR code (PNG and SVG downloads for printing), the lifetime, a note and, for video, a start time. You can also share several selected items at once; the link then lists only the items you picked.',sec:'The QR service only encodes links that belong to this site, so it cannot be used to make codes for arbitrary addresses.'},
+{a:'sharing',t:'Link duration and notes',tags:[],one:'Expire links and remember why you made them.',what:'Choose never, 1 hour, 1 day, 7 days or 30 days, and add a note to yourself (“Sent to Sam”). The note is only visible to you.'},
+{a:'sharing',t:'Video links with a start time',tags:[],one:'Send someone straight to the good part.',what:'For MP4/WebM shares you can set a start time (type 1:30 or 90s). The link opens the player at that moment. The player has play, scrub, volume, fullscreen and keyboard controls.'},
+{a:'sharing',t:'Shared links page',v:3,tags:[],one:'See and remove every link (Settings → Shared links).',what:'Every share and upload link in one list with file-type icons, expiry, notes and badges, plus Link and QR buttons, and a trash icon that removes a link after you confirm.'},
+{a:'sharing',t:'Open in a new tab',tags:[],one:'See the page as a visitor would.',what:'The ⋯ menu opens the public view in a new tab using the folder’s reusable link, so previews never pile up temporary links.'},
+/* Collect */
+{a:'collect',t:'Upload links',tags:['ask'],one:'Let someone send you files without an account.',what:'From any folder, create an upload link that closes by itself (15 minutes to 7 days). Visitors can only add files. They cannot see, change or delete anything.'},
+{a:'collect',t:'Choose which file types are accepted',tags:['ask','sec'],one:'Limit a link to certain kinds of file.',what:'When creating an upload link, tick type groups (Pictures, Videos, PDFs, Text &amp; data). Anything else is refused with a clear message, both in the browser and on the server.',sec:'Even with no limit chosen, web pages, scripts, styles, SVG and icon files are never accepted from guests.'},
+{a:'collect',t:'A welcome message',tags:[],one:'Tell guests what you want.',what:'Add a short message that appears on the upload page (“Please send photos from Saturday”).'},
+{a:'collect',t:'Approve before it lands',v:23,tags:['sec','ask'],one:'Optional review step, with instant alerts.',what:'Turn on approval and guest files wait in a private holding area. The moment something arrives a pop-up appears with <b>Approve</b> and <b>Deny</b>, and a <b>mail icon with a badge</b> in the header counts what is waiting. Open it to approve or deny one file or all of them. Approved files move into the folder. Denied ones are deleted for good, and the activity feed records what you decided.',sec:'Held files are not reachable by any link and are not searchable until you approve them.',ux:'New uploads are noticed within a few seconds, since the app checks quietly in the background.'},
+{a:'collect',t:'A clearer list of accepted file types',v:3,tags:['ask'],one:'The upload page groups types so they are easy to scan.',what:'People opening your upload link see the accepted types grouped by kind (Documents including PDF and Word, Data, Pictures, Video, and Web and code) with plain-language labels instead of one long run of extensions.'},
+{a:'collect',t:'A phone-friendly upload page',tags:[],one:'Made to be opened from a QR code.',what:'Large buttons, clear accepted-types text, per-file progress and a friendly done message. Pair it with the link’s QR code for in-person collection.'},
+/* Activity */
+{a:'activity',t:'Recent changes feed',v:3,tags:[],one:'A plain-language history.',what:'Uploads, guest uploads, deletes, restores, replacements, renames, moves, new links, approvals, passkey changes, backup-code sign-in being switched off or on, and people being added, switched off or removed, each with a round icon, a friendly sentence and a relative time (“3 min ago”) that shows the exact time on hover. You can search it, filter it by type, pick a time range, and it keeps loading older entries as you scroll (the newest 2,000 are kept). On a phone the time stays visible and the controls simply wrap.'},
+{a:'activity',t:'Waiting-for-approval badge',v:23,tags:[],one:'You will not miss a guest upload.',what:'A mail icon in the header shows a badge with how many files are waiting. The app checks every few seconds, so a new upload shows up almost immediately. Once you decide, the decision appears in the activity feed.'},
+/* People */
+{a:'people',t:'Add someone with an invite link and QR code',v:3,tags:['ask'],one:'The same Copy field and QR code as a share.',what:'Settings → People → type a name → Add and get link. A window shows the one-time sign-up link with a Copy button and a QR code (PNG or SVG download), the same panel used for sharing. The invite works once and expires after 7 days. The person opens it, creates a passkey, and lands in their own drive.',sec:'Invites are stored hashed, used once and expire, and a QR code is only made for this site’s own links.'},
+{a:'people',t:'A private drive for each person',v:3,tags:['ask'],one:'Same features, walled off from everyone else.',what:'Everyone gets their own files, trash, versions, shared links, upload links, favorites, search and activity, with everything you can do. The Security tab for them leaves out the authenticator and backup-code parts. A copy of this guide (without the screenshots) is waiting in their home folder as “Files walkthrough.html” when they first sign in; they can keep or delete it.',sec:'Every request is pinned to the signed-in person on the server, so one person’s request can never reach another’s files, even when requests overlap. You, the owner, cannot browse their files, links or history either.'},
+{a:'people',t:'Remove a passkey without losing safety',v:3,tags:['ask','sec'],one:'For a lost or stolen device.',what:'Open <b>Passkeys</b> on a person to see each one by name, when it was added and when it was last used. Remove one after a confirm. That person is signed out everywhere at once. If it was their last passkey they are locked out until you send a <b>New link</b>.',sec:'You can only take passkeys away, never add one for someone, so removing can only lock people out, never let anyone in. You never see the keys themselves. Removals appear in Activity.'},
+{a:'people',t:'Re-invite, switch off, delete',v:3,tags:['ask'],one:'Confirmed admin controls.',what:'<b>Re-invite</b> makes a fresh link; their old passkeys stop only after the new one is set up. <b>Switch off</b> signs them out and stops their share links without deleting anything, and <b>Switch on</b> restores it. <b>Delete</b> erases their drive for good, and you must type their name to confirm.'},
+/* Files */
+{a:'browse',t:'Square thumbnails for photos and videos',v:3,tags:['ask'],one:'See what a file is from the list.',what:'In the file list, photos and videos show a small square picture (cropped to fit) in the same space the file icon used. Videos show their first frame with a tiny play badge. Pictures load as you scroll, and the usual icon shows until then or if the picture cannot load.',fast:'Thumbnails are cached by the browser for a day and only load when scrolled into view.'},
+{a:'edit',t:'Word wrap and line numbers',v:3,tags:['ask'],one:'Wrap long lines, keep the numbers right.',what:'The text editor has a Wrap button in its toolbar. With it on, long lines fold to fit the window and each line number sits beside the first row of its line, with no number for the folded rows. Your choice is remembered.'},
+/* Security */
+{a:'security',t:'Two separate addresses',tags:['sec'],one:'Visitors never touch your login.',what:'The private app and the public shared pages live on different hostnames. The shared side has no cookies and no knowledge of your session.'},
+{a:'security',t:'Hardened file serving',tags:['sec'],one:'Shared files cannot run code in your context.',what:'Public files are served with locked-down security headers, no content sniffing and sandboxing. Uploaded web pages shown to visitors cannot reach back into the app.'},
+{a:'security',t:'Path safety everywhere',tags:['sec'],one:'No escaping the folder.',what:'Every path from every feature (move, rename, ZIP, search, trash, versions, QR) is validated: no <code>../</code>, no shortcuts or symlinks, no hidden or system files.'},
+{a:'security',t:'Unguessable links',tags:['sec'],one:'256-bit random codes.',what:'Link codes are long random strings, expire on schedule, and can be turned off in one click.'},
+{a:'security',t:'Limits that protect the disk',tags:['sec'],one:'Caps on everything that grows.',what:'Per-file, per-folder, ZIP and minimum-free-space limits. Version count is capped (original + 50 recent for text, 10 otherwise). Search skips giant files. Trash is capped by its retention window.'},
+{a:'security',t:'Read-only, minimal container',tags:['sec'],one:'Even if something goes wrong, there is little to reach.',what:'The Docker setup runs read-only with extra privileges removed and only this app inside.'},
+{a:'security',t:'Tests guard all of it',tags:[],one:'103 automated checks.',what:'Server and interface logic are covered by tests, including path traps, token reuse per folder, trash restore, approvals, passkey rules, Word editing, search and ZIP limits, themes and the upload tray.'},
+/* Speed */
+{a:'speed',t:'Streaming everywhere',tags:['fast'],one:'Big things never load fully into memory.',what:'Uploads, downloads, video and ZIPs stream. A 10 GB file costs the server almost the same as a 10 KB one.'},
+{a:'speed',t:'Incremental search index',tags:['fast'],one:'Only changed files are re-read.',what:'The index remembers each file’s size and time, so a re-scan skips what has not changed. It runs in the background and never blocks uploads or video.'},
+{a:'speed',t:'Hard-linked versions and cheap trash',tags:['fast'],one:'Safety without doubling the disk.',what:'Deleting moves files rather than copying them, and old versions share disk blocks where possible.'},
+{a:'speed',t:'Smart ZIP and peek caching',tags:['fast'],one:'Do less work.',what:'Already-compressed files are stored, not recompressed. Peeks and folder lists are fetched on demand and reused.'},
+{a:'speed',t:'Small, tidy front end',tags:['fast'],one:'The heavy parts load only when needed.',what:'The text and Word editor loads only when you open a document, so browsing stays light.'}
+];
+
+var $=function(s,r){return (r||document).querySelector(s)};
+var filter='all',query='';
+function esc(s){return s.replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function tagHtml(k){var m={ask:['ask','You asked'],sec:['sec','Security'],fast:['fast','Speed']};return m[k]?'<span class="tag '+m[k][0]+'">'+m[k][1]+'</span>':'<span></span>'}
+function verHtml(f){var v=f.v||1;return v===3?'<span class="tag v3">v3</span>':v===23?'<span class="tag v23">v2→v3</span>':v===2?'<span class="tag v2">v2</span>':v===12?'<span class="tag v12">v1→v2</span>':'<span class="tag v1">v1</span>'}
+function tagSlots(f){var has=function(k){return f.tags.indexOf(k)>-1};return ['ask','sec','fast'].map(function(k){return has(k)?tagHtml(k):'<span></span>'}).join('')+verHtml(f)}
+function id(f,i){return f.a+'-'+i}
+
+function render(){
+  var host=$('#areas');host.innerHTML='';var shown=0;
+  var navHtml='';
+  AREAS.forEach(function(ar){
+    var items=F.map(function(f,i){return {f:f,i:i}}).filter(function(x){return x.f.a===ar.id});
+    var vis=items.filter(function(x){
+      var f=x.f;
+      if(filter==='v2'){if(!(f.v===2||f.v===12))return false}
+      else if(filter==='v3'){if(!(f.v===3||f.v===23))return false}
+      else if(filter!=='all'){var hit=f.tags.indexOf(filter)>-1||(filter==='fast'&&!!f.fast)||(filter==='sec'&&!!f.sec);if(!hit)return false}
+      if(query){var hay=(f.t+' '+f.one+' '+f.what+' '+(f.ux||'')+' '+(f.sec||'')+' '+(f.fast||'')).toLowerCase();if(hay.indexOf(query)<0)return false}
+      return true});
+    navHtml+='<a href="#'+ar.id+'" data-a="'+ar.id+'"><span>'+ar.icon+'</span>'+ar.name+'<span class="count">'+vis.length+'</span></a>';
+    if(!vis.length)return;
+    shown+=vis.length;
+    var sec=document.createElement('section');sec.className='area';sec.id=ar.id;
+    sec.innerHTML='<header><div class="badge-big">'+ar.icon+'</div><div><h3>'+ar.name+'</h3><p>'+ar.blurb+'</p></div></header><div class="cards"></div>';
+    var cards=$('.cards',sec);
+    vis.forEach(function(x){
+      var f=x.f,key=id(f,x.i),card=document.createElement('div');card.className='card';card.id=key;
+      var dl='<dt>What it does</dt><dd>'+f.what+'</dd>';
+      if(f.ux)dl+='<dt>Design choice</dt><dd>'+f.ux+'</dd>';
+      if(f.sec)dl+='<dt>Security</dt><dd>'+f.sec+'</dd>';
+      if(f.fast)dl+='<dt>Speed</dt><dd>'+f.fast+'</dd>';
+      card.innerHTML='<button class="head" aria-expanded="false"><div class="ttl"><h4>'+f.t+'</h4><div class="one">'+f.one+'</div></div><span class="tags">'+tagSlots(f)+'</span><span class="chev" aria-hidden="true">›</span></button><div class="body"><dl>'+dl+'</dl></div>';
+      cards.appendChild(card);
+    });
+    host.appendChild(sec);
+  });
+  $('#navLinks').innerHTML='<a href="#tour"><span>🎬</span>Guided tour</a><a href="#run"><span>🚀</span>Run it yourself</a><a href="#explorer"><span>🗺️</span>All features</a>'+navHtml+'<a href="#limits"><span>🧭</span>Honest limits</a>';
+  $('#empty').style.display=shown?'none':'block';
+  wire();spy();
+}
+
+function wire(){
+  document.querySelectorAll('.card .head').forEach(function(b){b.onclick=function(){var c=b.parentElement;var o=c.classList.toggle('open');b.setAttribute('aria-expanded',o)}});
+}
+function spy(){
+  var links=document.querySelectorAll('nav.side a[data-a]');
+  var obs=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){links.forEach(function(l){l.classList.toggle('on',l.dataset.a===e.target.id)})}})},{rootMargin:'-20% 0px -70% 0px'});
+  document.querySelectorAll('section.area').forEach(function(s){obs.observe(s)});
+}
+
+/* open the folded "recreate" box when its link is used */
+(function(){
+  var open=function(){if(location.hash==='#recreate'||location.hash==='#run'){var d=document.getElementById('recreate');if(d)d.open=true}};
+  window.addEventListener('hashchange',open);open();
+})();
+
+/* screenshot lightbox */
+(function(){
+  var lb=$('#lb'),im=$('img',lb);
+  var close=function(){lb.classList.remove('on');lb.setAttribute('aria-hidden','true')};
+  document.addEventListener('click',function(e){var s=e.target.closest&&e.target.closest('img.shot');if(s){im.src=s.src;im.alt=s.alt;lb.classList.add('on');lb.setAttribute('aria-hidden','false');return}if(lb.classList.contains('on'))close()});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')close()});
+})();
+
+/* controls */
+$('#q').addEventListener('input',function(e){query=e.target.value.trim().toLowerCase();render()});
+document.querySelectorAll('.chip[data-f]').forEach(function(c){c.onclick=function(){filter=c.dataset.f;document.querySelectorAll('.chip[data-f]').forEach(function(x){x.classList.toggle('on',x===c)});render()}});
+var allOpen=false;$('#toggleAll').onclick=function(){allOpen=!allOpen;this.textContent=allOpen?'Close all':'Open all';document.querySelectorAll('.card').forEach(function(c){c.classList.toggle('open',allOpen);c.querySelector('.head').setAttribute('aria-expanded',allOpen)})};
+$('#stats').innerHTML=[[F.length,'features'],[9,'tour stops'],[F.filter(function(f){return f.tags.indexOf('ask')>-1}).length,'from your wish list'],[F.filter(function(f){return f.sec||f.tags.indexOf('sec')>-1}).length,'security protections'],[103,'automated checks']].map(function(s){return '<div class="stat"><b>'+s[0]+'</b><span>'+s[1]+'</span></div>'}).join('');
+render();
+var cr=$('#copyRecipe');if(cr)cr.onclick=function(){var t=$('#recipe').innerText;var done=function(){cr.textContent='Copied ✓';setTimeout(function(){cr.textContent='Copy all instructions'},2000)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){cr.textContent='Select the text and copy it by hand'})}else{cr.textContent='Select the text and copy it by hand'}};
+</script>
+<button id="toTop" type="button" aria-label="Back to top" title="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+<script>
+(function(){var b=document.getElementById('toTop');
+var upd=function(){b.classList.toggle('on',window.scrollY>500)};
+window.addEventListener('scroll',upd,{passive:true});upd();
+b.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smooth'});b.blur()});
+})();
+</script>
+<noscript><p style="padding:24px">This guide needs JavaScript to show the feature cards.</p></noscript>
+</body>
+</html>

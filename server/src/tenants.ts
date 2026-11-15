@@ -106,10 +106,20 @@ export class Tenants {
     return id === this.owner.id ? this.owner : this.members.get(id);
   }
 
+  /** New people start with a copy of the guide in their home folder; it is theirs to keep or delete. */
+  private async welcome(tenant: Tenant) {
+    try {
+      await fs.promises.copyFile(path.join(this.base.assetsDir, 'walkthrough.html'), path.join(tenant.config.filesDir, 'Files walkthrough.html'), fs.constants.COPYFILE_EXCL);
+    } catch {
+      // A missing guide must never stop someone being added.
+    }
+  }
+
   async create(name: string): Promise<Tenant> {
     const user: UserRecord = { id: crypto.randomBytes(6).toString('hex'), name, role: 'member', createdAt: Date.now() };
     const tenant = this.open(user);
     this.members.set(user.id, tenant);
+    await this.welcome(tenant);
     this.owner.store.data.users.push(user);
     await this.owner.store.save();
     return tenant;

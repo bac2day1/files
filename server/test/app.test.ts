@@ -841,7 +841,8 @@ describe('more than one person', () => {
     expect((await admin('GET', `/api/invite/${token}`, undefined, { cookie: '' })).statusCode).toBe(404);
 
     expect((await as(sam, 'GET', '/api/session')).json().user).toMatchObject({ name: 'Sam', role: 'member' });
-    expect((await as(sam, 'GET', '/api/files')).json().entries).toEqual([]);
+    // Every new person starts with a copy of the guide; the owner's folder is untouched.
+    expect((await as(sam, 'GET', '/api/files')).json().entries.map((e: { name: string }) => e.name)).toEqual(['Files walkthrough.html']);
     await as(sam, 'POST', '/api/folders', { path: '', name: 'Photos' });
     const opts = { host: ADMIN, origin: `https://${ADMIN}`, cookie: sam, 'content-type': 'application/octet-stream' };
     const init = (await as(sam, 'POST', '/api/uploads', { dir: 'Photos', name: 'sam.txt', size: 3 })).json();
@@ -850,7 +851,8 @@ describe('more than one person', () => {
 
     expect((await admin('GET', '/api/files')).json().entries.map((e: { name: string }) => e.name)).toEqual(['mine.txt']);
     expect((await as(sam, 'GET', '/api/files?path=Photos')).json().entries.map((e: { name: string }) => e.name)).toEqual(['sam.txt']);
-    expect((await as(sam, 'GET', '/api/search?q=owner')).json().hits).toEqual([]);
+    const found = (await as(sam, 'GET', '/api/search?q=mine')).json().hits as { path: string }[];
+    expect(found.map((h) => h.path)).not.toContain('mine.txt');
     expect((await as(sam, 'GET', '/api/users')).statusCode).toBe(403);
     expect((await as(sam, 'POST', '/api/users', { name: 'Eve' })).statusCode).toBe(403);
 
@@ -891,7 +893,7 @@ describe('more than one person', () => {
         return { even: i % 2 === 0, names: entries.map((e) => e.name) };
       }),
     );
-    for (const r of names) expect(r.names).toEqual(r.even ? ['owner-only.txt'] : ['sam-only.txt']);
+    for (const r of names) expect(r.names).toEqual(r.even ? ['owner-only.txt'] : ['Files walkthrough.html', 'sam-only.txt']);
   });
 
   it('lets people sign back in, and the owner disable, re-invite and remove them', async () => {
