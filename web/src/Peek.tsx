@@ -5,6 +5,7 @@ import { extOf, isRasterName, isSvgName, isVideoName, typeOf } from './fileTypes
 import { HistoryModal } from './HistoryModal';
 import { FileTile, I } from './Icons';
 import { Modal } from './Modals';
+import { StatsModal } from './StatsView';
 import { TextDoc, type TextDocApi } from './TextDoc';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -249,6 +250,7 @@ export function QuickLook({
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [savingLeave, setSavingLeave] = useState(false);
   const [history, setHistory] = useState(false);
+  const [stats, setStats] = useState(false);
   const [theater, setTheater] = useState(false);
   const toggleTheater = useCallback(() => setTheater((t) => !t), []);
   const theaterRef = useRef(false);
@@ -361,6 +363,9 @@ export function QuickLook({
                     <I.eye size={18} /> <span className="lbl">{code ? 'Drawing' : 'Code'}</span>
                   </button>
                 )}
+                <button className="ghost icon-text" aria-label="Stats: who opened this through share links" title="Who opened this through share links" onClick={() => setStats(true)}>
+                  <I.chart size={18} /> <span className="lbl">Stats</span>
+                </button>
                 {!watching && (
                   <button className="ghost icon-text" aria-label="Download" onClick={() => onDownload(item)}>
                     <I.download size={18} /> <span className="lbl">Download</span>
@@ -493,6 +498,7 @@ export function QuickLook({
           }}
         />
       )}
+      {stats && <StatsModal scope={{ kind: 'path', path: item.path, dir: false }} title={item.name} onClose={() => setStats(false)} />}
     </div>
   );
 }

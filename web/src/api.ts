@@ -27,6 +27,8 @@ export interface Entry {
   favorite?: boolean;
   /** Number of the current version, present only when earlier copies are kept. */
   versions?: number;
+  /** Times this was opened or downloaded through share links (folders add up what is inside them). */
+  opens?: number;
 }
 
 export interface FavoriteEntry {
@@ -56,6 +58,7 @@ export interface ShareLink {
   expiresAt: number | null;
   expired: boolean;
   url: string;
+  stats: LinkStats;
 }
 
 export interface PassLink {
@@ -69,6 +72,50 @@ export interface PassLink {
   expiresAt: number;
   expired: boolean;
   url: string;
+  stats: LinkStats;
+}
+
+export interface LinkStats {
+  views: number;
+  visitors: number;
+  uploads: number;
+  /** Views and downloads in each of the last 14 days, oldest first. */
+  spark: number[];
+}
+
+export interface StatsTotals {
+  visitors: number;
+  visits: number;
+  views: number;
+  downloads: number;
+  plays: number;
+  uploads: number;
+  watched: number | null;
+}
+
+export interface StatsRow {
+  key: string;
+  count: number;
+}
+
+export interface StatsReport {
+  range: '24h' | '7d' | '30d' | '90d';
+  start: number;
+  end: number;
+  step: number;
+  totals: StatsTotals;
+  previous: StatsTotals | null;
+  series: ({ t: number } & Omit<StatsTotals, 'watched'>)[];
+  here: number;
+  lifetime: { views: number; downloads: number; plays: number; uploads: number; since: number | null };
+  links?: { id: string; name: string; kind: 'share' | 'selection' | 'request' | 'removed'; views: number; uploads: number; visitors: number }[];
+  items?: { path: string; name: string; dir: boolean; views: number; downloads: number; plays: number; visitors: number }[];
+  devices: StatsRow[];
+  browsers: StatsRow[];
+  sources: StatsRow[];
+  countries: StatsRow[];
+  /** Whether the country lookup file is in place. */
+  geo: boolean;
 }
 
 export interface Peek {

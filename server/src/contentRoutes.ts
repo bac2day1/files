@@ -6,10 +6,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { FailureLimiter, clientIp } from './auth.js';
 import type { Config } from './config.js';
 import type { Pass, PassUpload, Share, Store } from './db.js';
+import type { Geo } from './geo.js';
 import { HttpError, allowedExtensions, cleanName, joinRel, mimeFor, resolveSafe } from './paths.js';
 import { listingPage, messagePage, playerPage, setAssetVersion, uploadPage, type ListEntry } from './pages.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
+import { isBot, isNavigation, isPrivateIp, visitorFrom, type Visitor } from './stats.js';
 import { runAs, type Tenants } from './tenants.js';
 import { planZip, sendZip } from './zip.js';
 import { CHUNK_BODY_LIMIT, type UploadManager } from './uploads.js';
@@ -41,9 +43,9 @@ function sendPage(reply: FastifyReply, status: number, html: string) {
 
 export function registerContentRoutes(
   app: FastifyInstance,
-  deps: { config: Config; store: Store; uploads: UploadManager; search: SearchIndex; tenants: Tenants },
+  deps: { config: Config; store: Store; uploads: UploadManager; search: SearchIndex; tenants: Tenants; geo: Geo },
 ) {
-  const { config, store, uploads, search, tenants } = deps;
+  const { config, store, uploads, search, tenants, geo } = deps;
   const root = () => config.filesDir;
   const badTokens = new FailureLimiter(40, 60 * 1000);
 
@@ -64,9 +66,9 @@ export function registerContentRoutes(
     runAs(req.tenant, done);
   });
   app.addHook('preValidation', (req, _reply, done) => runAs(req.tenant ?? tenants.owner, done));
-  // A visitor's upload or delete shows up in the owner's open tabs.
+  // A visitor's upload or delete shows up in the owner's open tabs. Stats reports from video pages (POST /s/…) are not changes.
   app.addHook('onResponse', async (req, reply) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400 && req.headers['content-type'] !== 'application/octet-stream') req.tenant?.live.ping();
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !(req.method === 'POST' && req.url.startsWith('/s/')) && reply.statusCode < 400 && req.headers['content-type'] !== 'application/octet-stream') req.tenant?.live.ping();
   });
   app.addHook('onRequest', async (req, reply) => {
     if (req.headers.host?.toLowerCase() !== config.contentHost) {
@@ -74,11 +76,27 @@ export function registerContentRoutes(
       return reply.code(404).send();
     }
     stampAssets();
-    // Visitors never get cookies on this host, so nothing here can touch the admin session.
+    // The only cookie here is an anonymous visitor id for link stats. It belongs to this host alone, so it can never reach the admin session.
     if (badTokens.blocked(clientIp(req))) {
       return sendPage(reply, 429, messagePage('Slow down', 'Too many bad links from your address. Try again in a minute.'));
     }
   });
+
+  // ---- Link stats ----
+  function countryOf(req: FastifyRequest): string | undefined {
+    const cf = req.headers['cf-ipcountry'];
+    if (typeof cf === 'string' && /^[A-Z]{2}$/.test(cf) && cf !== 'XX' && cf !== 'T1') return cf;
+    const ip = clientIp(req);
+    return isPrivateIp(ip) ? 'LAN' : geo.country(ip);
+  }
+  const visitor = (req: FastifyRequest, reply: FastifyReply): Visitor =>
+    visitorFrom(req, reply, { secure: config.contentOrigin.startsWith('https:'), host: config.contentHost, country: countryOf(req) });
+
+  /** Counts a person opening a page or downloading through a link. Quick previews from the admin app are not visits. */
+  function count(req: FastifyRequest, reply: FastifyReply, link: { id: string; label: string }, p: string | null, opts: { download?: boolean; folder?: boolean } = {}) {
+    if (link.label === '__preview' || !isNavigation(req, opts.download === true) || isBot(String(req.headers['user-agent'] ?? ''))) return;
+    (req.tenant ?? tenants.owner).stats.record({ t: Date.now(), k: opts.download ? 'dl' : 'view', l: link.id, p, ...(opts.folder ? { f: 1 as const } : {}), ...visitor(req, reply) });
+  }
 
   app.get<{ Params: { file: string } }>('/_assets/:file', async (req, reply) => {
     const mime = ASSETS.get(req.params.file);
@@ -121,7 +139,7 @@ export function registerContentRoutes(
     if (shareRoot.stat.isFile()) {
       if (rest === '') return reply.redirect(`${urlPath.replace(/\/?$/, '/')}${encodeURIComponent(shareName)}${suffix}`, 302);
       if (rest !== shareName) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
-      return serveFile(req, reply, shareRoot.abs, shareRoot.stat, shareName);
+      return serveFile(req, reply, shareRoot.abs, shareRoot.stat, shareName, { link: share, p: share.path });
     }
 
     const target = await resolveSafe(root, joinRel(share.path, rest)).catch(() => null);
@@ -134,11 +152,13 @@ export function registerContentRoutes(
       if (first !== undefined && !picked.includes(first)) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
     }
     const atTop = target.segments.length === shareRoot.segments.length;
+    const here = target.segments.join('/');
 
     if (target.stat.isDirectory()) {
       if (!urlPath.endsWith('/')) return reply.redirect(`${urlPath}/${suffix}`, 302);
       if (req.query.zip !== undefined) {
         baseHeaders(reply);
+        count(req, reply, share, picked && atTop ? null : here, { download: true });
         if (picked && atTop) {
           const items = [];
           for (const n of picked) {
@@ -154,7 +174,7 @@ export function registerContentRoutes(
       if (req.query.list === undefined && !(picked && atTop)) {
         const indexAbs = path.join(target.abs, 'index.html');
         const indexStat = await fs.promises.lstat(indexAbs).catch(() => null);
-        if (indexStat?.isFile()) return serveFile(req, reply, indexAbs, indexStat, 'index.html');
+        if (indexStat?.isFile()) return serveFile(req, reply, indexAbs, indexStat, 'index.html', { link: share, p: here, folder: true });
       }
       const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
       const entries: ListEntry[] = [];
@@ -170,10 +190,11 @@ export function registerContentRoutes(
       const topName = picked ? share.label || 'Selected files' : shareName;
       const crumbs = [{ name: topName, href: base }];
       inner.forEach((seg, i) => crumbs.push({ name: seg, href: base + inner.slice(0, i + 1).map(encodeURIComponent).join('/') + '/' }));
+      count(req, reply, share, picked && atTop ? null : here, { folder: true });
       return sendPage(reply, 200, listingPage(share.label && share.label !== '__preview' ? share.label : picked ? 'Selected files' : shareName, crumbs, entries, '?zip=1'));
     }
 
-    return serveFile(req, reply, target.abs, target.stat, target.segments.at(-1)!);
+    return serveFile(req, reply, target.abs, target.stat, target.segments.at(-1)!, { link: share, p: here });
   }
 
   function serveFile(
@@ -182,10 +203,12 @@ export function registerContentRoutes(
     abs: string,
     stat: fs.Stats,
     name: string,
+    seen: { link: Share; p: string; folder?: boolean },
   ) {
     baseHeaders(reply);
     const mime = mimeFor(name);
     const download = req.query.download !== undefined;
+    count(req, reply, seen.link, seen.p, { download: download || !mime, folder: seen.folder });
     if (!mime) {
       return sendFile(req, reply, abs, stat, { mime: 'application/octet-stream', download: true, fileName: name });
     }
@@ -202,6 +225,38 @@ export function registerContentRoutes(
   app.get('/s/:token', async (req, reply) => reply.redirect(`${req.url.split('?')[0]}/`, 302));
   app.get('/s/:token/', handleShare);
   app.get('/s/:token/*', handleShare);
+
+  /** Where a path inside a link points in the drive, or null when it is not a file the link reaches. */
+  async function locate(share: Share, rest: string): Promise<string | null> {
+    const top = await resolveSafe(root, share.path).catch(() => null);
+    if (!top?.stat) return null;
+    if (top.stat.isFile()) return rest === top.segments.at(-1) ? share.path : null;
+    const first = rest.split('/').filter(Boolean)[0];
+    if (share.names && (first === undefined || !share.names.includes(first))) return null;
+    const t = await resolveSafe(root, joinRel(share.path, rest)).catch(() => null);
+    return t?.stat?.isFile() ? t.segments.join('/') : null;
+  }
+
+  // The video page reports a play, then how much was watched. Anything that is not a file inside a working link is ignored.
+  app.post<{ Params: { token: string; '*'?: string } }>('/s/:token/*', async (req, reply) => {
+    reply.code(204).header('Cache-Control', 'no-store');
+    const share = findShare(req.params.token);
+    if (!share || share.label === '__preview' || (share.expiresAt !== null && share.expiresAt <= Date.now()) || isBot(String(req.headers['user-agent'] ?? ''))) return reply.send();
+    let body: { e?: unknown; i?: unknown; w?: unknown; n?: unknown };
+    try {
+      body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) ?? {};
+    } catch {
+      return reply.send();
+    }
+    const kind = body.e;
+    const page = body.i;
+    if ((kind !== 'play' && kind !== 'beat' && kind !== 'watch') || typeof page !== 'string' || !/^[a-f0-9]{16,32}$/.test(page)) return reply.send();
+    const p = await locate(share, req.params['*'] ?? '');
+    if (p === null) return reply.send();
+    const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
+    (req.tenant ?? tenants.owner).stats.beacon(kind, page, { l: share.id, p, ...visitor(req, reply) }, num(body.w), num(body.n));
+    return reply.send();
+  });
 
   // ---- Time-limited upload passes ----
   function activePass(req: FastifyRequest, token: string, continuing: boolean): Pass {
@@ -221,6 +276,7 @@ export function registerContentRoutes(
     if (pass.expiresAt <= Date.now()) return sendPage(reply, 410, messagePage('Upload window closed', 'Ask the owner for a new upload link.'));
     const dir = await resolveSafe(root, pass.path).catch(() => null);
     if (!dir?.stat?.isDirectory()) return sendPage(reply, 404, messagePage('Not found', 'This folder is no longer available.'));
+    count(req, reply, pass, null);
     return sendPage(
       reply,
       200,
@@ -316,9 +372,10 @@ export function registerContentRoutes(
       return uploads.append(req.params.id, owner, offset, req.body as Readable);
     });
 
-    api.post<{ Params: { token: string; id: string } }>('/u/:token/api/:id/complete', async (req) => {
+    api.post<{ Params: { token: string; id: string } }>('/u/:token/api/:id/complete', async (req, reply) => {
       const { owner, pass, ctx } = await ctxFor(req, req.params.token, true);
       const out = await uploads.complete(req.params.id, owner);
+      if (!out.skipped) (req.tenant ?? tenants.owner).stats.record({ t: Date.now(), k: 'up', l: pass.id, p: pass.path, ...visitor(req, reply) });
       const meta = unsent.get(req.params.id);
       unsent.delete(req.params.id);
       if (meta && !out.skipped) {

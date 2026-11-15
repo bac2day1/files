@@ -13,6 +13,8 @@ import type { DocNode } from './docx.js';
 import { HttpError, allowedExtensions, cleanName, isAllowedUpload, resolveSafe } from './paths.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
+import type { Geo } from './geo.js';
+import { RANGES, type RangeKey } from './stats.js';
 import { currentTenant } from './tenants.js';
 import { isInside, moveAcross, parentOf, uniqueName } from './tree.js';
 import { CHUNK_BODY_LIMIT, type Conflict, type UploadManager } from './uploads.js';
@@ -74,7 +76,7 @@ export function cleanTypes(value: unknown): string[] | undefined {
 
 export function registerAdminApi(
   app: FastifyInstance,
-  deps: { config: Config; store: Store; auth: Auth; uploads: UploadManager; library: Library; search: SearchIndex; onChange?: () => void },
+  deps: { config: Config; store: Store; auth: Auth; uploads: UploadManager; library: Library; search: SearchIndex; geo: Geo; onChange?: () => void },
 ) {
   const { config, store, auth, uploads, library } = deps;
   const changed = () => deps.onChange?.();
@@ -129,6 +131,7 @@ export function registerAdminApi(
       if (!target.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
       const here = target.segments.join('/');
       const starred = new Set(store.data.favorites);
+      const opens = currentTenant().stats.opens();
       const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
       const earlier = new Map<string, number>();
       for (const v of store.data.versions) earlier.set(v.path, (earlier.get(v.path) ?? 0) + 1);
@@ -143,6 +146,7 @@ export function registerAdminApi(
           size: d.isDirectory() ? 0 : st.size,
           mtime: st.mtimeMs,
           favorite: starred.has(rel),
+          ...(opens.get(rel) ? { opens: opens.get(rel) } : {}),
           ...(d.isFile() && earlier.has(rel) ? { versions: earlier.get(rel)! + 1 } : {}),
         });
       }
@@ -189,7 +193,10 @@ export function registerAdminApi(
       return { ok: true };
     });
 
-    const followMove = (from: string, to: string) => library.followMove(from, to);
+    const followMove = (from: string, to: string) => {
+      library.followMove(from, to);
+      currentTenant().stats.followMove(from, to);
+    };
 
     api.post<{ Body: { path?: string; name?: string } }>('/api/rename', async (req) => {
       const name = cleanName(req.body?.name);
@@ -421,6 +428,8 @@ export function registerAdminApi(
 
     api.get('/api/links', async () => {
       const now = Date.now();
+      const sums = currentTenant().stats.summaries(now);
+      const statsOf = (id: string) => sums.get(id) ?? { views: 0, visitors: 0, uploads: 0, spark: new Array<number>(14).fill(0) };
       const shares = [];
       for (const s of store.data.shares) {
         const t = await resolveSafe(root, s.path).catch(() => null);
@@ -436,6 +445,7 @@ export function registerAdminApi(
           expiresAt: s.expiresAt,
           expired: s.expiresAt !== null && s.expiresAt <= now,
           url: shareUrl(config, s.token, kind === 'file' ? name : undefined),
+          stats: statsOf(s.id),
         });
       }
       const passes = store.data.passes.map((p) => ({
@@ -449,8 +459,34 @@ export function registerAdminApi(
         expiresAt: p.expiresAt,
         expired: p.expiresAt <= now,
         url: passUrl(config, p.token),
+        stats: statsOf(p.id),
       }));
       return { shares, passes };
+    });
+
+    /** Visits for one file or folder (from every link that reaches it), one link, or all links together. */
+    api.get<{ Querystring: { path?: string; link?: string; range?: string; tz?: string } }>('/api/stats', async (req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const range = (RANGES as string[]).includes(req.query.range ?? '') ? (req.query.range as RangeKey) : '7d';
+      const tz = Math.max(-840, Math.min(840, Math.round(Number(req.query.tz) || 0)));
+      const d = store.data;
+      const nameOf = (id: string) => {
+        const s = d.shares.find((x) => x.id === id && x.label !== '__preview');
+        if (s) return { name: s.label || (s.names ? `${s.names.length} picked items` : s.path.split('/').pop() || 'Home'), kind: s.names ? 'selection' : 'share' };
+        const p = d.passes.find((x) => x.id === id);
+        if (p) return { name: p.label || p.path.split('/').pop() || 'Home', kind: 'request' };
+        return undefined;
+      };
+      let scope: { path?: string; dir?: boolean; link?: string } = {};
+      if (req.query.link !== undefined) {
+        if (!nameOf(req.query.link)) throw new HttpError(404, 'That link no longer exists');
+        scope = { link: req.query.link };
+      } else if (req.query.path !== undefined) {
+        const t = await resolveSafe(root, req.query.path);
+        if (!t.stat) throw new HttpError(404, 'Not found');
+        scope = { path: t.segments.join('/'), dir: t.stat.isDirectory() };
+      }
+      return { ...currentTenant().stats.report(scope, range, tz, nameOf), geo: deps.geo.ready };
     });
 
     api.post<{ Body: { path?: string; expiresInSeconds?: number | null; label?: string; viaFolder?: boolean } }>('/api/shares', async (req) => {

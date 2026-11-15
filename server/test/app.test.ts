@@ -21,7 +21,7 @@ let cookie = '';
 async function start(overrides: Record<string, unknown> = {}) {
   const config = loadConfig(
     { ADMIN_ORIGIN: `https://${ADMIN}`, CONTENT_ORIGIN: `https://${CONTENT}`, DATA_DIR: dataDir },
-    { minFreeBytes: 0, ...overrides },
+    { minFreeBytes: 0, geoLookup: false, ...overrides },
   );
   app = await buildApp(config, {
     log: (m) => {
@@ -380,6 +380,89 @@ async function putFile(dir: string, name: string, data: string, conflict?: strin
 
 const pubJson = (method: string, url: string, body?: unknown, type = 'application/json') =>
   app.inject({ method: method as 'GET', url, headers: { host: CONTENT, 'content-type': type }, payload: body as object });
+
+describe('link stats', () => {
+  const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+  const DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+  const opened = (extra: Record<string, string> = {}) => ({ 'sec-fetch-dest': 'document', 'user-agent': PHONE, ...extra });
+  const stats = async (query: string) => (await admin('GET', `/api/stats?${query}`)).json();
+
+  it('counts each person once, ignores what is not a person opening a page, and follows the file', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Trip' });
+    await uploadAdmin('Trip', 'notes.txt', Buffer.from('hi'));
+    const base = new URL((await admin('POST', '/api/shares', { path: 'Trip', expiresInSeconds: null })).json().url).pathname;
+
+    const first = await content(base, opened());
+    expect(String(first.headers['set-cookie'])).toMatch(/^fv=[\w-]{22}; Path=\/;.*HttpOnly; SameSite=Lax; Secure$/);
+    const fv = String(first.headers['set-cookie']).split(';')[0]!;
+    await content(`${base}notes.txt`, opened({ cookie: fv }));
+    await content(`${base}notes.txt?download=1`, opened({ cookie: fv }));
+    await content(`${base}notes.txt`, { 'sec-fetch-dest': 'image', 'user-agent': PHONE });
+    await content(`${base}notes.txt`, opened({ 'user-agent': 'WhatsApp/2.23.20' }));
+    await content(`${base}notes.txt`, opened({ 'sec-purpose': 'prefetch' }));
+    await content(`${base}notes.txt`, opened({ 'user-agent': DESKTOP }));
+
+    const file = await stats('path=Trip%2Fnotes.txt&range=24h&tz=0');
+    expect(file.totals).toMatchObject({ visitors: 2, visits: 2, views: 2, downloads: 1 });
+    expect(file.here).toBe(2);
+    expect(file.devices).toEqual([{ key: 'd', count: 1 }, { key: 'p', count: 1 }]);
+    expect(file.series.reduce((n: number, b: { views: number }) => n + b.views, 0)).toBe(2);
+
+    const folder = await stats('path=Trip&range=7d');
+    expect(folder.totals.views).toBe(3);
+    expect(folder.items.find((i: { name: string }) => i.name === 'notes.txt')).toMatchObject({ views: 2, downloads: 1 });
+    expect((await admin('GET', '/api/files?path=Trip')).json().entries[0].opens).toBe(3);
+
+    await admin('POST', '/api/rename', { path: 'Trip/notes.txt', name: 'plan.txt' });
+    expect((await stats('path=Trip%2Fplan.txt&range=24h')).totals.views).toBe(2);
+
+    const link = (await admin('GET', '/api/links')).json().shares[0];
+    expect(link.stats).toMatchObject({ views: 4, visitors: 2 });
+    expect(link.stats.spark[13]).toBe(4);
+    // A removed link's visits stay with the files, but the link itself has nothing left to show.
+    await admin('DELETE', `/api/shares/${link.id}`);
+    const after = await stats('path=Trip&range=24h');
+    expect(after.totals.views).toBe(3);
+    expect(after.links[0]).toMatchObject({ name: 'Removed link', kind: 'removed', views: 4 });
+    expect((await admin('GET', `/api/stats?link=${link.id}`)).statusCode).toBe(404);
+  });
+
+  it('hears about video plays, QR scans and uploads through file requests', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Clips' });
+    await uploadAdmin('Clips', 'clip.mp4', Buffer.from('0123456789'));
+    const url = (await admin('POST', '/api/shares', { path: 'Clips/clip.mp4', expiresInSeconds: null })).json().url as string;
+    expect(((await admin('POST', '/api/qr', { text: url })).json().svg as string).length).toBeGreaterThan(100);
+    const page = new URL(url).pathname;
+    const fv = String((await content(`${page}?qr`, opened())).headers['set-cookie']).split(';')[0]!;
+    const report = (body: object, at = page) =>
+      app.inject({ method: 'POST', url: at, headers: { host: CONTENT, cookie: fv, 'user-agent': PHONE, 'content-type': 'text/plain' }, payload: JSON.stringify(body) });
+    const id = 'ab'.repeat(8);
+    expect((await report({ e: 'play', i: id, w: 0, n: 120 })).statusCode).toBe(204);
+    await report({ e: 'watch', i: id, w: 90, n: 120 });
+    await report({ e: 'play', i: id });
+    expect((await report({ e: 'play', i: id }, '/s/not-a-token/clip.mp4')).statusCode).toBe(204);
+
+    const clip = await stats('path=Clips%2Fclip.mp4&range=24h');
+    expect(clip.totals).toMatchObject({ visitors: 1, views: 1, plays: 1, watched: 0.75 });
+    expect(clip.sources).toEqual([{ key: 'qr', count: 1 }]);
+    expect(clip.countries).toEqual([{ key: 'LAN', count: 1 }]);
+
+    await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
+    const pass = (await admin('POST', '/api/passes', { path: 'Inbox', expiresInSeconds: 3600 })).json();
+    const token = new URL(pass.url).pathname.split('/')[2]!;
+    await content(`/u/${token}`, opened({ cookie: fv }));
+    const init = (await pubJson('POST', `/u/${token}/api`, { name: 'hello.txt', size: 5 })).json();
+    await pubJson('PUT', `/u/${token}/api/${init.id}?offset=0`, Buffer.from('hello'), 'application/octet-stream');
+    await pubJson('POST', `/u/${token}/api/${init.id}/complete`, {});
+    const passId = (await admin('GET', '/api/links')).json().passes[0].id;
+    expect((await stats(`link=${passId}&range=24h`)).totals).toMatchObject({ views: 1, uploads: 1 });
+    expect((await stats('path=Inbox&range=24h')).totals.uploads).toBe(1);
+    const all = await stats('range=30d');
+    expect(all.totals).toMatchObject({ views: 2, plays: 1, uploads: 1 });
+  });
+});
 
 describe('trash and versions', () => {
   it('moves deletes to the trash, restores them, and never revives old links', async () => {

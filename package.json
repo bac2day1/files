@@ -44,6 +44,7 @@
     "heic-decode": "^2.1.0",
     "jpeg-js": "^0.4.4",
     "mammoth": "^1.13.0",
+    "mmdb-lib": "^3.0.5",
     "prettier": "^3.10.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

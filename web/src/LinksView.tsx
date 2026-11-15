@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, api, formatWhen, type PassLink, type ShareLink } from './api';
+import { ApiError, api, formatWhen, type LinkStats, type PassLink, type ShareLink } from './api';
 import { ConfirmModal } from './Dialogs';
 import { FileTile, I } from './Icons';
 import { useOnLive } from './live';
 import { LinkModal } from './Modals';
+import { Spark, StatsModal, StatsView, compactCount, type StatsScope } from './StatsView';
 
 interface Links {
   shares: ShareLink[];
   passes: PassLink[];
+}
+
+function StatsButton({ stats, name, onClick }: { stats: LinkStats; name: string; onClick: () => void }) {
+  const word = stats.views === 1 ? 'view' : 'views';
+  return (
+    <button className="link-stats" aria-label={`Stats for ${name}: ${stats.views} ${word} in all`} title={`${stats.views} ${word} in all. The bars show the last 14 days. Click for the full stats.`} onClick={onClick}>
+      <Spark days={stats.spark} />
+      <span>{compactCount(stats.views)}</span>
+      <small>{word}</small>
+    </button>
+  );
 }
 
 export function LinksView({ onExpired }: { onExpired: () => void }) {
@@ -15,6 +27,7 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
   const [error, setError] = useState('');
   const [show, setShow] = useState<{ url: string; name: string } | null>(null);
   const [confirming, setConfirming] = useState<{ kind: 'shares' | 'passes'; id: string; name: string; expired: boolean } | null>(null);
+  const [stats, setStats] = useState<{ scope: StatsScope; title: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -27,6 +40,9 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
 
   useEffect(() => {
     void load();
+    // Visits don't announce themselves, so the per-link counts catch up every half minute.
+    const timer = setInterval(() => !document.hidden && void load(), 30_000);
+    return () => clearInterval(timer);
   }, [load]);
   useOnLive(load);
 
@@ -51,6 +67,10 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
   return (
     <>
       {error && <div className="error banner">{error}</div>}
+      <h2 className="section">Visits</h2>
+      <div className="panel stats-overview">
+        <StatsView scope={{ kind: 'all' }} brief onOpen={(scope, title) => setStats({ scope, title })} onMore={() => setStats({ scope: { kind: 'all' }, title: 'All links' })} />
+      </div>
       <h2 className="section">Share links</h2>
       <div className="panel list">
         {links && shares.length === 0 && <div className="empty muted">No share links yet. Use the share button next to a file or folder.</div>}
@@ -76,9 +96,10 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
             </span>
             {status(s.expiresAt, s.expired)}
             <span className="row-actions always">
+              <StatsButton stats={s.stats} name={s.label || s.path || 'Home'} onClick={() => setStats({ scope: { kind: 'link', id: s.id }, title: s.label || s.path.split('/').pop() || 'Home' })} />
               {!s.expired && (
-                <button className="btn ghost small icon-text" onClick={() => setShow({ url: s.url, name: s.label || s.path || 'Home' })}>
-                  <I.link size={18} /> Share
+                <button className="btn ghost small icon-text" aria-label="Share this link" onClick={() => setShow({ url: s.url, name: s.label || s.path || 'Home' })}>
+                  <I.link size={18} /> <span className="lbl">Share</span>
                 </button>
               )}
               <button
@@ -113,9 +134,10 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
             {p.approval && <span className="badge warn">Needs your OK</span>}
             {status(p.expiresAt, p.expired)}
             <span className="row-actions always">
+              <StatsButton stats={p.stats} name={p.label || p.path || 'Home'} onClick={() => setStats({ scope: { kind: 'link', id: p.id, request: true }, title: p.label || p.path.split('/').pop() || 'Home' })} />
               {!p.expired && (
-                <button className="btn ghost small icon-text" onClick={() => setShow({ url: p.url, name: p.label || p.path || 'Home' })}>
-                  <I.link size={18} /> Share
+                <button className="btn ghost small icon-text" aria-label="Share this link" onClick={() => setShow({ url: p.url, name: p.label || p.path || 'Home' })}>
+                  <I.link size={18} /> <span className="lbl">Share</span>
                 </button>
               )}
               <button
@@ -132,6 +154,7 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
       </div>
 
       {show && <LinkModal url={show.url} name={show.name} onClose={() => setShow(null)} />}
+      {stats && <StatsModal scope={stats.scope} title={stats.title} onClose={() => setStats(null)} />}
       {confirming && (
         <ConfirmModal title="Remove this link?" confirm="Remove link" danger onClose={() => setConfirming(null)} onConfirm={() => void revoke()}>
           {confirming.expired

@@ -5,6 +5,41 @@ import { cleanName, cleanSegments, isAllowedUpload } from '../src/paths.js';
 import { FailureLimiter } from '../src/auth.js';
 import { CodeGuard, freshLock } from '../src/codeGuard.js';
 import { groupTypes } from '../src/pages.js';
+import { KEEP_DAYS, StatsStore } from '../src/stats.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+describe('link stats storage', () => {
+  it('keeps old visits as lifetime totals, survives a restart, and moves totals with renames', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swh-stats-'));
+    try {
+      const DAY = 86_400_000;
+      const now = Date.now();
+      const s = new StatsStore(dir);
+      s.record({ t: now - (KEEP_DAYS + 5) * DAY, k: 'view', l: 'L1', p: 'A/old.txt', v: 'a' });
+      s.record({ t: now - (KEEP_DAYS + 4) * DAY, k: 'dl', l: 'L1', p: 'A/old.txt', v: 'a' });
+      s.record({ t: now - DAY, k: 'view', l: 'L1', p: 'A/old.txt', v: 'b' });
+      s.prune(now);
+      await s.close();
+
+      const back = new StatsStore(dir);
+      const r = back.report({ path: 'A/old.txt' }, '90d', 0, () => undefined, now);
+      expect(r.totals.views).toBe(1);
+      expect(r.lifetime).toMatchObject({ views: 2, downloads: 1 });
+      expect(back.opens().get('A')).toBe(3);
+      expect(back.summaries(now).get('L1')).toMatchObject({ views: 3, visitors: 1 });
+
+      back.followMove('A', 'B');
+      expect(back.report({ path: 'B/old.txt' }, '90d', 0, () => undefined, now).lifetime.views).toBe(2);
+      expect(back.opens().get('A')).toBeUndefined();
+      await back.close();
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'stats.json'), 'utf8')).archive['p:B/old.txt']).toMatchObject({ v: 1, d: 1 });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('groupTypes', () => {
   it('sorts allowed extensions into labelled groups and keeps unknown ones under Other', () => {

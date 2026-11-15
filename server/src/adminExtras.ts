@@ -159,9 +159,11 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
     if (typeof text !== 'string' || text.length > 2000 || !ours) {
       throw new HttpError(400, 'Only links from this site can become QR codes');
     }
+    // Share and upload links carry a small marker in the code, so link stats can tell a scan from a click.
+    const coded = text.startsWith(`${config.contentOrigin}/`) ? `${text}${text.includes('?') ? '&' : '?'}qr` : text;
     const [svg, png] = await Promise.all([
-      QRCode.toString(text, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' }),
-      QRCode.toDataURL(text, { margin: 2, width: 640, errorCorrectionLevel: 'M' }),
+      QRCode.toString(coded, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' }),
+      QRCode.toDataURL(coded, { margin: 2, width: 640, errorCorrectionLevel: 'M' }),
     ]);
     return { svg, png };
   });

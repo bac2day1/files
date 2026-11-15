@@ -312,4 +312,31 @@
   wake();
   paint();
   setVolIcon();
+
+  // Link stats: one "play" per page, then how many distinct seconds were watched, so the owner sees how far people got.
+  var pageId = '';
+  for (var pi = 0; pi < 16; pi++) pageId += Math.floor(Math.random() * 16).toString(16);
+  var seen = {};
+  var watched = 0;
+  var played = false;
+  function report(kind) {
+    var body = JSON.stringify({ e: kind, i: pageId, w: watched, n: Math.round(video.duration || 0) });
+    try {
+      if (navigator.sendBeacon && navigator.sendBeacon(location.pathname, new Blob([body], { type: 'text/plain' }))) return;
+    } catch (e) { /* fall through */ }
+    try { fetch(location.pathname, { method: 'POST', body: body, keepalive: true, headers: { 'Content-Type': 'text/plain' } }); } catch (e) { /* stats are best effort */ }
+  }
+  video.addEventListener('timeupdate', function () {
+    if (video.paused) return;
+    var s = Math.floor(video.currentTime);
+    if (!seen[s]) { seen[s] = 1; watched++; }
+  });
+  video.addEventListener('play', function () {
+    if (played) return;
+    played = true;
+    report('play');
+  });
+  setInterval(function () { if (played && !document.hidden) report('beat'); }, 30000);
+  document.addEventListener('visibilitychange', function () { if (played && document.hidden) report('watch'); });
+  window.addEventListener('pagehide', function () { if (played) report('watch'); });
 })();

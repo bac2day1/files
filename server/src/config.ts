@@ -29,6 +29,8 @@ export interface Config {
   passGraceMs: number;
   /** Set UNLOCK_CODES=1 for one start to re-open authenticator-code sign-in after a lock-out. */
   unlockCodes: boolean;
+  /** Fetch the free DB-IP country file monthly so link stats can show countries. GEO_LOOKUP=off turns it off. */
+  geoLookup: boolean;
 }
 
 const GB = 1024 ** 3;
@@ -90,6 +92,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     sessionTtlMs: num(env.SESSION_DAYS, 7) * 24 * 3600 * 1000,
     passGraceMs: 15 * 60 * 1000,
     unlockCodes: env.UNLOCK_CODES === '1' || env.UNLOCK_CODES === 'true',
+    geoLookup: env.GEO_LOOKUP !== 'off',
     ...overrides,
   };
 }

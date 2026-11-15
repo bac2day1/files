@@ -6,6 +6,7 @@ import { registerAdminApi } from './adminApi.js';
 import { Auth } from './auth.js';
 import type { Config } from './config.js';
 import { registerContentRoutes } from './contentRoutes.js';
+import { Geo } from './geo.js';
 import { HttpError, cleanSegments } from './paths.js';
 import { registerPasskeys } from './passkeys.js';
 import { Tenants, scoped } from './tenants.js';
@@ -35,6 +36,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   const tenants = new Tenants(config);
   const uploads = new UploadManager(config.tmpDir, config.minFreeBytes, config.dataDir);
   const auth = new Auth(tenants, config, opts.log ?? ((m) => console.log(m)));
+  const geo = new Geo(path.join(config.dataDir, 'geo'), config.geoLookup);
   // These always point at whoever the current request belongs to.
   const store = scoped((t) => t.store);
   const library = scoped((t) => t.library);
@@ -68,6 +70,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
       d.sessions = d.sessions.filter((s) => s.expiresAt > now);
       if (d.shares.length + d.passes.length + d.sessions.length !== before) void t.store.save();
       void t.library.pruneTrash().catch(() => {});
+      t.stats.prune();
     }
   };
   pruneExpired();
@@ -113,7 +116,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
         if (!chunk) req.tenant?.live.ping();
       }
     });
-    registerAdminApi(admin, { config: here, store, auth, uploads, library, search, onChange: () => search.markDirty() });
+    registerAdminApi(admin, { config: here, store, auth, uploads, library, search, geo, onChange: () => search.markDirty() });
 
     const serveWeb = async (rel: string, reply: import('fastify').FastifyReply) => {
       const segments = cleanSegments(rel) ?? [];
@@ -135,12 +138,16 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   });
 
   app.register(async (content) => {
-    registerContentRoutes(content, { config: here, store, uploads, search, tenants });
+    registerContentRoutes(content, { config: here, store, uploads, search, tenants, geo });
   });
 
   app.addHook('onClose', async () => {
     clearInterval(prune);
-    for (const t of tenants.all()) t.live.close();
+    geo.close();
+    for (const t of tenants.all()) {
+      t.live.close();
+      await t.stats.close();
+    }
     uploads.close();
   });
   return app;

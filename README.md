@@ -19,8 +19,8 @@ Drop files in, organize them, edit documents right in the browser, and hand out 
 - **It finds things.** One search box looks through file names *and* what is inside your files, including Word documents and PDFs.
 - **It stays current.** Lists, search, Trash, links and Activity update live when anything changes, with no reload (a small server-sent-events stream; folder watching covers files dropped in on disk).
 - **It edits things.** Text, code, Markdown and Word documents open in a friendly editor with undo, history and one-click restore.
-- **Sharing is safe and simple.** One link, QR code, expiry and file-type limit in one panel. Other people can upload to you with a pass, and you approve each file.
-- **You stay in control.** Your files sit in plain folders on your own disk. No account with anyone else, nothing phones home.
+- **Sharing is safe and simple.** One link, QR code, expiry and file-type limit in one panel. Other people can upload to you with a pass, and you approve each file. Every link shows who visited, with charts.
+- **You stay in control.** Your files sit in plain folders on your own disk. No account with anyone else. The only thing the server ever fetches is a free country lookup file for link stats, once a month (switch it off with `GEO_LOOKUP=off`).
 
 ## Run it yourself
 
@@ -218,6 +218,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Passes for uploads from other people. A mail icon with a badge and a pop-up toast show waiting files so you can **Approve** or **Deny** at once
 - A clear, grouped list of accepted file types on the upload page
 - The upload page shares the main site's bottom-right progress card, accepts drops anywhere on the page, and shows the visitor's own uploads in the drop box
+- **Link stats:** visitors, visits, page views, downloads, video plays (and how much was watched) and uploads, with a bar chart for 24 hours, 7, 30 or 90 days, a "here now" count, and breakdowns by link, file, how people arrived (QR scan, direct, another site), country, device and browser. Stats belong to the file: a file's stats add up every link that reaches it (its own link, a folder link, a picked-items link) and follow it through renames and moves. Open them from the views chip on a file, the ⋯ menu, Quick Look, or each link's views button on Settings → Shared links (which also has an all-links overview). Visit details are kept 90 days, then only lifetime totals. Visitors are counted with an anonymous id cookie on the content address only; your own previews, link-preview bots and prefetches don't count. Countries use [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), looked up on your server
 
 **Look and feel**
 - Automatic light/dark theme (follows your device, the default), or pick light or dark. Your choice is remembered
@@ -244,6 +245,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 | `MIN_FREE_GB` | `1` | Uploads stop when free disk space falls below this |
 | `SESSION_DAYS` | `7` | How long you stay signed in |
 | `UNLOCK_CODES` | unset | Set to `1` for one start to re-open authenticator-code sign-in if it was switched off and you can't use a passkey. Remove it afterwards |
+| `GEO_LOOKUP` | on | Set to `off` to stop the monthly download of the free DB-IP country file (link stats then show countries as Unknown) |
 
 ## Run it without Docker
 

@@ -12,6 +12,7 @@ import { useOnLive } from './live';
 import { EntryTile } from './EntryTile';
 import { Modal, PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
+import { StatsModal, compactCount } from './StatsView';
 import { UploadTray, useUploads } from './UploadTray';
 import type { Conflict } from './upload';
 
@@ -35,6 +36,7 @@ type Dialog =
   | { kind: 'share-selection'; paths: string[] }
   | { kind: 'delete'; paths: string[]; closeLook?: boolean }
   | { kind: 'help' }
+  | { kind: 'stats'; path: string; isDir: boolean }
   | null;
 
 const loadSort = (): { key: SortKey; dir: SortDir } => {
@@ -668,6 +670,21 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                       v{e.versions}
                     </button>
                   )}
+                  {e.opens !== undefined && e.opens > 0 && (
+                    <button
+                      className="views-chip"
+                      title={`Opened ${e.opens} ${e.opens === 1 ? 'time' : 'times'} through share links${isDir ? ' (everything inside added up)' : ''}. Click for stats.`}
+                      aria-label={`${e.opens} views of ${e.name} through share links. Open stats`}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setDialog({ kind: 'stats', path: full, isDir });
+                      }}
+                      onDoubleClick={(ev) => ev.stopPropagation()}
+                    >
+                      <I.eye size={13} />
+                      {compactCount(e.opens)}
+                    </button>
+                  )}
                   {e.favorite && (
                     <span className="fav-dot" title="Favorite">
                       <StarFilled size={14} />
@@ -727,8 +744,8 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
           role="menu"
           style={
             menu.ctx
-              ? { top: Math.max(8, Math.min(menu.y, window.innerHeight - ((menu.names?.length ?? 1) > 1 ? 340 : 490))), left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)) }
-              : { top: Math.min(menu.y + 4, window.innerHeight - 290), left: Math.max(8, menu.x - 220) }
+              ? { top: Math.max(8, Math.min(menu.y, window.innerHeight - ((menu.names?.length ?? 1) > 1 ? 340 : 534))), left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)) }
+              : { top: Math.min(menu.y + 4, window.innerHeight - 334), left: Math.max(8, menu.x - 220) }
           }
           onMouseDown={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
@@ -800,6 +817,9 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                 </button>
                 <button role="menuitem" onClick={run(() => setDialog({ kind: 'move', paths: [full] }))}>
                   <I.move size={20} /> Move to…
+                </button>
+                <button role="menuitem" onClick={run(() => setDialog({ kind: 'stats', path: full, isDir }))}>
+                  <I.chart size={20} /> Stats
                 </button>
                 {isDir ? (
                   <button role="menuitem" onClick={run(() => setDialog({ kind: 'pass', path: full }))}>
@@ -913,6 +933,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
         </ConfirmModal>
       )}
       {dialog?.kind === 'versions' && <HistoryModal path={dialog.path} onClose={() => setDialog(null)} onChanged={changed} />}
+      {dialog?.kind === 'stats' && <StatsModal scope={{ kind: 'path', path: dialog.path, dir: dialog.isDir }} title={baseOf(dialog.path)} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'help' && (
         <Modal title="Keyboard shortcuts" onClose={() => setDialog(null)}>
           <dl className="shortcuts">
