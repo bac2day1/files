@@ -189,7 +189,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
 - Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page
 - Settings has four tabs: **Activity** (a searchable, filterable history with infinite scroll), **Shared links**, **Security**, and **People** (owner only)
-- **More than one person:** the owner adds people from Settings → People. Each person gets a one-time invite link (good for 7 days), registers their own passkey, and then has a completely separate drive with the same features. The owner can re-invite (the way back in if a passkey is lost), switch a person off and on, or delete them (typing their name to confirm), but cannot see their files. People sign in with a passkey only, with no authenticator code or backup codes
+- **More than one person:** the owner adds people from Settings → People. Each person gets a one-time invite link (good for 7 days), registers their own passkey, and then has a completely separate drive with the same features. The owner can re-invite (the way back in if a passkey is lost), remove a single passkey (the person is signed out everywhere at once; passkeys can only be removed, never added for someone), switch a person off and on, or delete them (typing their name to confirm), but cannot see their files. Invite links come with a Copy button and a QR code, like a share. People sign in with a passkey only, with no authenticator code or backup codes
 
 **Find**
 - One search box for file names and file contents (word matches and meaning-style matches), including `.docx` text

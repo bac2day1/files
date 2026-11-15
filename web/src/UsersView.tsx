@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api, formatAgo, formatSize, formatWhen } from './api';
 import { ConfirmModal } from './Dialogs';
 import { I } from './Icons';
-import { Modal, CopyField } from './Modals';
+import { Modal, ShareResult } from './Modals';
 
 interface Person {
   id: string;
@@ -26,18 +26,92 @@ interface InviteInfo {
 function InviteModal({ info, onClose }: { info: InviteInfo; onClose: () => void }) {
   return (
     <Modal title={info.replaces ? `New sign-up link for ${info.name}` : `${info.name} is added`} onClose={onClose}>
+      <ShareResult
+        url={info.url}
+        name={`${info.name} invite`}
+        intro={
+          <>
+            {info.replaces
+              ? `Send this link or code to ${info.name}. Their old passkeys keep working until they finish with the new one, then the old ones stop.`
+              : `Send this link or code to ${info.name}. They open it, create a passkey, and they have their own private space.`}{' '}
+            It works once and expires {formatWhen(info.expiresAt)}.
+          </>
+        }
+        onClose={onClose}
+      />
+    </Modal>
+  );
+}
+
+interface KeyInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+function PasskeysModal({ person, onClose, onChanged }: { person: Person; onClose: () => void; onChanged: () => void }) {
+  const [keys, setKeys] = useState<KeyInfo[] | null>(null);
+  const [error, setError] = useState('');
+  const [removing, setRemoving] = useState<KeyInfo | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setKeys((await api<{ passkeys: KeyInfo[] }>('GET', `/api/users/${person.id}/passkeys`)).passkeys);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, [person.id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const remove = async (k: KeyInfo) => {
+    setRemoving(null);
+    try {
+      await api('DELETE', `/api/users/${person.id}/passkeys/${encodeURIComponent(k.id)}`);
+      onChanged();
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <Modal title={`${person.name}’s passkeys`} onClose={onClose}>
       <p className="muted modal-body">
-        {info.replaces
-          ? `Send this link to ${info.name}. Their old passkeys keep working until they finish with the new one, then the old ones stop.`
-          : `Send this link to ${info.name}. They open it, create a passkey, and they have their own private space.`}{' '}
-        It works once and expires {formatWhen(info.expiresAt)}.
+        Remove a passkey if its device is lost or stolen. {person.name} is signed out everywhere right away. You can only remove passkeys, never add them, so they get back in with a new link from you.
       </p>
-      <CopyField value={info.url} />
+      {error && <div className="error">{error}</div>}
+      {!keys && <div className="muted">Loading…</div>}
+      {keys?.length === 0 && <div className="muted modal-body">No passkeys. Use “New link” to let them sign up again.</div>}
+      <div className="list">
+        {keys?.map((k) => (
+          <div className="item" key={k.id}>
+            <span className="name">
+              {k.name}
+              <span className="muted tiny block">
+                Added {formatWhen(k.createdAt)} · {k.lastUsedAt ? `last used ${formatAgo(k.lastUsedAt)}` : 'never used'}
+              </span>
+            </span>
+            <button className="danger small icon-only" aria-label={`Remove ${k.name}`} title="Remove passkey" onClick={() => setRemoving(k)}>
+              <I.trash size={18} />
+            </button>
+          </div>
+        ))}
+      </div>
       <div className="modal-actions">
         <button className="ghost" onClick={onClose}>
           Done
         </button>
       </div>
+      {removing && (
+        <ConfirmModal title={`Remove “${removing.name}”?`} confirm="Remove passkey" danger onClose={() => setRemoving(null)} onConfirm={() => void remove(removing)}>
+          {keys && keys.length <= 1
+            ? `This is ${person.name}’s only passkey, so they will be locked out until you send a new link.`
+            : `The device using it can no longer sign in, and ${person.name} is signed out everywhere.`}
+        </ConfirmModal>
+      )}
     </Modal>
   );
 }
@@ -92,6 +166,7 @@ export function UsersView({ onExpired, notify }: { onExpired: () => void; notify
   const [deleting, setDeleting] = useState<Person | null>(null);
   const [disabling, setDisabling] = useState<Person | null>(null);
   const [reinviting, setReinviting] = useState<Person | null>(null);
+  const [keysFor, setKeysFor] = useState<Person | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -173,6 +248,11 @@ export function UsersView({ onExpired, notify }: { onExpired: () => void; notify
             {!p.owner && status(p)}
             {!p.owner && (
               <span className="row-actions always">
+                {p.passkeys > 0 && (
+                  <button className="btn ghost small" onClick={() => setKeysFor(p)}>
+                    Passkeys
+                  </button>
+                )}
                 <button className="btn ghost small" onClick={() => (p.passkeys > 0 ? setReinviting(p) : void sendInvite(p))}>
                   {p.passkeys > 0 ? 'Re-invite' : 'New link'}
                 </button>
@@ -198,6 +278,7 @@ export function UsersView({ onExpired, notify }: { onExpired: () => void; notify
       <p className="muted tiny">They sign in with their own passkey only. If they lose their device, use Re-invite to give them a fresh link.</p>
 
       {invite && <InviteModal info={invite} onClose={() => setInvite(null)} />}
+      {keysFor && <PasskeysModal person={keysFor} onClose={() => setKeysFor(null)} onChanged={() => void load()} />}
       {deleting && (
         <DeleteModal
           person={deleting}

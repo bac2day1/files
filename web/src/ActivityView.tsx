@@ -15,6 +15,7 @@ const WORDS: Record<string, string> = {
   'user-disabled': 'Switched off',
   'user-enabled': 'Switched on',
   'user-removed': 'Deleted',
+  'user-passkey-removed': 'Removed a passkey for',
   upload: 'You uploaded',
   'pass-upload': 'Someone uploaded',
   delete: 'Moved to Trash',
@@ -59,6 +60,7 @@ const ICONS: Record<string, keyof typeof I> = {
   'user-disabled': 'users',
   'user-enabled': 'users',
   'user-removed': 'users',
+  'user-passkey-removed': 'key',
 };
 
 const GROUPS = [

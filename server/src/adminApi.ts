@@ -27,7 +27,7 @@ const ACTIVITY_GROUPS: Record<string, string[]> = {
   uploads: ['upload', 'pass-upload', 'replace', 'approve', 'reject'],
   changes: ['rename', 'move', 'delete', 'restore', 'restore-version', 'edit'],
   sharing: ['share', 'upload-link'],
-  security: ['passkey-added', 'passkey-removed', 'passkey-login', 'codes-off', 'codes-on', 'user-added', 'user-invited', 'user-disabled', 'user-enabled', 'user-removed'],
+  security: ['passkey-added', 'passkey-removed', 'passkey-login', 'codes-off', 'codes-on', 'user-added', 'user-invited', 'user-disabled', 'user-enabled', 'user-removed', 'user-passkey-removed'],
 };
 
 const newToken = () => crypto.randomBytes(32).toString('base64url');

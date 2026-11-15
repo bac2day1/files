@@ -608,6 +608,8 @@ describe('looking inside and getting things out', () => {
     expect(qr.svg).toContain('<svg');
     expect(qr.png).toMatch(/^data:image\/png/);
     expect((await admin('POST', '/api/qr', { text: 'https://evil.example/x' })).statusCode).toBe(400);
+    const inv = (await admin('POST', '/api/users', { name: 'Qr' })).json().inviteUrl as string;
+    expect((await admin('POST', '/api/qr', { text: inv })).json().svg).toContain('<svg');
   });
 });
 
@@ -929,6 +931,32 @@ describe('more than one person', () => {
     expect((await signIn(fresh)).statusCode).toBeGreaterThanOrEqual(400);
     expect((await admin('GET', '/api/users')).json().users).toHaveLength(1);
     expect((await admin('POST', '/api/users/owner/disabled', { disabled: true })).statusCode).toBe(404);
+  });
+
+  it('lets the owner remove a passkey, which only locks people out and signs them out', async () => {
+    await enroll();
+    const { id, token } = await invite('Sam');
+    const { key, done } = await redeem(token);
+    const sam = cookieOf(done);
+
+    const listed = (await admin('GET', `/api/users/${id}/passkeys`)).json().passkeys;
+    expect(listed).toHaveLength(1);
+    expect(listed[0].id).toBe(key.id);
+    expect(JSON.stringify(listed)).not.toContain('publicKey');
+
+    expect((await admin('DELETE', `/api/users/${id}/passkeys/nope`)).statusCode).toBe(404);
+    expect((await admin('GET', '/api/users/owner/passkeys')).statusCode).toBe(404);
+    expect((await as(sam, 'GET', `/api/users/${id}/passkeys`)).statusCode).toBe(403);
+
+    expect((await admin('DELETE', `/api/users/${id}/passkeys/${key.id}`)).statusCode).toBe(200);
+    expect((await as(sam, 'GET', '/api/files')).statusCode).toBe(401);
+    expect((await signIn(key)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await admin('GET', '/api/users')).json().users.find((u: { id: string }) => u.id === id).passkeys).toBe(0);
+
+    // Only a fresh invite gets them back in.
+    const again = (await admin('POST', `/api/users/${id}/invite`)).json();
+    const { key: fresh } = await redeem(new URL(again.inviteUrl).searchParams.get('invite')!);
+    expect((await signIn(fresh)).statusCode).toBe(200);
   });
 
   it('rejects empty, duplicate or expired invites', async () => {

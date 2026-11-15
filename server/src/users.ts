@@ -67,6 +67,25 @@ export function registerUsers(app: FastifyInstance, deps: { config: Config; tena
       return { inviteUrl: inviteUrl(token), expiresAt, replaces: t.store.data.passkeys.length > 0 };
     });
 
+    /** Names and dates only: enough to tell which device is which, never the keys themselves. */
+    api.get<{ Params: { id: string } }>('/api/users/:id/passkeys', async (req) => ({
+      passkeys: member(req.params.id).store.data.passkeys.map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt })),
+    }));
+
+    /**
+     * Removing a passkey can only lock someone out, never let anyone in: nothing can be added for them, and everyone
+     * they are signed in as is signed out so a lost or stolen device stops working right away. They get back in with a re-invite.
+     */
+    api.delete<{ Params: { id: string; passkey: string } }>('/api/users/:id/passkeys/:passkey', async (req) => {
+      const t = member(req.params.id);
+      if (!t.store.data.passkeys.some((p) => p.id === req.params.passkey)) throw new HttpError(404, 'Passkey not found');
+      t.store.data.passkeys = t.store.data.passkeys.filter((p) => p.id !== req.params.passkey);
+      t.store.data.sessions = [];
+      tenants.owner.store.log('user-passkey-removed', t.user.name);
+      await Promise.all([tenants.owner.store.save(), t.store.save()]);
+      return { ok: true, user: await summary(t) };
+    });
+
     api.post<{ Params: { id: string }; Body: { disabled?: boolean } }>('/api/users/:id/disabled', async (req) => {
       const t = member(req.params.id);
       const disabled = req.body?.disabled === true;

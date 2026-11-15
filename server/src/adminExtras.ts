@@ -155,7 +155,8 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
   api.post<{ Body: { text?: string } }>('/api/qr', async (req) => {
     const text = req.body?.text;
     // Only our own links get a code, so this can't be used as a general-purpose generator.
-    if (typeof text !== 'string' || text.length > 2000 || !text.startsWith(`${config.contentOrigin}/`)) {
+    const ours = typeof text === 'string' && (text.startsWith(`${config.contentOrigin}/`) || text.startsWith(`${config.adminOrigin}/?invite=`));
+    if (typeof text !== 'string' || text.length > 2000 || !ours) {
       throw new HttpError(400, 'Only links from this site can become QR codes');
     }
     const [svg, png] = await Promise.all([
