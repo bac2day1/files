@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -287,6 +288,32 @@ describe('file manager actions', () => {
     await admin('POST', '/api/favorites', { path: 'Docs/a.txt', favorite: true });
     await admin('DELETE', '/api/files?path=Docs/a.txt');
     expect((await admin('GET', '/api/files')).json().favorites).toEqual([]);
+  });
+});
+
+describe('live updates', () => {
+  it('tells an open tab when something changes, and only when signed in', async () => {
+    await enroll();
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (app.server.address() as { port: number }).port;
+    const open = (headers: Record<string, string>) =>
+      new Promise<import('node:http').IncomingMessage>((resolve) => http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { host: ADMIN, ...headers } }, resolve));
+
+    expect((await open({})).statusCode).toBe(401);
+
+    const stream = await open({ cookie });
+    expect(stream.statusCode).toBe(200);
+    expect(String(stream.headers['content-type'])).toContain('text/event-stream');
+    const got = new Promise<string>((resolve) => {
+      let text = '';
+      stream.on('data', (c) => {
+        text += String(c);
+        if (text.includes('data: changed')) resolve(text);
+      });
+    });
+    await admin('POST', '/api/folders', { path: '', name: 'Fresh' });
+    expect(await got).toContain('data: changed');
+    stream.destroy();
   });
 });
 

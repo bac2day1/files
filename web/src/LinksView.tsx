@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, formatWhen, type PassLink, type ShareLink } from './api';
 import { ConfirmModal } from './Dialogs';
 import { FileTile, I } from './Icons';
+import { useOnLive } from './live';
 import { LinkModal } from './Modals';
 
 interface Links {
@@ -27,6 +28,7 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
   useEffect(() => {
     void load();
   }, [load]);
+  useOnLive(load);
 
   const revoke = async () => {
     if (!confirming) return;

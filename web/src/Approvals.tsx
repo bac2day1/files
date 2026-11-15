@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, formatAgo, formatSize, type IncomingFile } from './api';
 import { I } from './Icons';
+import { useOnLive } from './live';
 
 /** How often the page asks the server for newly arrived uploads. Short, so an approval shows up within a few seconds. */
 const POLL_MS = 4000;
@@ -68,6 +69,9 @@ export function useApprovals({
       window.removeEventListener('focus', tick);
     };
   }, [enabled, refresh]);
+  useOnLive(() => {
+    if (enabled) void refresh();
+  });
 
   const decide = useCallback(
     async (ids: string[], verdict: Verdict) => {

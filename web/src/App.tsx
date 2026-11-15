@@ -7,6 +7,7 @@ import { pageTitle } from './fileTypes';
 import { COMPACT, useMedia } from './device';
 import { FilesView, goTo } from './FilesView';
 import { I } from './Icons';
+import { startLive, useOnLive } from './live';
 import { SearchView } from './SearchView';
 import { SettingsView, type SettingsTab } from './SettingsView';
 import { THEME_NAMES, useTheme, type ThemeMode } from './theme';
@@ -76,6 +77,12 @@ export function App() {
         : pageTitle('', tab === 'trash' ? 'Trash' : `Settings · ${SETTINGS_NAMES[settingsTab]}`);
     document.title = waiting > 0 ? `(${waiting}) ${where}` : where;
   }, [state, tab, settingsTab, path, searching, query, waiting]);
+
+  useEffect(() => {
+    if (state !== 'logged-in') return;
+    return startLive();
+  }, [state]);
+  useOnLive(bump);
 
   useEffect(() => {
     if (state !== 'logged-in') return;

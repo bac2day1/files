@@ -6,6 +6,7 @@ import { ConfirmModal, MoveModal, RenameModal, type ToastData } from './Dialogs'
 import { HistoryModal } from './HistoryModal';
 import { useHitPeek } from './HitPeek';
 import { FileTile, I, StarFilled } from './Icons';
+import { useOnLive } from './live';
 import { PassModal, ShareModal } from './Modals';
 import { QuickLook, forgetPeeks } from './Peek';
 import { typeOf } from './fileTypes';
@@ -117,6 +118,14 @@ export function SearchView({
     setTreeVersion((n) => n + 1);
     onChanged();
   }, [onChanged]);
+
+  // Results refresh in place when the drive changes elsewhere.
+  useOnLive(() => {
+    forgetPeeks();
+    quiet.current = true;
+    setTick((n) => n + 1);
+    setTreeVersion((n) => n + 1);
+  });
 
   const fail = (err: unknown) => {
     if (err instanceof ApiError && err.status === 401) return onExpired();

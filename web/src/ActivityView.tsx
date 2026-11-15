@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, formatAgo, formatWhen } from './api';
 import { I } from './Icons';
+import { useOnLive } from './live';
 
 interface Item {
   at: number;
@@ -113,8 +114,8 @@ export function ActivityView({ onExpired, notify }: { onExpired: () => void; not
   }, [text]);
 
   const fetchPage = useCallback(
-    async (offset: number): Promise<Page | null> => {
-      const params = new URLSearchParams({ offset: String(offset), limit: String(PAGE) });
+    async (offset: number, limit = PAGE): Promise<Page | null> => {
+      const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
       if (q) params.set('q', q);
       if (group) params.set('group', group);
       if (range) params.set('range', range);
@@ -140,6 +141,18 @@ export function ActivityView({ onExpired, notify }: { onExpired: () => void; not
       setHasMore(p.hasMore);
     });
   }, [fetchPage]);
+
+  // New activity appears at the top without losing the pages already scrolled through.
+  useOnLive(() => {
+    if (items === null) return;
+    const id = run.current;
+    void fetchPage(0, Math.min(200, Math.max(PAGE, items.length))).then((p) => {
+      if (id !== run.current || !p) return;
+      setItems(p.items);
+      setTotal(p.total);
+      setHasMore(p.hasMore);
+    });
+  });
 
   const more = useCallback(async () => {
     if (busy.current || !hasMore || items === null) return;

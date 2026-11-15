@@ -17,6 +17,7 @@ Drop files in, organize them, edit documents right in the browser, and hand out 
 
 - **It feels like a real product.** Hover any file for a live peek, press Space for Quick Look, drag files into folders, star favorites to the top.
 - **It finds things.** One search box looks through file names *and* what is inside your files, including Word documents and PDFs.
+- **It stays current.** Lists, search, Trash, links and Activity update live when anything changes, with no reload (a small server-sent-events stream; folder watching covers files dropped in on disk).
 - **It edits things.** Text, code, Markdown and Word documents open in a friendly editor with undo, history and one-click restore.
 - **Sharing is safe and simple.** One link, QR code, expiry and file-type limit in one panel. Other people can upload to you with a pass, and you approve each file.
 - **You stay in control.** Your files sit in plain folders on your own disk. No account with anyone else, nothing phones home.

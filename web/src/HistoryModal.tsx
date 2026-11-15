@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, api, baseOf, formatAgo, formatSize, formatWhen } from './api';
 import { changeCounts, collapse, sideBySide, type Piece } from './diff';
 import { I } from './Icons';
+import { useOnLive } from './live';
 import { Modal } from './Modals';
 import { ConfirmModal } from './Dialogs';
 
@@ -105,6 +106,7 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
   useEffect(() => {
     void load();
   }, [load]);
+  useOnLive(load);
 
   const textual = data?.textual === true;
 

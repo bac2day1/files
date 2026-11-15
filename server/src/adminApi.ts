@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { PassThrough, type Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { registerAdminExtras } from './adminExtras.js';
 import type { Auth } from './auth.js';
@@ -85,6 +85,21 @@ export function registerAdminApi(
     api.addHook('preValidation', auth.rejoin);
     registerAdminExtras(api, { config, search: deps.search, favorites: () => store.data.favorites });
 
+    // Open tabs listen here and refresh themselves when anything in this person's drive changes.
+    api.get('/api/events', async (req, reply) => {
+      const live = req.tenant!.live;
+      const stream = new PassThrough();
+      reply.header('Content-Type', 'text/event-stream').header('Cache-Control', 'no-store, no-transform').header('X-Accel-Buffering', 'no');
+      stream.write('retry: 3000\n\n');
+      const stop = live.subscribe(() => stream.write('data: changed\n\n'));
+      const beat = setInterval(() => stream.write(': keep-alive\n\n'), 25000);
+      req.raw.on('close', () => {
+        stop();
+        clearInterval(beat);
+        stream.end();
+      });
+      return reply.send(stream);
+    });
     /** Resolves starred paths, quietly forgetting ones that no longer exist. */
     async function liveFavorites() {
       const live = [];

@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Config } from './config.js';
 import { Store, type PasskeyRecord, type UserRecord } from './db.js';
 import { Library } from './library.js';
+import { LiveHub } from './live.js';
 import { SearchIndex } from './search.js';
 
 export const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
@@ -17,6 +18,7 @@ export interface Tenant {
   store: Store;
   library: Library;
   search: SearchIndex;
+  live: LiveHub;
 }
 
 declare module 'fastify' {
@@ -84,7 +86,8 @@ export class Tenants {
 
   private build(user: UserRecord, config: Config, store: Store): Tenant {
     for (const dir of [config.filesDir, config.trashDir, config.versionsDir, config.incomingDir]) fs.mkdirSync(dir, { recursive: true });
-    return { id: user.id, user, config, store, library: new Library(config, store), search: new SearchIndex(config) };
+    const search = new SearchIndex(config);
+    return { id: user.id, user, config, store, library: new Library(config, store), search, live: new LiveHub(config.filesDir, () => search.markDirty()) };
   }
 
   private open(user: UserRecord): Tenant {
@@ -129,6 +132,7 @@ export class Tenants {
     const tenant = this.members.get(id);
     if (!tenant) return;
     this.members.delete(id);
+    tenant.live.close();
     this.owner.store.data.users = this.owner.store.data.users.filter((u) => u.id !== id);
     await this.owner.store.save();
     await fs.promises.rm(this.dirFor(id), { recursive: true, force: true });

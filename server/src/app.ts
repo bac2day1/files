@@ -104,9 +104,14 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
     auth.register(admin);
     registerPasskeys(admin, { config, tenants, auth });
     registerUsers(admin, { config, tenants, auth });
-    // Anything that changes files may change what search should find.
+    // Anything that changes files may change what search should find, and open tabs should hear about it.
     admin.addHook('onResponse', async (req, reply) => {
-      if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) req.tenant?.search.markDirty();
+      // Upload chunks only fill a temporary file; the change is announced when the upload completes.
+      const chunk = req.headers['content-type'] === 'application/octet-stream';
+      if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) {
+        req.tenant?.search.markDirty();
+        if (!chunk) req.tenant?.live.ping();
+      }
     });
     registerAdminApi(admin, { config: here, store, auth, uploads, library, search, onChange: () => search.markDirty() });
 
@@ -135,6 +140,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
 
   app.addHook('onClose', async () => {
     clearInterval(prune);
+    for (const t of tenants.all()) t.live.close();
     uploads.close();
   });
   return app;

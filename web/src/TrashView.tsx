@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, formatAgo, formatSize, formatWhen, type TrashEntry } from './api';
 import { ConfirmModal } from './Dialogs';
 import { FileTile, I } from './Icons';
+import { useOnLive } from './live';
 
 interface TrashData {
   items: TrashEntry[];
@@ -39,6 +40,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
   useEffect(() => {
     void load();
   }, [load]);
+  useOnLive(load);
 
   const restore = async (t: TrashEntry) => {
     try {

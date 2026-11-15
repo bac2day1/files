@@ -8,6 +8,7 @@ import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
 import { sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
 import { FileTile, I, StarFilled } from './Icons';
+import { useOnLive } from './live';
 import { EntryTile } from './EntryTile';
 import { Modal, PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
@@ -97,6 +98,16 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
     setTreeVersion((v) => v + 1);
     void load();
   }, [load]);
+
+  // Something changed elsewhere (another tab, a visitor's upload, a file dropped into the folder on disk).
+  useOnLive(changed);
+
+  // Anything that vanished is no longer picked.
+  useEffect(() => {
+    if (!listing) return;
+    const names = new Set(listing.entries.map((e) => e.name));
+    setSelected((s) => (s.size === 0 || [...s].every((n) => names.has(n)) ? s : new Set([...s].filter((n) => names.has(n)))));
+  }, [listing]);
 
   const uploads = useUploads(
     useCallback(

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api, formatAgo, formatSize, formatWhen } from './api';
 import { ConfirmModal } from './Dialogs';
 import { I } from './Icons';
+import { useOnLive } from './live';
 import { Modal, ShareResult } from './Modals';
 
 interface Person {
@@ -180,6 +181,7 @@ export function UsersView({ onExpired, notify }: { onExpired: () => void; notify
   useEffect(() => {
     void load();
   }, [load]);
+  useOnLive(load);
 
   const run = async (fn: () => Promise<void>) => {
     setError('');

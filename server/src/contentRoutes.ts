@@ -64,7 +64,10 @@ export function registerContentRoutes(
     runAs(req.tenant, done);
   });
   app.addHook('preValidation', (req, _reply, done) => runAs(req.tenant ?? tenants.owner, done));
-
+  // A visitor's upload or delete shows up in the owner's open tabs.
+  app.addHook('onResponse', async (req, reply) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400 && req.headers['content-type'] !== 'application/octet-stream') req.tenant?.live.ping();
+  });
   app.addHook('onRequest', async (req, reply) => {
     if (req.headers.host?.toLowerCase() !== config.contentHost) {
       baseHeaders(reply);
