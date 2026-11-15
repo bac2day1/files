@@ -486,12 +486,17 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
             })}
           </nav>
           <div className="actions">
+            {path && (
+              <button className="ghost icon-text" aria-label="Share this folder" onClick={() => setDialog({ kind: 'share', path, isDir: true })}>
+                <I.link size={20} /> <span className="lbl">Share folder</span>
+              </button>
+            )}
             <button className="ghost icon-text" aria-label="New folder" onClick={() => setDialog({ kind: 'folder' })}>
               <I.folderPlus size={20} /> New folder
             </button>
             {path && (
-              <button className="ghost icon-text" aria-label="Create an upload link" onClick={() => setDialog({ kind: 'pass', path })}>
-                <I.inbox size={20} /> <span className="lbl">Upload link</span>
+              <button className="ghost icon-text" aria-label="Request files: make a link so anyone can upload to this folder" title="Make a link so anyone can upload to this folder" onClick={() => setDialog({ kind: 'pass', path })}>
+                <I.folderUp size={20} /> <span className="lbl">Request files</span>
               </button>
             )}
             <button className="primary icon-text" onClick={() => fileInput.current?.click()}>
@@ -779,7 +784,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                 </button>
                 {isDir ? (
                   <button role="menuitem" onClick={run(() => setDialog({ kind: 'pass', path: full }))}>
-                    <I.inbox size={20} /> Upload link
+                    <I.folderUp size={20} /> Request files
                   </button>
                 ) : (
                   <>

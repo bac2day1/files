@@ -353,7 +353,7 @@ export function PassModal({ path, onClose }: { path: string; onClose: () => void
         />
       ) : (
         <>
-          <p className="muted">Creates a private upload link that stops working by itself when the time is up.</p>
+          <p className="muted">Creates a private link that lets anyone you send it to add files to this folder, and stops working by itself when the time is up.</p>
           <label className="field">
             <span>Upload window</span>
             <select value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
@@ -397,7 +397,7 @@ export function PassModal({ path, onClose }: { path: string; onClose: () => void
               Cancel
             </button>
             <button className="primary" disabled={busy || groups.size === 0} onClick={create}>
-              Create upload link
+              Create request link
             </button>
           </div>
         </>

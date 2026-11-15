@@ -92,13 +92,13 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
         ))}
       </div>
 
-      <h2 className="section">Upload links</h2>
+      <h2 className="section">File requests</h2>
       <div className="panel list">
-        {links && passes.length === 0 && <div className="empty muted">No upload links. Use “Upload link” on a folder.</div>}
+        {links && passes.length === 0 && <div className="empty muted">No file requests yet. Use “Request files” on a folder.</div>}
         {passes.map((p) => (
           <div className="item links" key={p.id}>
             <span className="tile tile-upload" style={{ width: 44, height: 44, ['--tile' as string]: '#7c5cff' }}>
-              <I.inbox size={26} />
+              <I.folderUp size={26} />
             </span>
             <span className="name">
               {p.label || p.path || 'Home'}
@@ -118,7 +118,7 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
               )}
               <button
                 className="danger small icon-only"
-                aria-label="Remove this upload link"
+                aria-label="Remove this file request"
                 title="Remove link"
                 onClick={() => setConfirming({ kind: 'passes', id: p.id, name: p.label || p.path || 'Home', expired: p.expired })}
               >

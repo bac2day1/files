@@ -316,7 +316,7 @@ export function SearchView({
                 </button>
                 {isDir ? (
                   <button role="menuitem" onClick={run(() => setDialog({ kind: 'pass', path: m.path }))}>
-                    <I.inbox size={20} /> Upload link
+                    <I.folderUp size={20} /> Request files
                   </button>
                 ) : (
                   <>

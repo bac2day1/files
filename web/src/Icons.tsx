@@ -26,6 +26,7 @@ export const I = {
   link: (p: P) => base(<><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" /><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" /></>, p),
   upload: (p: P) => base(<><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></>, p),
   inbox: (p: P) => base(<><path d="M12 3v11" /><path d="m7.5 10 4.5 4.5 4.5-4.5" /><path d="M3 14v5a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-5" /></>, p),
+  folderUp: (p: P) => base(<><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z" /><path d="M12 16v-5.5" /><path d="m9.5 13 2.5-2.5 2.5 2.5" /></>, p),
   download: (p: P) => base(<><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1" /></>, p),
   trash: (p: P) => base(<><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="m6 7 1 13h10l1-13" /><path d="M10 11v5M14 11v5" /></>, p),
   edit: (p: P) => base(<><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></>, p),
