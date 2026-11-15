@@ -10,4 +10,11 @@ describe('the guide given to new people', () => {
     expect(shipped).not.toMatch(/<img[^>]*src="screenshots\//);
     expect(Buffer.byteLength(shipped)).toBeLessThan(2 * 1024 * 1024);
   });
+
+  it('has page scripts that parse', () => {
+    const html = fs.readFileSync(SOURCE, 'utf8');
+    const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const code of scripts) expect(() => new Function(code)).not.toThrow();
+  });
 });
