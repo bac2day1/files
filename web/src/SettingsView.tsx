@@ -4,9 +4,10 @@ import { ActivityView } from './ActivityView';
 import { api, formatAgo } from './api';
 import { I } from './Icons';
 import { LinksView } from './LinksView';
+import type { SettingsTab } from './route';
 import { UsersView } from './UsersView';
 
-export type SettingsTab = 'activity' | 'links' | 'security' | 'users';
+export type { SettingsTab };
 
 interface Passkey {
   id: string;

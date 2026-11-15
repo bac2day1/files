@@ -15,15 +15,7 @@ import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
 import { StatsModal, compactCount } from './StatsView';
 import { UploadTray, useUploads } from './UploadTray';
 import type { Conflict } from './upload';
-
-const readHash = () => {
-  const raw = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''));
-  return raw.split('/').filter(Boolean).join('/');
-};
-
-export const goTo = (p: string) => {
-  window.location.hash = '/' + p.split('/').map(encodeURIComponent).join('/');
-};
+import { goTo, navigate } from './route';
 
 type Dialog =
   | { kind: 'share'; path: string; isDir: boolean }
@@ -61,8 +53,7 @@ const SHORTCUTS: [string, string][] = [
   ['?', 'Show this list'],
 ];
 
-export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath: (p: string) => void }) {
-  const [path, setPath] = useState(readHash);
+export function FilesView({ onExpired, path, view }: { onExpired: () => void; path: string; view?: string }) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -72,6 +63,8 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
   const [pageDrag, setPageDrag] = useState(false);
   const [treeVersion, setTreeVersion] = useState(0);
   const [look, setLook] = useState<{ items: LookItem[]; index: number } | null>(null);
+  const [closeAsk, setCloseAsk] = useState(0);
+  const dropView = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number; ctx?: boolean; names?: string[] } | null>(null);
   const [sideOpen, setSideOpen] = useState(false);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -123,18 +116,11 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
   );
 
   useEffect(() => {
-    const onHash = () => setPath(readHash());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
-
-  useEffect(() => {
-    onPath(path);
     setSelected(new Set());
     setAnchor(null);
     setSideOpen(false);
     void load();
-  }, [path, load, onPath]);
+  }, [path, load]);
 
   useEffect(() => {
     if (!menu) return;
@@ -366,11 +352,58 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
     setAnchor(name);
   };
 
+  const showLook = (items: LookItem[], index: number) => {
+    setLook({ items, index });
+    dropView.current = null;
+    const target = items[index]?.path;
+    if (!target) return;
+    if (view) navigate({ page: 'files', path, view: target }, { replace: true, state: window.history.state });
+    else navigate({ page: 'files', path, view: target }, { state: { look: true } });
+  };
+
+  /** Closing takes `?view=` off the address. If opening added a history entry, stepping back removes it so Back isn't wasted. */
+  const hideLook = () => {
+    setLook(null);
+    if (!view) return;
+    dropView.current = view;
+    if ((window.history.state as { look?: boolean } | null)?.look) window.history.back();
+    else navigate({ page: 'files', path }, { replace: true });
+  };
+
   const openLook = (name: string) => {
     const files = entries.filter((e) => e.type === 'file' || e.name === name);
     const items = files.map((e) => ({ path: join(path, e.name), name: e.name, isDir: e.type === 'dir' }));
-    setLook({ items, index: Math.max(0, files.findIndex((e) => e.name === name)) });
+    showLook(items, Math.max(0, files.findIndex((e) => e.name === name)));
   };
+
+  // The address decides what Quick Look shows: open it from a link or a refresh, follow Back/Forward, and close it when the address no longer names a file.
+  useEffect(() => {
+    if (view === undefined) {
+      dropView.current = null;
+      if (look) setCloseAsk((n) => n + 1);
+      return;
+    }
+    if (dropView.current === view) return;
+    if (look) {
+      const i = look.items.findIndex((it) => it.path === view);
+      if (i >= 0) {
+        if (i !== look.index) setLook({ ...look, index: i });
+        return;
+      }
+    }
+    if (!listing || listing.path !== path) return;
+    if (parentOf(view) === path) {
+      const files = listing.entries.filter((e) => e.type === 'file');
+      const i = files.findIndex((e) => e.name === baseOf(view));
+      if (i < 0) {
+        navigate({ page: 'files', path }, { replace: true });
+        return;
+      }
+      setLook({ items: files.map((e) => ({ path: join(path, e.name), name: e.name, isDir: false })), index: i });
+    } else {
+      setLook({ items: [{ path: view, name: baseOf(view), isDir: false }], index: 0 });
+    }
+  }, [view, listing, path, look]);
 
   const openEntry = (e: Entry) => (e.type === 'dir' ? goTo(join(path, e.name)) : openLook(e.name));
 
@@ -473,7 +506,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
           onOpen={(f) => {
             setSideOpen(false);
             if (f.type === 'dir') goTo(f.path);
-            else setLook({ items: [{ path: f.path, name: f.name, isDir: false }], index: 0 });
+            else showLook([{ path: f.path, name: f.name, isDir: false }], 0);
           }}
           onUnstar={(f) => void toggleFavorite([f.path], false)}
           onHover={(e, f) => peek.show(e, f.path, f.name, f.type === 'dir')}
@@ -862,13 +895,22 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
         <QuickLook
           items={look.items}
           index={look.index}
-          onIndex={(i) => setLook({ ...look, index: i })}
-          onClose={() => setLook(null)}
+          closeRequest={closeAsk}
+          onStay={() => {
+            const at = look.items[look.index];
+            if (at) navigate({ page: 'files', path, view: at.path }, { state: { look: true } });
+          }}
+          onIndex={(i) => {
+            setLook({ ...look, index: i });
+            const at = look.items[i];
+            if (at) navigate({ page: 'files', path, view: at.path }, { replace: true, state: window.history.state });
+          }}
+          onClose={hideLook}
           onOpenTab={(it) => void openPublic(it.path).catch(fail)}
           onDownload={(it) => (it.isDir ? downloadZip([it.path]) : downloadFile(it.path))}
           onDelete={(it) => askDelete([it.path], true)}
           onRename={(it) => {
-            setLook(null);
+            hideLook();
             setDialog({ kind: 'rename', path: it.path, isDir: it.isDir });
           }}
           onFavorite={(it) => void toggleFavorite([it.path], !entryOf(baseOf(it.path))?.favorite)}
@@ -924,7 +966,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
           onConfirm={() => {
             const { paths, closeLook } = dialog;
             setDialog(null);
-            if (closeLook) setLook(null);
+            if (closeLook) hideLook();
             peek.hide();
             void trash(paths);
           }}

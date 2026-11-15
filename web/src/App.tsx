@@ -5,16 +5,16 @@ import { Invite, Login, Setup } from './AuthViews';
 import { ConfirmModal, Toasts, useToasts } from './Dialogs';
 import { pageTitle } from './fileTypes';
 import { COMPACT, useMedia } from './device';
-import { FilesView, goTo } from './FilesView';
+import { FilesView } from './FilesView';
 import { I } from './Icons';
 import { startLive, useOnLive } from './live';
+import { goTo, navigate, tidyAddress, useRoute, type Route } from './route';
 import { SearchView } from './SearchView';
 import { SettingsView, type SettingsTab } from './SettingsView';
 import { THEME_NAMES, useTheme, type ThemeMode } from './theme';
 import { TrashView } from './TrashView';
 
 type SessionState = 'loading' | 'needs-setup' | 'logged-out' | 'logged-in';
-type Tab = 'files' | 'trash' | 'settings';
 
 const SETTINGS_NAMES: Record<SettingsTab, string> = { activity: 'Activity', links: 'Shared links', security: 'Security', users: 'People' };
 
@@ -28,10 +28,15 @@ export function App() {
   const [passkeys, setPasskeys] = useState(false);
   const [me, setMe] = useState<{ name: string; role: 'admin' | 'member' } | null>(null);
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') ?? '');
-  const [tab, setTab] = useState<Tab>('files');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('activity');
-  const [path, setPath] = useState('');
-  const [query, setQuery] = useState('');
+  const route = useRoute();
+  const tab = route.page === 'search' ? 'files' : route.page;
+  // Where a search starts from (and where clearing it goes back to).
+  const folder = route.page === 'files' ? route.path : route.page === 'search' ? (route.folder ?? '') : '';
+  const lastFolder = useRef(folder);
+  if (route.page === 'files') lastFolder.current = route.path;
+  const lastSettings = useRef<SettingsTab>('activity');
+  if (route.page === 'settings') lastSettings.current = route.tab;
+  const query = route.page === 'search' ? route.q : '';
   const [trashCount, setTrashCount] = useState(0);
   const [version, setVersion] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
@@ -55,6 +60,7 @@ export function App() {
 
   useEffect(() => {
     void refresh();
+    tidyAddress();
   }, [refresh]);
 
   const notify = useCallback((text: string, tone?: 'ok' | 'error') => push(text, tone ? { tone } : {}), [push]);
@@ -64,6 +70,14 @@ export function App() {
   const waiting = approvals.items.length;
 
   const searching = query.trim().length > 0;
+  const admin = me?.role !== 'member';
+
+  // A search address with nothing to search for, or a page someone isn't allowed, settles on the nearest real place.
+  useEffect(() => {
+    if (state !== 'logged-in') return;
+    if (route.page === 'search' && !route.q.trim()) navigate({ page: 'files', path: route.folder ?? '' }, { replace: true });
+    if (route.page === 'settings' && route.tab === 'users' && me && !admin) navigate({ page: 'settings', tab: 'activity' }, { replace: true });
+  }, [state, route, me, admin]);
 
   useEffect(() => {
     if (state !== 'logged-in') {
@@ -72,11 +86,11 @@ export function App() {
     }
     const where = searching
       ? pageTitle('', `Search: ${query.trim()}`)
-      : tab === 'files'
-        ? pageTitle(path)
-        : pageTitle('', tab === 'trash' ? 'Trash' : `Settings · ${SETTINGS_NAMES[settingsTab]}`);
+      : route.page === 'files'
+        ? pageTitle(route.path)
+        : pageTitle('', route.page === 'settings' ? `Settings · ${SETTINGS_NAMES[route.tab]}` : 'Trash');
     document.title = waiting > 0 ? `(${waiting}) ${where}` : where;
-  }, [state, tab, settingsTab, path, searching, query, waiting]);
+  }, [state, route, searching, query, waiting]);
 
   useEffect(() => {
     if (state !== 'logged-in') return;
@@ -150,16 +164,21 @@ if (invite) {
     fn();
   };
 
-  const pick = (t: Tab) => {
-    setQuery('');
-    setTab(t);
-  };
+  const pick = (t: 'trash' | 'settings') => navigate(t === 'trash' ? { page: 'trash' } : { page: 'settings', tab: lastSettings.current });
 
-  const home = () => {
-    setQuery('');
-    setTab('files');
-    goTo('');
+  const home = () => goTo('');
+
+  /** Typing starts a search (one history entry); further typing just updates it; emptying the box goes back to the folder. */
+  const typeQuery = (v: string) => {
+    if (route.page === 'search') {
+      if (v === '') navigate({ page: 'files', path: route.folder ?? '' }, { replace: true });
+      else navigate({ ...route, q: v }, { replace: true });
+    } else if (v.trim()) {
+      navigate({ page: 'search', q: v, ...(lastFolder.current ? { folder: lastFolder.current } : {}) });
+    }
   };
+  const searchRoute = route.page === 'search' ? route : null;
+  const setSearch = (patch: Partial<Extract<Route, { page: 'search' }>>) => searchRoute && navigate({ ...searchRoute, ...patch }, { replace: true });
 
   return (
     <div className="shell">
@@ -179,10 +198,10 @@ if (invite) {
             placeholder={compact ? 'Search files' : 'Search names and contents  ( / )'}
             aria-label="Search files"
             enterKeyHint="search"
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => typeQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
-                setQuery('');
+                typeQuery('');
                 e.currentTarget.blur();
               }
             }}
@@ -241,24 +260,24 @@ if (invite) {
         </div>
       </header>
       <main className={`page${!searching && tab === 'files' ? ' wide' : ''}`}>
-        {searching ? (
+        {searching && searchRoute ? (
           <SearchView
             query={query.trim()}
-            scopePath={path}
-            onGoto={(dir) => {
-              setQuery('');
-              setTab('files');
-              goTo(dir);
-            }}
+            scopePath={folder}
+            type={searchRoute.type ?? 'all'}
+            here={!!searchRoute.here}
+            onType={(type) => setSearch({ type })}
+            onHere={(here) => setSearch({ here })}
+            onGoto={(dir) => goTo(dir)}
             onExpired={refresh}
             onError={showError}
             onChanged={bump}
             push={push}
           />
-        ) : tab === 'files' ? (
-          <FilesView onExpired={refresh} onPath={setPath} />
-        ) : tab === 'settings' ? (
-          <SettingsView tab={settingsTab} onTab={setSettingsTab} onExpired={refresh} notify={notify} admin={me?.role !== 'member'} />
+        ) : route.page === 'files' ? (
+          <FilesView onExpired={refresh} path={route.path} view={route.view} />
+        ) : route.page === 'settings' ? (
+          <SettingsView tab={route.tab} onTab={(t) => navigate({ page: 'settings', tab: t })} onExpired={refresh} notify={notify} admin={admin} />
         ) : (
           <TrashView onExpired={refresh} onChanged={bump} notify={notify} />
         )}

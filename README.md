@@ -186,6 +186,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Folders in a left sidebar, with drag and drop between folders and rows, drag files onto the page to upload, and (Chromium browsers) drag a single file or folder out to the desktop to save it
 - Favorites pinned at the top of the sidebar (star, or press `F`)
 - Sortable columns, a file-type column, multi-select with a quick action bar
+- Every place has its own address (folders, a file open in Quick Look, Trash, each Settings tab, searches with their filters), so refresh keeps you where you were, Back/Forward work, and you can bookmark or paste a link straight to a spot
 - Right-click a file (or a selection) for a full action menu, including group actions like move, share and ZIP
 - "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
 - Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page

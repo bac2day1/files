@@ -426,7 +426,7 @@ footer{margin-top:60px;color:var(--muted);font-size:14px}
       <h4>6. Features to build</h4>
       <ul>
         <li><b>Sign-in</b>: auto-submit on the sixth digit, passkeys, backup codes, setup screen.</li>
-        <li><b>Browse</b>: folder tree sidebar (also a drag target), sortable Name/Type/Size/Modified columns (folders first, natural sort, remembered), file-type tiles, 44 px tiles and 42 px action buttons, checkboxes and click/Ctrl/Shift selection, a selection bar whose space is reserved and that fades in and out, breadcrumbs, logo as home, page titles that follow the folder, light/dark toggle saved to the device, mobile drawer under 900 px.</li>
+        <li><b>Browse</b>: folder tree sidebar (also a drag target), sortable Name/Type/Size/Modified columns (folders first, natural sort, remembered), file-type tiles, 44 px tiles and 42 px action buttons, checkboxes and click/Ctrl/Shift selection, a selection bar whose space is reserved and that fades in and out, breadcrumbs, logo as home, page titles that follow the folder, a real address for every place (<code>web/src/route.ts</code>: <code>/</code> Home, <code>/files/&lt;folder&gt;?view=&lt;file path&gt;</code> for Quick Look, <code>/trash</code>, <code>/settings/activity|links|security|people</code>, <code>/search?q=&amp;type=&amp;folder=&amp;here=1</code>; history push for moves between places, replace while typing or flipping files; old <code>/#/folder</code> links are rewritten; the server already answers unknown paths with the app), light/dark toggle saved to the device, mobile drawer under 900 px.</li>
         <li><b>Favorites</b>: star or press <code>F</code>; a collapsible Favorites panel at the top of the left sidebar. Stars follow renames and moves.</li>
         <li><b>Organize</b>: rename (F2), move by drag and drop or a picker, warn before moving into a shared folder, new folder. Links, favorites and versions follow renames and moves.</li>
         <li><b>Preview</b>: hover card after 0.4 s only over the file icon or name (text excerpt, thumbnail, folder summary, rendered HTML page in a scaled sandboxed iframe), Quick Look with arrow keys, keyboard shortcuts that act on the row under the pointer even while a preview is open (<code>/</code>, Space, Enter, F, F2, Delete, Ctrl+A, Esc, ?). Shortcuts ignore typing fields and dialogs.</li>
@@ -459,7 +459,7 @@ footer{margin-top:60px;color:var(--muted);font-size:14px}
       </ol>
       <h4>8. Definition of done</h4>
       <ul>
-        <li><code>npm run typecheck</code>, <code>npm test</code> and <code>npm run build</code> all pass (the reference has 116 tests).</li>
+        <li><code>npm run typecheck</code>, <code>npm test</code> and <code>npm run build</code> all pass (the reference has 118 tests).</li>
         <li>Browser check on two <code>*.localhost</code> hosts: sign in, upload, hover preview, edit and save, share link opens on the content host, and a share link never works on the admin host.</li>
         <li>Keep tests meaningful: path traps, token reuse per folder, trash restore, approvals, passkey rules, search and ZIP limits, 409 on stale edits, HTML sandbox headers.</li>
       </ul>

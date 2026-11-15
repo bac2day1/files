@@ -231,6 +231,8 @@ export function QuickLook({
   onRename,
   onFavorite,
   onChanged,
+  closeRequest = 0,
+  onStay,
 }: {
   items: LookItem[];
   index: number;
@@ -242,6 +244,10 @@ export function QuickLook({
   onRename?: (item: LookItem) => void;
   onFavorite?: (item: LookItem) => void;
   onChanged?: () => void;
+  /** Bumped when something outside (like the browser's Back button) wants Quick Look closed. Unsaved edits still get asked about. */
+  closeRequest?: number;
+  /** Called when the person chose to keep editing after such a request. */
+  onStay?: () => void;
 }) {
   const item = items[index];
   const [peek, setPeek] = useState<Peek | null>(null);
@@ -301,6 +307,20 @@ export function QuickLook({
     },
     [dirty],
   );
+
+  const asked = useRef(false);
+  const seenRequest = useRef(closeRequest);
+  const latest = useRef({ leave, onClose });
+  latest.current = { leave, onClose };
+  useEffect(() => {
+    if (closeRequest === seenRequest.current) return;
+    seenRequest.current = closeRequest;
+    asked.current = true;
+    latest.current.leave(() => {
+      asked.current = false;
+      latest.current.onClose();
+    });
+  }, [closeRequest]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -469,9 +489,14 @@ export function QuickLook({
         <UnsavedModal
           name={item.name}
           saving={savingLeave}
-          onKeep={() => setPending(null)}
+          onKeep={() => {
+            setPending(null);
+            if (asked.current) onStay?.();
+            asked.current = false;
+          }}
           onDiscard={() => {
             const go = pending;
+            asked.current = false;
             setPending(null);
             setDirty(false);
             go();

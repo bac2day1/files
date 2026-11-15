@@ -35,6 +35,10 @@ type Dialog =
 export function SearchView({
   query,
   scopePath,
+  type,
+  here,
+  onType,
+  onHere,
   onGoto,
   onExpired,
   onError,
@@ -43,14 +47,18 @@ export function SearchView({
 }: {
   query: string;
   scopePath: string;
+  type: string;
+  here: boolean;
+  onType: (type: string) => void;
+  onHere: (here: boolean) => void;
   onGoto: (dir: string) => void;
   onExpired: () => void;
   onError: (msg: string) => void;
   onChanged: () => void;
   push: (text: string, opts?: Pick<ToastData, 'action' | 'tone'>) => void;
 }) {
-  const [type, setType] = useState('all');
-  const [here, setHere] = useState(false);
+  const setType = onType;
+  const setHere = onHere;
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [meaningUsed, setMeaningUsed] = useState(false);
   const [look, setLook] = useState<number | null>(null);
