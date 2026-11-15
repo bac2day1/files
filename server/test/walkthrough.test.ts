@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain script without types
-import { SOURCE, TARGET, pack } from '../../scripts/pack-walkthrough.mjs';
+import { SIZZLE, SOURCE, TARGET, pack, sizzle } from '../../scripts/pack-walkthrough.mjs';
+
+const inlineScripts = (html: string) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 
 describe('the guide given to new people', () => {
   it('matches the current walkthrough and stands on its own', () => {
@@ -12,9 +14,17 @@ describe('the guide given to new people', () => {
   });
 
   it('has page scripts that parse', () => {
-    const html = fs.readFileSync(SOURCE, 'utf8');
-    const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const scripts = inlineScripts(fs.readFileSync(SOURCE, 'utf8'));
     expect(scripts.length).toBeGreaterThan(0);
     for (const code of scripts) expect(() => new Function(code)).not.toThrow();
+  });
+
+  it('has a sizzle page cut from the current walkthrough', () => {
+    const page = fs.readFileSync(SIZZLE, 'utf8');
+    expect(page, 'run: node scripts/pack-walkthrough.mjs').toBe(sizzle(fs.readFileSync(SOURCE, 'utf8')));
+    expect(page).toContain('id="rStage"');
+    expect(page).toContain('id="recipe"');
+    expect(page).not.toContain('id="tour"');
+    for (const code of inlineScripts(page)) expect(() => new Function(code)).not.toThrow();
   });
 });

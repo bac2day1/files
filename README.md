@@ -284,7 +284,7 @@ server/src   API, auth, uploads, search, documents, image conversion, sharing pa
 server/test  API and image tests
 web/src      The interface (files, editor, history, settings, share, preview)
 web/test     Interface logic tests
-docs         Interactive tour, screenshots, setup guide
+docs         Interactive tour, sizzle page (generated from the tour), screenshots, setup guide
 ```
 
 ## Good to know
