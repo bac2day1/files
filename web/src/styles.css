@@ -579,7 +579,10 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .modal.xl { max-width: min(1180px, 100%); }
 .hist { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; height: min(640px, calc(100vh - 230px)); min-height: 320px; }
 .hist-list { display: grid; align-content: start; gap: 4px; min-height: 0; overflow: auto; }
-.hist-item { display: grid; justify-items: start; gap: 0; text-align: left; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; }
+.hist-item { display: flex; align-items: center; justify-content: flex-start; gap: 10px; text-align: left; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; width: 100%; }
+.hist-text { display: grid; justify-items: start; min-width: 0; }
+.hist-no { flex: 0 0 auto; min-width: 30px; padding: 0 6px; border-radius: 999px; text-align: center; font-size: 12px; font-weight: 700; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--panel2); }
+.hist-item.on .hist-no { color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .hist-item:hover { background: var(--panel2); }
 .hist-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .hist-main { min-width: 0; min-height: 0; overflow: auto; }

@@ -159,6 +159,8 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
   };
 
   const label = (v: Version) => (v.id === oldestId && textual ? 'Original' : v.reason ? REASONS[v.reason] ?? 'Earlier copy' : 'Earlier copy');
+  // Oldest copy is v1 and the current file is the newest number, matching the chip in the file list.
+  const numberOf = (v: Version) => versions.length - versions.indexOf(v);
 
   return (
     <Modal title={`History · ${baseOf(path)}`} onClose={onClose} wide="xl">
@@ -168,17 +170,23 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
         <div className="hist">
           <div className="hist-list" role="listbox" aria-label="Versions">
             <button className={`hist-item${picked === CURRENT ? ' on' : ''}`} role="option" aria-selected={picked === CURRENT} onClick={() => setPicked(CURRENT)}>
-              <strong>Current</strong>
-              <small className="muted">
-                {formatSize(data.current.size)} · {formatAgo(data.current.mtime)}
-              </small>
+              <span className="hist-no">v{versions.length + 1}</span>
+              <span className="hist-text">
+                <strong>Current</strong>
+                <small className="muted">
+                  {formatSize(data.current.size)} · {formatAgo(data.current.mtime)}
+                </small>
+              </span>
             </button>
             {versions.map((v) => (
               <button key={v.id} className={`hist-item${picked === v.id ? ' on' : ''}`} role="option" aria-selected={picked === v.id} onClick={() => setPicked(v.id)}>
-                <strong>{label(v)}</strong>
-                <small className="muted">
-                  {formatSize(v.size)} · {formatWhen(v.savedAt)}
-                </small>
+                <span className="hist-no">v{numberOf(v)}</span>
+                <span className="hist-text">
+                  <strong>{label(v)}</strong>
+                  <small className="muted">
+                    {formatSize(v.size)} · {formatWhen(v.savedAt)}
+                  </small>
+                </span>
               </button>
             ))}
             {versions.length === 0 && <p className="muted tiny pad">No earlier copies yet. Every edit you save, and every file you replace by uploading, is kept here.</p>}
@@ -197,7 +205,7 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
               <>
                 <div className="hist-actions">
                   <span>
-                    <strong>{label(chosen)}</strong>
+                    <strong>v{numberOf(chosen)} · {label(chosen)}</strong>
                     <small className="muted"> · this copy stopped being current {formatAgo(chosen.replacedAt)}</small>
                   </span>
                   <span className="row-actions">
