@@ -227,10 +227,11 @@ export function VideoPlayer({
     return () => window.removeEventListener('keydown', onKey);
   }, [toggle, skipBy, onTheater, pip, canPip, applySpeed, speed]);
 
-  // While the video plays, the arrow keys skip in the video instead of moving to another file.
+  // While the video plays, left/right skip in the video and up/down change the volume, instead of moving to another file or scrolling the page.
   useEffect(() => {
     const onArrow = (e: KeyboardEvent) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const k = e.key;
+      if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'ArrowUp' && k !== 'ArrowDown') return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const t = e.target as HTMLElement;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable) return;
@@ -238,11 +239,18 @@ export function VideoPlayer({
       if (!v || v.paused || v.ended) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      skipBy(e.key === 'ArrowRight' ? 10 : -5);
+      if (k === 'ArrowRight') skipBy(10);
+      else if (k === 'ArrowLeft') skipBy(-5);
+      else {
+        const next = Math.round(Math.min(1, Math.max(0, (v.muted ? 0 : v.volume) + (k === 'ArrowUp' ? 0.1 : -0.1))) * 100) / 100;
+        setVol(next);
+        v.muted = next === 0;
+        say(`Volume ${Math.round(next * 100)}%`);
+      }
     };
     window.addEventListener('keydown', onArrow, true);
     return () => window.removeEventListener('keydown', onArrow, true);
-  }, [skipBy]);
+  }, [skipBy, say]);
 
   // Space plays or pauses instead of closing the viewer. On a focused button it keeps its normal "press" meaning.
   useEffect(() => {

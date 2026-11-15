@@ -227,6 +227,13 @@
   seek.addEventListener('pointermove', function (ev) { if (dragging) seekTo(ev); });
   seek.addEventListener('pointerup', function () { dragging = false; seek.classList.remove('drag'); });
 
+  function nudgeVolume(by) {
+    var now = video.muted ? 0 : video.volume;
+    var next = Math.round(Math.min(1, Math.max(0, now + by)) * 100) / 100;
+    video.volume = next;
+    video.muted = next === 0;
+  }
+
   document.addEventListener('keydown', function (ev) {
     if (ev.target === vol || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
@@ -238,8 +245,8 @@
     else if (k === ']' || k === '>') stepSpeed(1);
     else if (k === '[' || k === '<') stepSpeed(-1);
     else if (k === 'p' && !pipBtn.hidden) pip();
-    else if (k === 'ArrowUp') { ev.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); }
-    else if (k === 'ArrowDown') { ev.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); }
+    else if (k === 'ArrowUp') { ev.preventDefault(); nudgeVolume(0.1); }
+    else if (k === 'ArrowDown') { ev.preventDefault(); nudgeVolume(-0.1); }
     else if (k === 'f') toggleFull();
     else if (k === 'm') video.muted = !video.muted;
   });
