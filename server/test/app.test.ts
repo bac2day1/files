@@ -861,6 +861,22 @@ describe('search', () => {
     expect((await admin('GET', '/api/search?q=x&type=bogus')).statusCode).toBe(400);
   });
 
+  it('rates each result Strong, Good or Possible and lists stronger ones first', async () => {
+    await seed();
+    const strengthOf = async (q: string, p: string) => (await find(q)).hits.find((h: { path: string }) => h.path === p)?.strength;
+    expect(await strengthOf('basil', 'Recipes/soup.txt')).toBe('strong');
+    expect(await strengthOf('"tomato soup"', 'Recipes/soup.txt')).toBe('strong');
+    expect(await strengthOf('recipes', 'Recipes')).toBe('strong');
+    expect(await strengthOf('tomatto', 'Recipes/soup.txt')).toBe('good');
+    expect(await strengthOf('choc', 'Recipes/cake.md')).toBe('good');
+    expect(await strengthOf('automobile', 'car-manual.txt')).toBe('possible');
+    await uploadAdmin('', 'salad.txt', Buffer.from('Fresh tomatoes and cucumber.'));
+    expect(await strengthOf('tomato', 'salad.txt')).toBe('good');
+    const order = (await find('tomato')).hits.map((h: { strength: string }) => h.strength);
+    expect(order).toEqual([...order].sort((a, b) => ['strong', 'good', 'possible'].indexOf(a) - ['strong', 'good', 'possible'].indexOf(b)));
+    expect(order).toEqual(expect.arrayContaining(['strong', 'good']));
+  });
+
   it('flags starred files and folders in the results', async () => {
     await seed();
     await admin('POST', '/api/favorites', { path: 'Recipes/soup.txt', favorite: true });

@@ -140,6 +140,8 @@ export interface SearchHit {
   size: number;
   mtime: number;
   via: 'name' | 'words' | 'meaning';
+  /** How well it matches: the whole search in the name or every word as written, every word found loosely, or only similar meaning / part of the question. */
+  strength: 'strong' | 'good' | 'possible';
   snippet?: { t: string; m: boolean }[];
   favorite?: boolean;
 }

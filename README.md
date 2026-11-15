@@ -195,6 +195,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 
 **Find**
 - One search box for file names and file contents (word matches and meaning-style matches), including `.docx` text
+- Every result is labelled **Strong**, **Good** or **Possible** with a three-bar signal (whole search in the name or every word as typed / every word found loosely / similar meaning or part of the search), strongest first
 - Every result has the full options menu (share, rename, move, versions, trash, favorite) plus **Go to folder**
 - Hover a result for a larger preview that highlights the first match in the document
 

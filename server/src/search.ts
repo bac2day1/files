@@ -149,8 +149,16 @@ export interface Hit {
   mtime: number;
   score: number;
   via: 'name' | 'words' | 'meaning';
+  /**
+   * How well it matches, in plain terms. strong: the name holds the whole search, or every word/phrase appears as written.
+   * good: every word found, some through close spellings or word starts. possible: found only by similar meaning or by part of the question.
+   */
+  strength: Strength;
   snippet?: Snippet[];
 }
+
+export type Strength = 'strong' | 'good' | 'possible';
+const RANK: Record<Strength, number> = { strong: 3, good: 2, possible: 1 };
 
 export type SearchMode = 'exact' | 'smart';
 
@@ -158,6 +166,7 @@ interface Scored {
   doc: Doc;
   score: number;
   via: Hit['via'];
+  strength: Strength;
   snippet?: Snippet[];
 }
 
@@ -443,7 +452,8 @@ export class SearchIndex {
       // Longer questions need most of their ideas present, so one stray word does not count as a match.
       if (matched === 0 || matched < Math.ceil(qStems.length / 2)) continue;
       const snippet = d.text ? this.snippetFor(d, needles) : undefined;
-      out.push({ doc: d, score: score * (matched / qStems.length), via: usedSimilar ? 'meaning' : 'words', snippet });
+      const strength: Strength = usedSimilar || matched < qStems.length ? 'possible' : 'good';
+      out.push({ doc: d, score: score * (matched / qStems.length), via: usedSimilar ? 'meaning' : 'words', strength, snippet });
     }
     return out.sort((a, b) => b.score - a.score).slice(0, 40);
   }
@@ -489,6 +499,7 @@ export class SearchIndex {
       let nameHit = false;
       let textHit = false;
       let ok = true;
+      let allExact = true;
       const matchedWords: string[] = [];
 
       for (let ti = 0; ti < terms.length; ti++) {
@@ -498,6 +509,7 @@ export class SearchIndex {
         else if (d.nameWords.some((w) => w.startsWith(term))) nameScore = 3;
         else if (d.nameLower.includes(term)) nameScore = 2.5;
         else if (term.length >= 5 && d.nameWords.some((w) => within1(term, w))) nameScore = 1.5;
+        if (nameScore !== 5 && !d.tf?.get(term)) allExact = false;
 
         let contentScore = 0;
         if (d.tf) {
@@ -534,11 +546,12 @@ export class SearchIndex {
         matchedWords.push(p);
       }
       if (!ok) continue;
-      if (whole && d.nameLower.includes(whole)) score += 4;
+      const wholeInName = !!whole && d.nameLower.includes(whole);
+      if (wholeInName) score += 4;
 
       let snippet: Snippet[] | undefined;
       if (textHit && d.text && d.textLower) snippet = this.snippetFor(d, [...phrases, ...matchedWords]);
-      out.push({ doc: d, score, via: nameHit ? 'name' : 'words', snippet });
+      out.push({ doc: d, score, via: nameHit ? 'name' : 'words', strength: wholeInName || allExact ? 'strong' : 'good', snippet });
     }
     return out.sort((a, b) => b.score - a.score).slice(0, 60);
   }
@@ -610,14 +623,16 @@ export class SearchIndex {
         if (cur) {
           cur.rrf += rrf;
           if (!cur.s.snippet && s.snippet) cur.s.snippet = s.snippet;
+          // The best reason anything found it is how strong the match is.
+          if (RANK[s.strength] > RANK[cur.s.strength]) cur.s.strength = s.strength;
         } else ranked.set(s.doc.path, { s: { ...s }, rrf });
       });
     };
     add(lex, 1);
     if (mode === 'smart') add(meaning, 0.8);
 
-    const hits: Hit[] = [...ranked.values()]
-      .sort((a, b) => b.rrf - a.rrf)
+    let hits: Hit[] = [...ranked.values()]
+      .sort((a, b) => RANK[b.s.strength] - RANK[a.s.strength] || b.rrf - a.rrf)
       .slice(0, limit)
       .map(({ s, rrf }) => ({
         path: s.doc.path,
@@ -629,12 +644,14 @@ export class SearchIndex {
         mtime: s.doc.mtime,
         score: Math.round(rrf * 10000) / 10000,
         via: s.via,
+        strength: s.strength,
         snippet: s.snippet,
       }));
 
     // Folders match by name only.
     if (!type || type === 'folder') {
       const terms = tokenize(q).filter((t) => !STOP.has(t));
+      const whole = normalise(q.replace(/"/g, '')).trim();
       if (terms.length) {
         const found: Hit[] = [];
         for (const f of this.folders) {
@@ -642,6 +659,7 @@ export class SearchIndex {
           const name = f.split('/').at(-1)!;
           const lower = normalise(name);
           if (terms.every((t) => lower.includes(t))) {
+            const words = tokenize(name);
             found.push({
               path: f,
               dir: f.split('/').slice(0, -1).join('/'),
@@ -652,10 +670,12 @@ export class SearchIndex {
               mtime: 0,
               score: 1,
               via: 'name',
+              strength: lower.includes(whole) || terms.every((t) => words.includes(t)) ? 'strong' : 'good',
             });
           }
         }
-        hits.unshift(...found.slice(0, 8));
+        // Folders lead within their strength group; the sort keeps that order.
+        hits = [...found.slice(0, 8), ...hits].sort((a, b) => RANK[b.strength] - RANK[a.strength]);
       }
     }
     return { hits: hits.slice(0, limit), mode, meaningUsed };

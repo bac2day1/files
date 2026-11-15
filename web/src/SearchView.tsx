@@ -22,6 +22,28 @@ const TYPES = [
 
 const VIA: Record<SearchHit['via'], string> = { name: 'Name match', words: 'Found inside', meaning: 'Similar meaning' };
 
+const STRENGTH: Record<SearchHit['strength'], { label: string; bars: number; why: string }> = {
+  strong: { label: 'Strong', bars: 3, why: 'The name holds your whole search, or every word appears just as you typed it.' },
+  good: { label: 'Good', bars: 2, why: 'Every word was found, some through close spellings or the start of a longer word.' },
+  possible: { label: 'Possible', bars: 1, why: 'Found through words with a similar meaning, or only part of your search matched.' },
+};
+
+/** A three-bar signal: more bars, better match. */
+function Strength({ hit, compact }: { hit: SearchHit; compact?: boolean }) {
+  const s = STRENGTH[hit.strength];
+  return (
+    <span className={`strength s-${hit.strength}${compact ? ' compact' : ''}`} title={`${s.label} match. ${s.why}`} aria-label={`${s.label} match, ${VIA[hit.via].toLowerCase()}`}>
+      <svg viewBox="0 0 14 12" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <rect key={i} x={i * 5} y={8 - i * 4} width="3.4" height={4 + i * 4} rx="1" className={i < s.bars ? 'on' : ''} />
+        ))}
+      </svg>
+      <b>{s.label}</b>
+      {!compact && <span className="via-text"> · {VIA[hit.via]}</span>}
+    </span>
+  );
+}
+
 type Dialog =
   | { kind: 'share'; path: string; isDir: boolean }
   | { kind: 'pass'; path: string }
@@ -239,6 +261,7 @@ export function SearchView({
                       <StarFilled size={14} />
                     </span>
                   )}
+                  <Strength hit={h} compact />
                 </span>
                 <div className="muted tiny hit-path">
                   {h.dir ? h.dir.split('/').join(' / ') : 'Home'}
@@ -250,7 +273,7 @@ export function SearchView({
                   </div>
                 )}
               </div>
-              <span className={`via via-${h.via}`}>{VIA[h.via]}</span>
+              <Strength hit={h} />
               <span className="row-actions">
                 {!isDir && (
                   <button className="act" aria-label={`Download ${h.name}`} title="Download" onClick={() => downloadFile(h.path)}>
