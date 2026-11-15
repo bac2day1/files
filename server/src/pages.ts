@@ -186,20 +186,23 @@ export function uploadPage(opts: {
 <h1>${esc(heading)}</h1>
 ${opts.message ? `<p class="note">${esc(opts.message)}</p>` : ''}
 <div class="crumbs" id="countdown"></div>
-<div class="drop" id="drop" tabindex="0" role="button"><strong>Drop files here</strong>or click to choose</div>
+<section class="drop" id="drop" aria-label="Your uploads">
+<button type="button" class="drop-empty" id="drop-empty"><strong>Drop files here</strong>or click to choose</button>
+<div class="mine-head" id="mine-head" hidden><strong>Your uploads</strong><span>Only visible on this device while the link is open</span><button type="button" class="addbtn" id="add">Add files</button></div>
+<div id="mine-list"></div>
+</section>
 <section class="types" aria-label="Accepted file types">
 <div class="types-head"><strong>What you can upload</strong><span>Up to ${fmtSize(opts.maxFileBytes)} each</span></div>
 ${groups}
 </section>
 ${opts.approval ? '<div class="hint">The owner looks over uploads before they are added.</div>' : ''}
-<div class="uploads" id="list"></div>
-<section class="mine" id="mine" aria-label="Your uploads" hidden>
-<div class="mine-head"><strong>Your uploads</strong><span>Only visible on this device while the link is open</span></div>
-<div id="mine-list"></div>
-</section>
-<div class="thanks" id="thanks" hidden><strong>All done, thank you!</strong><span>${opts.approval ? 'Your files were sent for the owner to review.' : 'Your files were delivered.'}</span></div>
 <input type="file" id="file" multiple hidden accept="${esc(accept)}">
-</main>`,
+</main>
+<div class="drop-veil" id="veil" hidden aria-hidden="true"><div class="drop-card"><svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><strong>Drop to upload to “${esc(opts.folderName)}”</strong></div></div>
+<div class="tray" id="tray" hidden role="status" aria-live="polite">
+<div class="tray-head"><strong id="tray-count"></strong><span class="tray-speed" id="tray-speed"></span><span class="tray-actions" id="tray-actions"></span></div>
+<div class="tray-list" id="tray-list"></div>
+</div>`,
     { script: 'upload.js' },
   );
 }

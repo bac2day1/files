@@ -6,9 +6,10 @@
   var maxBytes = Number(page.getAttribute('data-max')) || Infinity;
   var closesAt = Number(page.getAttribute('data-closes'));
   var drop = document.getElementById('drop');
+  var dropEmpty = document.getElementById('drop-empty');
   var input = document.getElementById('file');
-  var list = document.getElementById('list');
   var countdown = document.getElementById('countdown');
+  var approval = page.getAttribute('data-approval') === '1';
 
   // This browser's private id: it is how the page knows which uploaded files are yours without any sign-in.
   var guest = (function () {
@@ -57,7 +58,7 @@
   }
 
   // ---- Your uploads: what this browser has sent through the link, with a way to take a file back ----
-  var mine = document.getElementById('mine');
+  var mineHead = document.getElementById('mine-head');
   var mineList = document.getElementById('mine-list');
   var STATES = { live: 'Delivered', waiting: 'Waiting for the owner', approved: 'Accepted' };
   var TRASH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
@@ -73,9 +74,20 @@
     return d + ' day' + (d === 1 ? '' : 's') + ' ago';
   }
 
-  function renderMine(items) {
-    mine.hidden = items.length === 0;
-    mineList.replaceChildren.apply(mineList, items.map(function (it) {
+  var items = [];
+  var hasMine = false;
+  function showDrop() {
+    // The uploads list takes over the drop area once there is something to show, and the prompt returns when it is empty.
+    var busy = items.length > 0;
+    dropEmpty.hidden = hasMine || busy;
+    mineHead.hidden = !(hasMine || busy);
+    drop.classList.toggle('has', hasMine || busy);
+  }
+
+  function renderMine(list) {
+    hasMine = list.length > 0;
+    showDrop();
+    mineList.replaceChildren.apply(mineList, list.map(function (it) {
       var row = document.createElement('div');
       row.className = 'mine-row ' + it.state;
       var info = document.createElement('div');
@@ -113,7 +125,7 @@
   refreshMine();
   setInterval(refreshMine, 60000);
 
-  function sendChunk(id, offset, blob, onProgress) {
+  function sendChunk(id, offset, blob, onProgress, signal) {
     return new Promise(function (resolve, reject) {
       var x = new XMLHttpRequest();
       x.open('PUT', base + '/api/' + id + '?offset=' + offset);
@@ -126,21 +138,24 @@
         var err = new Error(msg); err.fatal = x.status !== 409 && x.status < 500; reject(err);
       };
       x.onerror = function () { reject(new Error('Network problem')); };
+      x.onabort = function () { var err = new Error('Cancelled'); err.name = 'AbortError'; err.fatal = true; reject(err); };
+      signal.addEventListener('abort', function () { x.abort(); });
       x.send(blob);
     });
   }
 
-  async function uploadOne(file, ui) {
+  async function uploadOne(file, onProgress, signal) {
     if (file.size > maxBytes) throw new Error('Larger than the ' + fmtSize(maxBytes) + ' limit');
     var created = await api('POST', '/api', { name: file.name, size: file.size });
     var offset = 0;
     var retries = 0;
     while (offset < file.size) {
+      if (signal.aborted) { var gone = new Error('Cancelled'); gone.name = 'AbortError'; throw gone; }
       var end = Math.min(file.size, offset + chunk);
       try {
         await sendChunk(created.id, offset, file.slice(offset, end), function (loaded) {
-          ui.set((offset + loaded) / file.size, Math.round(((offset + loaded) / file.size) * 100) + '%');
-        });
+          onProgress((offset + loaded) / file.size);
+        }, signal);
         offset = end;
         retries = 0;
       } catch (e) {
@@ -152,58 +167,202 @@
     return api('POST', '/api/' + created.id + '/complete', {});
   }
 
-  function makeRow(name) {
-    var row = document.createElement('div');
-    row.className = 'up';
-    var top = document.createElement('div');
-    top.className = 'top';
-    var n = document.createElement('span');
-    n.textContent = name;
-    var state = document.createElement('span');
-    state.className = 'state';
-    state.textContent = 'Waiting…';
-    top.append(n, state);
-    var bar = document.createElement('div');
-    bar.className = 'bar';
-    var fill = document.createElement('i');
-    bar.appendChild(fill);
-    row.append(top, bar);
-    list.prepend(row);
-    // Newest activity first: a row moves to the top when it starts, finishes or fails.
-    function bump() { if (list.firstChild !== row) list.prepend(row); }
-    return {
-      start: function () { bump(); fill.style.width = '0%'; state.textContent = 'Uploading…'; },
-      set: function (f, text) { fill.style.width = f * 100 + '%'; state.textContent = text; },
-      done: function () { bump(); row.classList.add('done'); fill.style.width = '100%'; state.textContent = 'Done'; refreshMine().then(function () { setTimeout(function () { row.remove(); }, 1200); }); },
-      fail: function (m) { bump(); row.classList.add('err'); state.textContent = m; }
-    };
+  // ---- Progress tray (bottom right), the same card the signed-in site uses ----
+  var tray = document.getElementById('tray');
+  var trayCount = document.getElementById('tray-count');
+  var traySpeed = document.getElementById('tray-speed');
+  var trayActions = document.getElementById('tray-actions');
+  var trayList = document.getElementById('tray-list');
+  var nextId = 1;
+  var running = false;
+  var fadeTimer = 0;
+  var goneTimer = 0;
+  var SETTLED = { done: 1, cancelled: 1 };
+  var ICON_X = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+  var ICON_RETRY = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>';
+
+  function tinyButton(label, svg, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tiny-btn';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = svg;
+    b.addEventListener('click', onClick);
+    return b;
   }
 
-  var queue = Promise.resolve();
-  var pending = 0;
-  var failed = 0;
-  var thanks = document.getElementById('thanks');
-  function addFiles(files) {
-    thanks.hidden = true;
-    Array.prototype.forEach.call(files, function (file) {
-      var ui = makeRow(file.name);
-      pending++;
-      queue = queue.then(function () {
-        ui.start();
-        return uploadOne(file, ui).then(ui.done, function (e) { failed++; ui.fail(e.message); }).then(function () {
-          if (--pending === 0 && failed === 0) thanks.hidden = false;
-          if (pending === 0) failed = 0;
-        });
-      });
+  function textButton(label, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tray-btn';
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function isBusy(i) { return i.status === 'queued' || i.status === 'uploading'; }
+
+  function stateText(i) {
+    if (i.status === 'queued') return 'Waiting';
+    if (i.status === 'uploading') return Math.round(i.progress * 100) + '%';
+    if (i.status === 'done') return approval ? 'Sent for review' : 'Done';
+    if (i.status === 'cancelled') return 'Cancelled';
+    return i.error || 'Failed';
+  }
+
+  function speedText() {
+    var i = items.filter(function (x) { return x.status === 'uploading'; })[0];
+    if (!i || !i.startedAt || i.progress <= 0.02) return '';
+    var speed = (i.progress * i.file.size) / Math.max((Date.now() - i.startedAt) / 1000, 0.5);
+    if (speed <= 0) return '';
+    var left = ((1 - i.progress) * i.file.size) / speed;
+    var rate = fmtSize(speed) + '/s';
+    if (left < 3) return rate;
+    return left < 90 ? rate + ' \u00b7 ' + Math.round(left) + 's left' : rate + ' \u00b7 ' + Math.round(left / 60) + ' min left';
+  }
+
+  function buildRow(i) {
+    var row = document.createElement('div');
+    var top = document.createElement('div');
+    top.className = 'up-top';
+    i.nameEl = document.createElement('span');
+    i.nameEl.className = 'up-name';
+    i.nameEl.textContent = i.file.name;
+    i.nameEl.title = i.file.name;
+    i.stateEl = document.createElement('span');
+    i.stateEl.className = 'up-state';
+    i.btnEl = document.createElement('span');
+    i.btnEl.className = 'up-btns';
+    top.append(i.nameEl, i.stateEl, i.btnEl);
+    var bar = document.createElement('div');
+    bar.className = 'bar';
+    i.fill = document.createElement('i');
+    bar.appendChild(i.fill);
+    row.append(top, bar);
+    i.row = row;
+    return row;
+  }
+
+  function paintRow(i) {
+    i.row.className = 'up ' + (i.status === 'error' ? 'error' : i.status);
+    i.stateEl.textContent = stateText(i);
+    i.fill.style.width = i.progress * 100 + '%';
+    var btns = [];
+    if (isBusy(i)) btns.push(tinyButton('Cancel ' + i.file.name, ICON_X, function () { cancelItem(i); }));
+    if (i.status === 'error' || i.status === 'cancelled') {
+      btns.push(tinyButton('Try ' + i.file.name + ' again', ICON_RETRY, function () { retryItem(i); }));
+      btns.push(tinyButton('Remove ' + i.file.name + ' from this list', ICON_X, function () { removeItem(i); }));
+    }
+    i.btnEl.replaceChildren.apply(i.btnEl, btns);
+  }
+
+  function paintHead() {
+    var busy = items.some(isBusy);
+    var finished = items.filter(function (i) { return !isBusy(i); }).length;
+    trayCount.textContent = finished + '/' + items.length + (busy ? ' uploaded' : ' finished');
+    traySpeed.textContent = speedText();
+    var errors = items.filter(function (i) { return i.status === 'error'; }).length;
+    var actions = [];
+    if (!busy) {
+      if (errors && finished > errors) actions.push(textButton('Clear finished', function () { items = items.filter(function (i) { return i.status === 'error'; }).map(function (i) { return i; }); syncRows(); }));
+      actions.push(textButton(errors ? 'Close' : 'Dismiss', function () { items = items.filter(isBusy); syncRows(); }));
+    }
+    trayActions.replaceChildren.apply(trayActions, actions);
+  }
+
+  // Newest activity first: a row moves to the top when it is added, starts, finishes or fails.
+  function syncRows() {
+    window.clearTimeout(fadeTimer);
+    window.clearTimeout(goneTimer);
+    tray.classList.remove('leaving');
+    var keep = {};
+    items.forEach(function (i) { keep[i.id] = true; });
+    Array.prototype.slice.call(trayList.children).forEach(function (el) { if (!keep[el.getAttribute('data-id')]) el.remove(); });
+    items.slice().sort(function (a, b) { return b.at - a.at || b.id - a.id; }).forEach(function (i, n) {
+      if (!i.row) { buildRow(i).setAttribute('data-id', i.id); }
+      if (trayList.children[n] !== i.row) trayList.insertBefore(i.row, trayList.children[n] || null);
+      paintRow(i);
+    });
+    tray.hidden = items.length === 0;
+    paintHead();
+    showDrop();
+    // A few seconds after the last file lands the card fades away. Errors keep it open so they can be read.
+    if (items.length && items.every(function (i) { return SETTLED[i.status]; })) {
+      fadeTimer = window.setTimeout(function () { tray.classList.add('leaving'); }, 3000);
+      goneTimer = window.setTimeout(function () { items = []; syncRows(); }, 3600);
+    }
+  }
+
+  function setStatus(i, status, extra) {
+    if (i.status !== status) i.at = Date.now();
+    i.status = status;
+    if (extra) for (var k in extra) i[k] = extra[k];
+    syncRows();
+  }
+
+  function cancelItem(i) {
+    if (i.ctrl) i.ctrl.abort();
+    else setStatus(i, 'cancelled');
+  }
+  function retryItem(i) { i.progress = 0; i.error = ''; setStatus(i, 'queued'); next(); }
+  function removeItem(i) { items = items.filter(function (x) { return x !== i; }); syncRows(); }
+
+  function next() {
+    if (running) return;
+    var i = items.filter(function (x) { return x.status === 'queued'; }).sort(function (a, b) { return a.id - b.id; })[0];
+    if (!i) return;
+    running = true;
+    i.ctrl = new AbortController();
+    i.startedAt = Date.now();
+    setStatus(i, 'uploading');
+    uploadOne(i.file, function (f) {
+      i.progress = f;
+      i.stateEl.textContent = stateText(i);
+      i.fill.style.width = f * 100 + '%';
+      traySpeed.textContent = speedText();
+    }, i.ctrl.signal).then(function () {
+      i.progress = 1;
+      setStatus(i, 'done');
+      refreshMine();
+    }, function (e) {
+      if (e.name === 'AbortError') setStatus(i, 'cancelled');
+      else setStatus(i, 'error', { error: e.message });
+    }).then(function () {
+      i.ctrl = null;
+      running = false;
+      next();
     });
   }
 
-  drop.addEventListener('click', function () { input.click(); });
-  drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  function addFiles(files) {
+    Array.prototype.forEach.call(files, function (file) {
+      items.push({ id: nextId++, file: file, status: 'queued', progress: 0, error: '', at: Date.now() });
+    });
+    syncRows();
+    next();
+  }
+
+  window.addEventListener('beforeunload', function (e) {
+    if (items.some(isBusy)) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  // ---- Picking and dropping: anywhere on the page counts ----
+  var veil = document.getElementById('veil');
+  var depth = 0;
+  function hasFiles(e) { return !!(e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0); }
+
+  dropEmpty.addEventListener('click', function () { input.click(); });
+  document.getElementById('add').addEventListener('click', function () { input.click(); });
   input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
-  ['dragenter', 'dragover'].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
-  ['dragleave', 'drop'].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
-  drop.addEventListener('drop', function (e) { if (e.dataTransfer) addFiles(e.dataTransfer.files); });
-  window.addEventListener('dragover', function (e) { e.preventDefault(); });
-  window.addEventListener('drop', function (e) { e.preventDefault(); });
+  window.addEventListener('dragenter', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth++; veil.hidden = false; });
+  window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', function (e) { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (depth === 0) veil.hidden = true; });
+  window.addEventListener('drop', function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    veil.hidden = true;
+    addFiles(e.dataTransfer.files);
+  });
 })();

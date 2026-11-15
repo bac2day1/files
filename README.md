@@ -217,6 +217,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Share a whole folder, or pick files and share them as an informal folder
 - Passes for uploads from other people. A mail icon with a badge and a pop-up toast show waiting files so you can **Approve** or **Deny** at once
 - A clear, grouped list of accepted file types on the upload page
+- The upload page shares the main site's bottom-right progress card, accepts drops anywhere on the page, and shows the visitor's own uploads in the drop box
 
 **Look and feel**
 - Automatic light/dark theme (follows your device, the default), or pick light or dark. Your choice is remembered
