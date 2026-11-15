@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, formatWhen, type PassLink, type ShareLink } from './api';
+import { ConfirmModal } from './Dialogs';
 import { FileTile, I } from './Icons';
 import { LinkModal } from './Modals';
 
@@ -12,6 +13,7 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
   const [links, setLinks] = useState<Links | null>(null);
   const [error, setError] = useState('');
   const [show, setShow] = useState<{ url: string; name: string } | null>(null);
+  const [confirming, setConfirming] = useState<{ kind: 'shares' | 'passes'; id: string; name: string; expired: boolean } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -26,8 +28,15 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
     void load();
   }, [load]);
 
-  const revoke = async (kind: 'shares' | 'passes', id: string) => {
-    await api('DELETE', `/api/${kind}/${id}`);
+  const revoke = async () => {
+    if (!confirming) return;
+    const { kind, id } = confirming;
+    setConfirming(null);
+    try {
+      await api('DELETE', `/api/${kind}/${id}`);
+    } catch (err) {
+      setError((err as Error).message);
+    }
     await load();
   };
 
@@ -70,8 +79,13 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
                   <I.link size={18} /> Share
                 </button>
               )}
-              <button className="danger small" onClick={() => void revoke('shares', s.id)}>
-                Turn off
+              <button
+                className="danger small icon-only"
+                aria-label="Remove this share link"
+                title="Remove link"
+                onClick={() => setConfirming({ kind: 'shares', id: s.id, name: s.label || s.path || 'Home', expired: s.expired })}
+              >
+                <I.trash size={18} />
               </button>
             </span>
           </div>
@@ -102,8 +116,13 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
                   <I.link size={18} /> Share
                 </button>
               )}
-              <button className="danger small" onClick={() => void revoke('passes', p.id)}>
-                {p.expired ? 'Remove' : 'Turn off'}
+              <button
+                className="danger small icon-only"
+                aria-label="Remove this upload link"
+                title="Remove link"
+                onClick={() => setConfirming({ kind: 'passes', id: p.id, name: p.label || p.path || 'Home', expired: p.expired })}
+              >
+                <I.trash size={18} />
               </button>
             </span>
           </div>
@@ -111,6 +130,13 @@ export function LinksView({ onExpired }: { onExpired: () => void }) {
       </div>
 
       {show && <LinkModal url={show.url} name={show.name} onClose={() => setShow(null)} />}
+      {confirming && (
+        <ConfirmModal title="Remove this link?" confirm="Remove link" danger onClose={() => setConfirming(null)} onConfirm={() => void revoke()}>
+          {confirming.expired
+            ? `“${confirming.name}” has already expired. Removing it just tidies it off this list.`
+            : `Anyone who has the link to “${confirming.name}” will stop being able to use it straight away. This can’t be undone, but you can always make a new link.`}
+        </ConfirmModal>
+      )}
     </>
   );
 }

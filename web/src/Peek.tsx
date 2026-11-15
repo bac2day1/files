@@ -178,7 +178,7 @@ function LookPicture({ item, peek, src, onOpenTab }: { item: LookItem; peek: Pee
     );
   }
   return (
-    <div className="look-pic">
+    <div className={`look-pic${peek.animated || peek.converted || svg ? ' tagged' : ''}`}>
       <img className={`look-img${svg ? ' svg' : ''}`} alt={item.name} src={src} onError={() => setFailed(true)} />
       <PicTags peek={peek} svg={svg} />
     </div>
@@ -353,9 +353,11 @@ export function QuickLook({
                     <I.eye size={18} /> <span className="lbl">{code ? 'Drawing' : 'Code'}</span>
                   </button>
                 )}
-                <button className="ghost icon-text" aria-label="Download" onClick={() => onDownload(item)}>
-                  <I.download size={18} /> <span className="lbl">Download</span>
-                </button>
+                {!watching && (
+                  <button className="ghost icon-text" aria-label="Download" onClick={() => onDownload(item)}>
+                    <I.download size={18} /> <span className="lbl">Download</span>
+                  </button>
+                )}
                 <button className="ghost icon-text" aria-label="Open in new tab" onClick={() => onOpenTab(item)}>
                   <I.external size={18} /> <span className="lbl">Open</span>
                 </button>

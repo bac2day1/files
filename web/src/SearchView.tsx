@@ -10,7 +10,6 @@ import { PassModal, ShareModal } from './Modals';
 import { QuickLook, forgetPeeks } from './Peek';
 import { typeOf } from './fileTypes';
 
-type Mode = 'smart' | 'exact';
 const TYPES = [
   { id: 'all', label: 'Everything' },
   { id: 'text', label: 'Documents' },
@@ -49,7 +48,6 @@ export function SearchView({
   onChanged: () => void;
   push: (text: string, opts?: Pick<ToastData, 'action' | 'tone'>) => void;
 }) {
-  const [mode, setMode] = useState<Mode>('smart');
   const [type, setType] = useState('all');
   const [here, setHere] = useState(false);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -71,7 +69,7 @@ export function SearchView({
     if (!refreshing) setHits(null);
     const t = window.setTimeout(async () => {
       try {
-        const q = new URLSearchParams({ q: query, mode, type });
+        const q = new URLSearchParams({ q: query, mode: 'smart', type });
         if (here && scopePath) q.set('path', scopePath);
         const res = await api<{ hits: SearchHit[]; meaningUsed: boolean }>('GET', `/api/search?${q}`);
         if (live) {
@@ -90,7 +88,7 @@ export function SearchView({
       live = false;
       window.clearTimeout(t);
     };
-  }, [query, mode, type, here, scopePath, tick, onExpired, onError]);
+  }, [query, type, here, scopePath, tick, onExpired, onError]);
 
   useEffect(() => {
     api<{ files: number; textFiles: number }>('GET', '/api/search/status').then(setStatus, () => {});
@@ -181,41 +179,23 @@ export function SearchView({
 
   return (
     <>
-      <div className="search-head">
-        <h1 className="page-title">Results for “{query}”</h1>
-        <div className="seg" role="group" aria-label="How to search">
-          <button className={mode === 'smart' ? 'on' : ''} onClick={() => setMode('smart')} title="Also finds words with a similar meaning">
-            Smart
-          </button>
-          <button className={mode === 'exact' ? 'on' : ''} onClick={() => setMode('exact')} title="Only the words you typed (and small typos)">
-            Exact words
-          </button>
-        </div>
-      </div>
-      <div className="filters">
-        <span className="filter-label">Show</span>
-        {TYPES.map((t) => (
-          <button key={t.id} className={`chip-btn${type === t.id ? ' on' : ''}`} onClick={() => setType(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <div className="filters">
-        <span className="filter-label">Where</span>
+      <h1 className="page-title">Results for “{query}”</h1>
+      <div className="filters search-filters">
         <div className="seg" role="group" aria-label="Where to search">
           <button className={!inFolder ? 'on' : ''} onClick={() => setHere(false)}>
             Everywhere
           </button>
-          <button
-            className={inFolder ? 'on' : ''}
-            disabled={!scopePath}
-            onClick={() => setHere(true)}
-            title={scopePath ? scopePath : 'Open a folder first, then search, to look only inside it'}
-          >
-            {scopePath ? `Only in “${baseOf(scopePath)}”` : 'Only in this folder'}
+          <button className={inFolder ? 'on' : ''} disabled={!scopePath} onClick={() => setHere(true)} title={scopePath ? scopePath : 'Open a folder first, then search, to look only inside it'}>
+            This folder
           </button>
         </div>
-        {!scopePath && <span className="muted tiny">Open a folder, then search, to look only inside it.</span>}
+        <div className="type-chips">
+          {TYPES.map((t) => (
+            <button key={t.id} className={`chip-btn${type === t.id ? ' on' : ''}`} aria-pressed={type === t.id} onClick={() => setType(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="panel list">
@@ -224,9 +204,7 @@ export function SearchView({
           <div className="empty">
             <I.search size={32} />
             <strong>Nothing found</strong>
-            <span className="muted">
-              {mode === 'exact' ? 'Try Smart mode to include similar words.' : 'Try fewer or different words. Only file names and text inside text files are searched.'}
-            </span>
+            <span className="muted">Try fewer or different words. Only file names and text inside text files are searched.</span>
           </div>
         )}
         {hits?.map((h) => {
@@ -285,7 +263,7 @@ export function SearchView({
         })}
       </div>
       <div className="tiny muted foot">
-        {mode === 'smart' && meaningUsed ? 'Smart search runs on this server only; nothing is sent anywhere. ' : ''}
+        {meaningUsed ? 'Smart search runs on this server only; nothing is sent anywhere. ' : ''}
         {status ? `${status.files} files indexed, ${status.textFiles} readable as text.` : ''}
       </div>
 

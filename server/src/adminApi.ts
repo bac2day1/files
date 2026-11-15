@@ -13,6 +13,7 @@ import type { DocNode } from './docx.js';
 import { HttpError, allowedExtensions, cleanName, isAllowedUpload, resolveSafe } from './paths.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
+import { currentTenant } from './tenants.js';
 import { isInside, moveAcross, parentOf, uniqueName } from './tree.js';
 import { CHUNK_BODY_LIMIT, type Conflict, type UploadManager } from './uploads.js';
 
@@ -26,11 +27,13 @@ const ACTIVITY_GROUPS: Record<string, string[]> = {
   uploads: ['upload', 'pass-upload', 'replace', 'approve', 'reject'],
   changes: ['rename', 'move', 'delete', 'restore', 'restore-version', 'edit'],
   sharing: ['share', 'upload-link'],
-  security: ['passkey-added', 'passkey-removed', 'passkey-login', 'codes-off', 'codes-on'],
+  security: ['passkey-added', 'passkey-removed', 'passkey-login', 'codes-off', 'codes-on', 'user-added', 'user-invited', 'user-disabled', 'user-enabled', 'user-removed'],
 };
 
 const newToken = () => crypto.randomBytes(32).toString('base64url');
 const newId = () => crypto.randomBytes(6).toString('hex');
+/** Upload sessions are tagged with the person who started them, so nobody can touch another person's upload. */
+const mine = () => `admin:${currentTenant().id}`;
 
 export function shareUrl(config: Config, token: string, fileName?: string): string {
   return `${config.contentOrigin}/s/${token}/${fileName ? encodeURIComponent(fileName) : ''}`;
@@ -75,10 +78,11 @@ export function registerAdminApi(
 ) {
   const { config, store, auth, uploads, library } = deps;
   const changed = () => deps.onChange?.();
-  const root = config.filesDir;
+  const root = () => config.filesDir;
 
   app.register(async (api) => {
     api.addHook('onRequest', auth.requireLogin);
+    api.addHook('preValidation', auth.rejoin);
     registerAdminExtras(api, { config, search: deps.search, favorites: () => store.data.favorites });
 
     /** Resolves starred paths, quietly forgetting ones that no longer exist. */
@@ -128,7 +132,7 @@ export function registerAdminApi(
         });
       }
       entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'dir' ? -1 : 1));
-      const fsInfo = await fs.promises.statfs(root);
+      const fsInfo = await fs.promises.statfs(root());
       return {
         path: here,
         entries,
@@ -397,26 +401,7 @@ export function registerAdminApi(
       });
       const total = matches.length;
       const items = matches.slice(Math.max(0, total - offset - limit), total - offset).reverse();
-      const page = { items, total, hasMore: offset + items.length < total };
-      if (offset > 0) return page;
-
-      const week = now + 7 * 24 * 3600 * 1000;
-      const expiringSoon: { id: string; path: string; label: string; expiresAt: number; kind: 'share' | 'upload' }[] = [];
-      const missing: { id: string; path: string; label: string; kind: 'share' | 'upload' }[] = [];
-      let expired = 0;
-      const check = async (id: string, p: string, label: string, expiresAt: number | null, kind: 'share' | 'upload') => {
-        if (label === '__preview') return;
-        if (expiresAt !== null && expiresAt <= now) {
-          expired++;
-          return;
-        }
-        const t = await resolveSafe(root, p).catch(() => null);
-        if (!t?.stat) missing.push({ id, path: p, label, kind });
-        else if (expiresAt !== null && expiresAt < week) expiringSoon.push({ id, path: p, label, expiresAt, kind });
-      };
-      for (const s of store.data.shares) await check(s.id, s.path, s.label, s.expiresAt, 'share');
-      for (const p of store.data.passes) await check(p.id, p.path, p.label, p.expiresAt, 'upload');
-      return { ...page, health: { expiringSoon, missing, expired } };
+      return { items, total, hasMore: offset + items.length < total };
     });
 
     api.get('/api/links', async () => {
@@ -673,7 +658,7 @@ export function registerAdminApi(
       if (!['rename', 'replace', 'skip'].includes(conflict)) throw new HttpError(400, 'Invalid choice');
       const created = await uploads.init(
         {
-          owner: 'admin',
+          owner: mine(),
           kind: 'admin',
           dirAbs: dir.abs,
           maxFileBytes: config.maxAdminFileBytes,
@@ -691,23 +676,23 @@ export function registerAdminApi(
       return { ...created, chunkSize: config.chunkSize };
     });
 
-    api.get<{ Params: { id: string } }>('/api/uploads/:id', async (req) => uploads.status(req.params.id, 'admin'));
+    api.get<{ Params: { id: string } }>('/api/uploads/:id', async (req) => uploads.status(req.params.id, mine()));
 
     api.put<{ Params: { id: string }; Querystring: { offset?: string } }>('/api/uploads/:id', { bodyLimit: CHUNK_BODY_LIMIT }, async (req) => {
       const offset = Number(req.query.offset);
       if (!Number.isInteger(offset) || offset < 0) throw new HttpError(400, 'Invalid offset');
-      return uploads.append(req.params.id, 'admin', offset, req.body as Readable);
+      return uploads.append(req.params.id, mine(), offset, req.body as Readable);
     });
 
     api.post<{ Params: { id: string } }>('/api/uploads/:id/complete', async (req) => {
-      const out = await uploads.complete(req.params.id, 'admin');
+      const out = await uploads.complete(req.params.id, mine());
       if (!out.skipped) store.log('upload', out.name);
       changed();
       return out;
     });
 
     api.delete<{ Params: { id: string } }>('/api/uploads/:id', async (req) => {
-      await uploads.abort(req.params.id, 'admin');
+      await uploads.abort(req.params.id, mine());
       return { ok: true };
     });
   });

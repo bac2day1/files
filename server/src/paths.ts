@@ -93,8 +93,10 @@ export interface Resolved {
 /**
  * Maps a visitor/admin supplied relative path onto the storage root without ever leaving it.
  * Symlinks are refused so nothing outside the root can be reached through the volume.
+ * A function for `root` is looked up on every call, so one set of routes can serve each person's own folder.
  */
-export async function resolveSafe(root: string, rel: unknown): Promise<Resolved> {
+export async function resolveSafe(rootOrGetter: string | (() => string), rel: unknown): Promise<Resolved> {
+  const root = typeof rootOrGetter === 'function' ? rootOrGetter() : rootOrGetter;
   const segments = cleanSegments(rel);
   if (!segments) throw new HttpError(400, 'Invalid path');
   let abs = root;

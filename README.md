@@ -188,7 +188,8 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Right-click a file (or a selection) for a full action menu, including group actions like move, share and ZIP
 - "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
 - Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page
-- Settings has three tabs: **Activity** (a searchable, filterable history with infinite scroll, link health and approvals), **Shared links**, and **Security**
+- Settings has four tabs: **Activity** (a searchable, filterable history with infinite scroll), **Shared links**, **Security**, and **People** (owner only)
+- **More than one person:** the owner adds people from Settings → People. Each person gets a one-time invite link (good for 7 days), registers their own passkey, and then has a completely separate drive with the same features. The owner can re-invite (the way back in if a passkey is lost), switch a person off and on, or delete them (typing their name to confirm), but cannot see their files. People sign in with a passkey only, with no authenticator code or backup codes
 
 **Find**
 - One search box for file names and file contents (word matches and meaning-style matches), including `.docx` text
@@ -222,7 +223,8 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 
 **Safe by design**
 - Sign in with a **passkey** (the main way: fingerprint, face or device PIN). The 6-digit authenticator code (auto-submits) and backup codes stay as the fallback, with escalating pauses on wrong codes and a full switch-off until your next passkey sign-in after 10 misses
-- Confirmed deletes and sign-out
+- Confirmed deletes, confirmed link removal and sign-out
+- Each person's files, links and history are walled off from everyone else's on the server
 - Admin and content hosts are separate origins; shared HTML is sandboxed
 
 ## Settings (environment variables)

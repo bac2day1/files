@@ -9,6 +9,7 @@ import { HttpError, allowedExtensions, joinRel, mimeFor, resolveSafe } from './p
 import { listingPage, messagePage, playerPage, uploadPage, type ListEntry } from './pages.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
+import { runAs, type Tenants } from './tenants.js';
 import { planZip, sendZip } from './zip.js';
 import { CHUNK_BODY_LIMIT, type UploadManager } from './uploads.js';
 
@@ -39,11 +40,19 @@ function sendPage(reply: FastifyReply, status: number, html: string) {
 
 export function registerContentRoutes(
   app: FastifyInstance,
-  deps: { config: Config; store: Store; uploads: UploadManager; search: SearchIndex },
+  deps: { config: Config; store: Store; uploads: UploadManager; search: SearchIndex; tenants: Tenants },
 ) {
-  const { config, store, uploads, search } = deps;
-  const root = config.filesDir;
+  const { config, store, uploads, search, tenants } = deps;
+  const root = () => config.filesDir;
   const badTokens = new FailureLimiter(40, 60 * 1000);
+
+  // Whoever's data holds the link's token owns it. An unknown token falls back to the owner's data, where it is simply not found.
+  app.addHook('onRequest', (req, _reply, done) => {
+    const token = /^\/[su]\/([^/?]+)/.exec(req.url)?.[1];
+    req.tenant = (token && tenants.forToken(token)) || tenants.owner;
+    runAs(req.tenant, done);
+  });
+  app.addHook('preValidation', (req, _reply, done) => runAs(req.tenant ?? tenants.owner, done));
 
   app.addHook('onRequest', async (req, reply) => {
     if (req.headers.host?.toLowerCase() !== config.contentHost) {

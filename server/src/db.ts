@@ -92,7 +92,19 @@ export interface Settings {
   trashDays: number;
 }
 
+export interface UserRecord {
+  id: string;
+  name: string;
+  role: 'admin' | 'member';
+  createdAt: number;
+  disabled?: boolean;
+  /** A one-time sign-up link. Only its hash is kept. `replace` means finishing it removes every older passkey and sign-in. */
+  invite?: { hash: string; expiresAt: number; replace: boolean };
+}
+
 export interface DbData {
+  /** Everyone besides the owner. Only the owner's database holds this list. */
+  users: UserRecord[];
   auth: AuthData | null;
   shares: Share[];
   passes: Pass[];
@@ -109,6 +121,7 @@ export interface DbData {
 const MAX_ACTIVITY = 2000;
 
 const defaults = (): DbData => ({
+  users: [],
   auth: null,
   shares: [],
   passes: [],
@@ -130,6 +143,7 @@ export class Store {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DbData>;
       const base = defaults();
       this.data = {
+        users: parsed.users ?? base.users,
         auth: parsed.auth ?? null,
         shares: parsed.shares ?? base.shares,
         passes: parsed.passes ?? base.passes,

@@ -74,9 +74,29 @@
   var fullBtn = el('button', 'p-btn', ICON.full);
   fullBtn.setAttribute('aria-label', 'Fullscreen');
   var flash = el('div', 'p-flash');
-  row.append(playBtn, volWrap, time, sp, pipBtn, dlBtn, fullBtn);
+  var right = el('div', 'p-right');
+  right.append(sp, dlBtn, pipBtn, fullBtn);
+  row.append(playBtn, volWrap, time, right);
   bar.append(seek, row);
   root.append(title, big, spin, err, flash, bar);
+
+  // Arrow-key skips show a sweep on the side that was skipped; repeated skips the same way add up.
+  var skipTotal = 0, skipSide = '', skipEl = null, skipTimer;
+  function skipMark(by) {
+    var side = by > 0 ? 'right' : 'left';
+    skipTotal = (side === skipSide ? skipTotal : 0) + Math.abs(by);
+    skipSide = side;
+    if (skipEl) skipEl.remove();
+    skipEl = el('div', 'p-skip ' + side, '<span class="p-skip-arrows"><i></i><i></i><i></i></span><b>' + skipTotal + ' seconds</b>');
+    skipEl.setAttribute('aria-hidden', 'true');
+    root.appendChild(skipEl);
+    clearTimeout(skipTimer);
+    skipTimer = setTimeout(function () { if (skipEl) skipEl.remove(); skipEl = null; skipSide = ''; skipTotal = 0; }, 800);
+  }
+  function skipBy(by) {
+    video.currentTime = Math.min(video.duration || Infinity, Math.max(0, video.currentTime + by));
+    skipMark(by);
+  }
 
   function store(key, val) { try { localStorage.setItem(key, String(val)); } catch (e) {} }
   function stored(key, fallback, min, max) {
@@ -211,10 +231,10 @@
     if (ev.target === vol || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
     if (k === ' ' || k === 'k') { ev.preventDefault(); toggle(); }
-    else if (k === 'ArrowLeft') { ev.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 5); say('\u22125 s'); }
-    else if (k === 'ArrowRight') { ev.preventDefault(); video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); say('+10 s'); }
-    else if (k === 'j') { video.currentTime = Math.max(0, video.currentTime - 10); say('\u221210 s'); }
-    else if (k === 'l') { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); say('+10 s'); }
+    else if (k === 'ArrowLeft') { ev.preventDefault(); skipBy(-5); }
+    else if (k === 'ArrowRight') { ev.preventDefault(); skipBy(10); }
+    else if (k === 'j') skipBy(-10);
+    else if (k === 'l') skipBy(10);
     else if (k === ']' || k === '>') stepSpeed(1);
     else if (k === '[' || k === '<') stepSpeed(-1);
     else if (k === 'p' && !pipBtn.hidden) pip();

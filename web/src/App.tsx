@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { ApprovalInbox, ApprovalToasts, useApprovals } from './Approvals';
-import { Login, Setup } from './AuthViews';
+import { Invite, Login, Setup } from './AuthViews';
 import { ConfirmModal, Toasts, useToasts } from './Dialogs';
 import { pageTitle } from './fileTypes';
 import { COMPACT, useMedia } from './device';
@@ -15,7 +15,7 @@ import { TrashView } from './TrashView';
 type SessionState = 'loading' | 'needs-setup' | 'logged-out' | 'logged-in';
 type Tab = 'files' | 'trash' | 'settings';
 
-const SETTINGS_NAMES: Record<SettingsTab, string> = { activity: 'Activity', links: 'Shared links', security: 'Security' };
+const SETTINGS_NAMES: Record<SettingsTab, string> = { activity: 'Activity', links: 'Shared links', security: 'Security', users: 'People' };
 
 const ThemeIcon = ({ mode, size }: { mode: ThemeMode; size: number }) => {
   const Icon = mode === 'auto' ? I.auto : mode === 'light' ? I.sun : I.moon;
@@ -25,6 +25,8 @@ const ThemeIcon = ({ mode, size }: { mode: ThemeMode; size: number }) => {
 export function App() {
   const [state, setState] = useState<SessionState>('loading');
   const [passkeys, setPasskeys] = useState(false);
+  const [me, setMe] = useState<{ name: string; role: 'admin' | 'member' } | null>(null);
+  const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') ?? '');
   const [tab, setTab] = useState<Tab>('files');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('activity');
   const [path, setPath] = useState('');
@@ -41,9 +43,10 @@ export function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const s = await api<{ state: SessionState; passkeys?: boolean }>('GET', '/api/session');
+      const s = await api<{ state: SessionState; passkeys?: boolean; user?: { name: string; role: 'admin' | 'member' } }>('GET', '/api/session');
       setState(s.state);
       setPasskeys(!!s.passkeys);
+      setMe(s.user ?? null);
     } catch {
       setState('logged-out');
     }
@@ -116,6 +119,17 @@ export function App() {
   }, [moreOpen]);
 
   if (state === 'loading') return <div className="center muted">Loading…</div>;
+if (invite) {
+  return (
+    <Invite
+      token={invite}
+      onDone={() => {
+        setInvite('');
+        void refresh();
+      }}
+    />
+  );
+}
   if (state === 'needs-setup') return <Setup onDone={refresh} />;
   if (state === 'logged-out') return <Login onDone={refresh} passkeys={passkeys} />;
 
@@ -237,7 +251,7 @@ export function App() {
         ) : tab === 'files' ? (
           <FilesView onExpired={refresh} onPath={setPath} />
         ) : tab === 'settings' ? (
-          <SettingsView tab={settingsTab} onTab={setSettingsTab} onExpired={refresh} notify={notify} />
+          <SettingsView tab={settingsTab} onTab={setSettingsTab} onExpired={refresh} notify={notify} admin={me?.role !== 'member'} />
         ) : (
           <TrashView onExpired={refresh} onChanged={bump} notify={notify} />
         )}
@@ -252,7 +266,7 @@ export function App() {
             void logout();
           }}
         >
-          You will need your passkey or authenticator code to get back in.
+          You will need your passkey{me?.role === 'member' ? '' : ' or authenticator code'} to get back in.
         </ConfirmModal>
       )}
       {!inboxOpen && <ApprovalToasts items={approvals.items} announced={approvals.announced} decide={approvals.decide} dismiss={approvals.dismiss} onReview={() => setInboxOpen(true)} />}

@@ -330,9 +330,6 @@ export function VideoPlayer({
           {playing ? <Pause /> : <Play />}
           <Tip>{playing ? 'Pause' : 'Play'} (Space)</Tip>
         </button>
-        <span className="vp-time">
-          {clockTime(time)} / {clockTime(duration)}
-        </span>
         <div className="vp-vol">
           <button
             className="vp-btn"
@@ -360,27 +357,30 @@ export function VideoPlayer({
             onChange={(e) => setVol(Number(e.target.value) / 100)}
           />
         </div>
-        <div className="vp-speed" role="radiogroup" aria-label="Playback speed">
-          {SPEEDS.map((s) => (
-            <button key={s} role="radio" className={`vp-chip${s === speed ? ' on' : ''}`} aria-checked={s === speed} onClick={() => applySpeed(s)} title={`${s}× speed ([ and ] to step)`}>
-              {s}×
-            </button>
-          ))}
-        </div>
+        <span className="vp-time">
+          {clockTime(time)} / {clockTime(duration)}
+        </span>
         <div className="vp-right">
+          <div className="vp-speed" role="radiogroup" aria-label="Playback speed">
+            {SPEEDS.map((s) => (
+              <button key={s} role="radio" className={`vp-chip${s === speed ? ' on' : ''}`} aria-checked={s === speed} onClick={() => applySpeed(s)} title={`${s}× speed ([ and ] to step)`}>
+                {s}×
+              </button>
+            ))}
+          </div>
           {canPip && (
             <button className="vp-btn" aria-label="Picture in picture" onClick={() => void pip()}>
               <Pip />
               <Tip>Picture-in-picture (P)</Tip>
             </button>
           )}
-          <button className="vp-btn" aria-label="Download" onClick={onDownload}>
-            <I.download size={22} />
-            <Tip>Download</Tip>
-          </button>
           <button className={`vp-btn vp-theater${theater ? ' on' : ''}`} aria-label={theater ? 'Exit theater mode' : 'Theater mode'} aria-pressed={theater} onClick={onTheater}>
             <Theater on={theater} />
             <Tip>{theater ? 'Exit theater' : 'Theater mode'} (T)</Tip>
+          </button>
+          <button className="vp-btn" aria-label="Download" onClick={onDownload}>
+            <I.download size={22} />
+            <Tip>Download</Tip>
           </button>
           <button className="vp-btn" aria-label="Full screen" onClick={fullscreen}>
             <Full />

@@ -6,12 +6,11 @@ import { registerAdminApi } from './adminApi.js';
 import { Auth } from './auth.js';
 import type { Config } from './config.js';
 import { registerContentRoutes } from './contentRoutes.js';
-import { Store } from './db.js';
-import { Library } from './library.js';
 import { HttpError, cleanSegments } from './paths.js';
 import { registerPasskeys } from './passkeys.js';
-import { SearchIndex } from './search.js';
+import { Tenants, scoped } from './tenants.js';
 import { UploadManager } from './uploads.js';
+import { registerUsers } from './users.js';
 
 const WEB_TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -33,13 +32,14 @@ export function redactUrl(url: string): string {
 }
 
 export async function buildApp(config: Config, opts: { logger?: boolean; log?: (msg: string) => void } = {}) {
-  fs.mkdirSync(config.filesDir, { recursive: true });
-  const store = new Store(config.dbPath);
+  const tenants = new Tenants(config);
   const uploads = new UploadManager(config.tmpDir, config.minFreeBytes, config.dataDir);
-  const auth = new Auth(store, config, opts.log ?? ((m) => console.log(m)));
-  const library = new Library(config, store);
-  const search = new SearchIndex(config);
-  fs.mkdirSync(config.trashDir, { recursive: true });
+  const auth = new Auth(tenants, config, opts.log ?? ((m) => console.log(m)));
+  // These always point at whoever the current request belongs to.
+  const store = scoped((t) => t.store);
+  const library = scoped((t) => t.library);
+  const search = scoped((t) => t.search);
+  const here = scoped((t) => t.config);
 
   const app = Fastify({
     trustProxy: true,
@@ -52,21 +52,23 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   // Quick previews and long-dead sessions/passes would otherwise pile up in the database.
   const pruneExpired = () => {
     const now = Date.now();
-    const d = store.data;
-    const before = d.shares.length + d.passes.length + d.sessions.length;
-    d.shares = d.shares.filter((s) => !(s.label === '__preview' && s.expiresAt !== null && s.expiresAt < now));
-    // An upload link with files still waiting for approval has to stay until the owner decides.
-    const holdsIncoming = (id: string) => {
-      try {
-        return fs.readdirSync(path.join(config.incomingDir, id)).length > 0;
-      } catch {
-        return false;
-      }
-    };
-    d.passes = d.passes.filter((p) => p.expiresAt > now - 7 * 24 * 3600 * 1000 || holdsIncoming(p.id));
-    d.sessions = d.sessions.filter((s) => s.expiresAt > now);
-    if (d.shares.length + d.passes.length + d.sessions.length !== before) void store.save();
-    void library.pruneTrash().catch(() => {});
+    for (const t of tenants.all()) {
+      const d = t.store.data;
+      const before = d.shares.length + d.passes.length + d.sessions.length;
+      d.shares = d.shares.filter((s) => !(s.label === '__preview' && s.expiresAt !== null && s.expiresAt < now));
+      // An upload link with files still waiting for approval has to stay until the owner decides.
+      const holdsIncoming = (id: string) => {
+        try {
+          return fs.readdirSync(path.join(t.config.incomingDir, id)).length > 0;
+        } catch {
+          return false;
+        }
+      };
+      d.passes = d.passes.filter((p) => p.expiresAt > now - 7 * 24 * 3600 * 1000 || holdsIncoming(p.id));
+      d.sessions = d.sessions.filter((s) => s.expiresAt > now);
+      if (d.shares.length + d.passes.length + d.sessions.length !== before) void t.store.save();
+      void t.library.pruneTrash().catch(() => {});
+    }
   };
   pruneExpired();
   const prune = setInterval(pruneExpired, 60 * 60 * 1000);
@@ -100,12 +102,13 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
     });
 
     auth.register(admin);
-    registerPasskeys(admin, { config, store, auth });
+    registerPasskeys(admin, { config, tenants, auth });
+    registerUsers(admin, { config, tenants, auth });
     // Anything that changes files may change what search should find.
     admin.addHook('onResponse', async (req, reply) => {
-      if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) search.markDirty();
+      if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) req.tenant?.search.markDirty();
     });
-    registerAdminApi(admin, { config, store, auth, uploads, library, search, onChange: () => search.markDirty() });
+    registerAdminApi(admin, { config: here, store, auth, uploads, library, search, onChange: () => search.markDirty() });
 
     const serveWeb = async (rel: string, reply: import('fastify').FastifyReply) => {
       const segments = cleanSegments(rel) ?? [];
@@ -127,7 +130,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   });
 
   app.register(async (content) => {
-    registerContentRoutes(content, { config, store, uploads, search });
+    registerContentRoutes(content, { config: here, store, uploads, search, tenants });
   });
 
   app.addHook('onClose', async () => {

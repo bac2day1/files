@@ -4,8 +4,9 @@ import { ActivityView } from './ActivityView';
 import { api, formatAgo } from './api';
 import { I } from './Icons';
 import { LinksView } from './LinksView';
+import { UsersView } from './UsersView';
 
-export type SettingsTab = 'activity' | 'links' | 'security';
+export type SettingsTab = 'activity' | 'links' | 'security' | 'users';
 
 interface Passkey {
   id: string;
@@ -14,7 +15,7 @@ interface Passkey {
   lastUsedAt: number | null;
 }
 
-function Security() {
+function Security({ admin }: { admin: boolean }) {
   const [keys, setKeys] = useState<Passkey[]>([]);
   const [codes, setCodes] = useState<{ mode: 'open' | 'paused' | 'off'; until: number }>({ mode: 'open', until: 0 });
   const [name, setName] = useState('');
@@ -58,8 +59,12 @@ function Security() {
   return (
     <>
       <h2 className="section">Passkeys</h2>
-      <p className="muted lead">Your passkey is the main way to sign in: fingerprint, face or device PIN. Your authenticator app stays as the backup.</p>
-      {keys.length === 0 && (
+      <p className="muted lead">
+        {admin
+          ? 'Your passkey is the main way to sign in: fingerprint, face or device PIN. Your authenticator app stays as the backup.'
+          : 'Your passkey is how you sign in: fingerprint, face or device PIN. Add one for each device you use. If you lose them all, the owner can send you a fresh sign-up link.'}
+      </p>
+      {admin && keys.length === 0 && (
         <div className="warn-note">Add a passkey to make it your main sign-in. Until you do, everyone signs in with the authenticator code.</div>
       )}
       <div className="panel list">
@@ -99,6 +104,8 @@ function Security() {
       <p className="muted tiny">
         Tip: open this page on your phone to add the phone itself. Add at least two (for example phone and laptop) so losing one device never matters.
       </p>
+      {admin && (
+        <>
       <h2 className="section">Backup: authenticator code</h2>
       <p className="muted lead">
         Wrong codes are met with growing pauses, from a minute up to an hour. After 10 wrong codes in a row, code sign-in switches off completely until you sign in with a passkey.
@@ -109,16 +116,19 @@ function Security() {
         {codes.mode === 'paused' && `Code sign-in is paused until ${new Date(codes.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} after wrong codes.`}
         {codes.mode === 'off' && 'Code sign-in is switched off after too many wrong codes. Signing in with a passkey turns it back on.'}
       </div>
+      </>
+      )}
       {msg && <div className="ok-note">{msg}</div>}
       {error && <div className="error">{error}</div>}
     </>
   );
 }
 
-const TABS: { id: SettingsTab; label: string; icon: keyof typeof I }[] = [
+const TABS: { id: SettingsTab; label: string; icon: keyof typeof I; adminOnly?: boolean }[] = [
   { id: 'activity', label: 'Activity', icon: 'activity' },
   { id: 'links', label: 'Shared links', icon: 'link' },
   { id: 'security', label: 'Security', icon: 'shield' },
+  { id: 'users', label: 'People', icon: 'users', adminOnly: true },
 ];
 
 export function SettingsView({
@@ -126,29 +136,34 @@ export function SettingsView({
   onTab,
   onExpired,
   notify,
+  admin,
 }: {
   tab: SettingsTab;
   onTab: (t: SettingsTab) => void;
   onExpired: () => void;
   notify: (text: string, tone?: 'ok' | 'error') => void;
+  admin: boolean;
 }) {
+  const tabs = TABS.filter((t) => admin || !t.adminOnly);
+  const current = tabs.some((t) => t.id === tab) ? tab : 'activity';
   return (
     <>
       <h1 className="page-title">Settings</h1>
       <div className="subtabs" role="tablist" aria-label="Settings sections">
-        {TABS.map((t) => {
+        {tabs.map((t) => {
           const Icon = I[t.icon];
           return (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => onTab(t.id)}>
+            <button key={t.id} role="tab" aria-selected={current === t.id} className={current === t.id ? 'on' : ''} onClick={() => onTab(t.id)}>
               <Icon size={20} /> {t.label}
             </button>
           );
         })}
       </div>
       <div role="tabpanel">
-        {tab === 'links' && <LinksView onExpired={onExpired} />}
-        {tab === 'activity' && <ActivityView onExpired={onExpired} notify={notify} />}
-        {tab === 'security' && <Security />}
+        {current === 'links' && <LinksView onExpired={onExpired} />}
+        {current === 'activity' && <ActivityView onExpired={onExpired} notify={notify} />}
+        {current === 'security' && <Security admin={admin} />}
+        {current === 'users' && <UsersView onExpired={onExpired} notify={notify} />}
       </div>
     </>
   );

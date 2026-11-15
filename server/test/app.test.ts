@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -708,7 +709,7 @@ describe('search', () => {
 });
 
 describe('activity and passkeys', () => {
-  it('records what happened and reports links that need attention', async () => {
+  it('records what happened and pages through it', async () => {
     await enroll();
     await admin('POST', '/api/folders', { path: '', name: 'Docs' });
     await uploadAdmin('Docs', 'a.txt', Buffer.from('A'));
@@ -716,17 +717,13 @@ describe('activity and passkeys', () => {
     await admin('POST', '/api/rename', { path: 'Docs/a.txt', name: 'b.txt' });
     const act = (await admin('GET', '/api/activity')).json();
     expect(act.items.map((i: { kind: string }) => i.kind)).toEqual(expect.arrayContaining(['upload', 'rename']));
-    expect(act.health.expiringSoon).toHaveLength(1);
-    expect(act.health.missing).toHaveLength(0);
-    fs.rmSync(path.join(dataDir, 'files', 'Docs', 'b.txt'));
-    expect((await admin('GET', '/api/activity')).json().health.missing).toHaveLength(1);
+    expect(act.health).toBeUndefined();
 
     const page1 = (await admin('GET', '/api/activity?limit=2')).json();
     expect(page1.items).toHaveLength(2);
     expect(page1.hasMore).toBe(true);
     expect(page1.items[0].at).toBeGreaterThanOrEqual(page1.items[1].at);
     const page2 = (await admin('GET', `/api/activity?limit=2&offset=2`)).json();
-    expect(page2.health).toBeUndefined();
     expect(page2.items.every((i: { at: number; kind: string }) => !page1.items.includes(i))).toBe(true);
     const renames = (await admin('GET', '/api/activity?group=changes&q=b.txt')).json();
     expect(renames.items.map((i: { kind: string }) => i.kind)).toEqual(['rename']);
@@ -746,6 +743,201 @@ describe('activity and passkeys', () => {
     expect(opts.cid).toBeTruthy();
     expect(opts.options.authenticatorSelection.userVerification).toBe('required');
     expect((await admin('GET', '/api/passkeys')).json().passkeys).toEqual([]);
+  });
+});
+
+/** A minimal software passkey (ES256, no attestation) so the real sign-up and sign-in flows can be exercised. */
+function softPasskey() {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const credId = crypto.randomBytes(16);
+  const b64 = (b: Buffer) => b.toString('base64url');
+  const rpHash = crypto.createHash('sha256').update(ADMIN).digest();
+  const client = (type: string, challenge: string) => Buffer.from(JSON.stringify({ type, challenge, origin: `https://${ADMIN}` }));
+  const cose = Buffer.concat([
+    Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]),
+    Buffer.from(jwk.x!, 'base64url'),
+    Buffer.from([0x22, 0x58, 0x20]),
+    Buffer.from(jwk.y!, 'base64url'),
+  ]);
+  let counter = 0;
+  return {
+    id: b64(credId),
+    register(options: { challenge: string }) {
+      const head = Buffer.alloc(37);
+      rpHash.copy(head);
+      head[32] = 0x45;
+      const idLen = Buffer.alloc(2);
+      idLen.writeUInt16BE(credId.length);
+      const authData = Buffer.concat([head, Buffer.alloc(16), idLen, credId, cose]);
+      const len = Buffer.alloc(2);
+      len.writeUInt16BE(authData.length);
+      const attestation = Buffer.concat([
+        Buffer.from([0xa3, 0x63, ...Buffer.from('fmt'), 0x64, ...Buffer.from('none'), 0x67, ...Buffer.from('attStmt'), 0xa0, 0x68, ...Buffer.from('authData'), 0x59]),
+        len,
+        authData,
+      ]);
+      return {
+        id: b64(credId),
+        rawId: b64(credId),
+        type: 'public-key',
+        response: { clientDataJSON: b64(client('webauthn.create', options.challenge)), attestationObject: b64(attestation), transports: [] },
+        clientExtensionResults: {},
+      };
+    },
+    login(options: { challenge: string }) {
+      const authData = Buffer.alloc(37);
+      rpHash.copy(authData);
+      authData[32] = 0x05;
+      authData.writeUInt32BE(++counter, 33);
+      const clientData = client('webauthn.get', options.challenge);
+      const signature = crypto.sign('sha256', Buffer.concat([authData, crypto.createHash('sha256').update(clientData).digest()]), privateKey);
+      return {
+        id: b64(credId),
+        rawId: b64(credId),
+        type: 'public-key',
+        response: { clientDataJSON: b64(clientData), authenticatorData: b64(authData), signature: b64(signature) },
+        clientExtensionResults: {},
+      };
+    },
+  };
+}
+
+describe('more than one person', () => {
+  const cookieOf = (res: { headers: Record<string, unknown> }) => String(res.headers['set-cookie']).split(';')[0]!;
+  const as = (who: string, method: string, url: string, body?: unknown) => admin(method, url, body, { cookie: who });
+
+  async function invite(name: string) {
+    const made = (await admin('POST', '/api/users', { name })).json();
+    return { id: made.user.id as string, token: new URL(made.inviteUrl).searchParams.get('invite')! };
+  }
+
+  async function redeem(token: string, key = softPasskey()) {
+    const opts = await admin('POST', '/api/invite/options', { token }, { cookie: '' });
+    expect(opts.statusCode).toBe(200);
+    const { options, cid } = opts.json();
+    const done = await admin('POST', '/api/invite/verify', { token, cid, response: key.register(options) }, { cookie: '' });
+    return { key, done };
+  }
+
+  async function signIn(key: ReturnType<typeof softPasskey>) {
+    const asked = await admin('POST', '/api/passkeys/login/options', {}, { cookie: '' });
+    if (asked.statusCode !== 200) return asked;
+    const { options, cid } = asked.json();
+    return admin('POST', '/api/passkeys/login/verify', { cid, response: key.login(options) }, { cookie: '' });
+  }
+
+  it('gives each person a private space and keeps owner-only tools to the owner', async () => {
+    await enroll();
+    await uploadAdmin('', 'mine.txt', Buffer.from('owner data'));
+    const { id, token } = await invite('Sam');
+
+    expect((await admin('GET', `/api/invite/${token}`, undefined, { cookie: '' })).json().name).toBe('Sam');
+    const { done } = await redeem(token);
+    expect(done.statusCode).toBe(200);
+    const sam = cookieOf(done);
+    expect((await admin('GET', `/api/invite/${token}`, undefined, { cookie: '' })).statusCode).toBe(404);
+
+    expect((await as(sam, 'GET', '/api/session')).json().user).toMatchObject({ name: 'Sam', role: 'member' });
+    expect((await as(sam, 'GET', '/api/files')).json().entries).toEqual([]);
+    await as(sam, 'POST', '/api/folders', { path: '', name: 'Photos' });
+    const opts = { host: ADMIN, origin: `https://${ADMIN}`, cookie: sam, 'content-type': 'application/octet-stream' };
+    const init = (await as(sam, 'POST', '/api/uploads', { dir: 'Photos', name: 'sam.txt', size: 3 })).json();
+    await app.inject({ method: 'PUT', url: `/api/uploads/${init.id}?offset=0`, headers: opts, payload: Buffer.from('sam') });
+    expect((await as(sam, 'POST', `/api/uploads/${init.id}/complete`)).statusCode).toBe(200);
+
+    expect((await admin('GET', '/api/files')).json().entries.map((e: { name: string }) => e.name)).toEqual(['mine.txt']);
+    expect((await as(sam, 'GET', '/api/files?path=Photos')).json().entries.map((e: { name: string }) => e.name)).toEqual(['sam.txt']);
+    expect((await as(sam, 'GET', '/api/search?q=owner')).json().hits).toEqual([]);
+    expect((await as(sam, 'GET', '/api/users')).statusCode).toBe(403);
+    expect((await as(sam, 'POST', '/api/users', { name: 'Eve' })).statusCode).toBe(403);
+
+    // The owner sees that Sam exists, but nothing that Sam stored is reachable from the owner's side.
+    const list = (await admin('GET', '/api/users')).json().users;
+    expect(list.map((u: { name: string }) => u.name)).toEqual(['You', 'Sam']);
+    expect(list[1]).toMatchObject({ passkeys: 1, invitePending: null, disabled: false });
+    expect((await admin('GET', `/api/files?path=../users/${id}/files`)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify((await admin('GET', '/api/activity')).json())).not.toContain('sam.txt');
+
+    // Links work for whoever made them, and a link is never found through another person's data.
+    const link = (await as(sam, 'POST', '/api/shares', { path: 'Photos/sam.txt', expiresInSeconds: 3600 })).json().url as string;
+    const viaLink = await content(new URL(link).pathname);
+    expect(viaLink.statusCode).toBe(200);
+    expect(viaLink.body).toBe('sam');
+    const mine = (await admin('POST', '/api/shares', { path: 'mine.txt', expiresInSeconds: 3600 })).json().url as string;
+    expect((await content(new URL(mine).pathname)).body).toBe('owner data');
+    expect((await admin('GET', '/api/links')).json().shares).toHaveLength(1);
+  });
+
+  it('keeps every request on its own person even when they overlap', async () => {
+    await enroll();
+    await uploadAdmin('', 'owner-only.txt', Buffer.from('o'));
+    const sam = cookieOf((await redeem((await invite('Sam')).token)).done);
+    const init = (await as(sam, 'POST', '/api/uploads', { dir: '', name: 'sam-only.txt', size: 1 })).json();
+    await app.inject({
+      method: 'PUT',
+      url: `/api/uploads/${init.id}?offset=0`,
+      headers: { host: ADMIN, origin: `https://${ADMIN}`, cookie: sam, 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('s'),
+    });
+    await as(sam, 'POST', `/api/uploads/${init.id}/complete`);
+
+    const names = await Promise.all(
+      Array.from({ length: 40 }, async (_, i) => {
+        const who = i % 2 === 0 ? cookie : sam;
+        const entries = (await as(who, 'GET', '/api/files')).json().entries as { name: string }[];
+        return { even: i % 2 === 0, names: entries.map((e) => e.name) };
+      }),
+    );
+    for (const r of names) expect(r.names).toEqual(r.even ? ['owner-only.txt'] : ['sam-only.txt']);
+  });
+
+  it('lets people sign back in, and the owner disable, re-invite and remove them', async () => {
+    await enroll();
+    const { id, token } = await invite('Sam');
+    const { key, done } = await redeem(token);
+    const sam = cookieOf(done);
+    await as(sam, 'POST', '/api/folders', { path: '', name: 'Keep' });
+    const link = (await as(sam, 'POST', '/api/shares', { path: 'Keep', expiresInSeconds: 3600 })).json().url as string;
+
+    const back = await signIn(key);
+    expect(back.statusCode).toBe(200);
+    expect((await as(cookieOf(back), 'GET', '/api/session')).json().user.name).toBe('Sam');
+    expect((await as(sam, 'DELETE', `/api/passkeys/${key.id}`)).statusCode).toBe(409);
+
+    await admin('POST', `/api/users/${id}/disabled`, { disabled: true });
+    expect((await as(sam, 'GET', '/api/files')).statusCode).toBe(401);
+    expect((await signIn(key)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await content(new URL(link).pathname + '/')).statusCode).toBe(404);
+    await admin('POST', `/api/users/${id}/disabled`, { disabled: false });
+    expect((await signIn(key)).statusCode).toBe(200);
+    expect((await content(new URL(link).pathname + '/')).statusCode).toBe(200);
+
+    // A re-invite replaces the old passkey, so a lost device stops working once the new one is set up.
+    const again = (await admin('POST', `/api/users/${id}/invite`)).json();
+    expect(again.replaces).toBe(true);
+    expect((await signIn(key)).statusCode).toBe(200);
+    const { key: fresh, done: second } = await redeem(new URL(again.inviteUrl).searchParams.get('invite')!);
+    expect(second.statusCode).toBe(200);
+    expect((await signIn(key)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await signIn(fresh)).statusCode).toBe(200);
+    expect((await as(sam, 'GET', '/api/files')).statusCode).toBe(401);
+
+    expect((await admin('DELETE', `/api/users/${id}`)).statusCode).toBe(400);
+    expect((await admin('DELETE', `/api/users/${id}?confirm=Sam`)).statusCode).toBe(200);
+    expect(fs.existsSync(path.join(dataDir, 'users', id))).toBe(false);
+    expect((await signIn(fresh)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await admin('GET', '/api/users')).json().users).toHaveLength(1);
+    expect((await admin('POST', '/api/users/owner/disabled', { disabled: true })).statusCode).toBe(404);
+  });
+
+  it('rejects empty, duplicate or expired invites', async () => {
+    await enroll();
+    expect((await admin('POST', '/api/users', { name: '  ' })).statusCode).toBe(400);
+    await invite('Sam');
+    expect((await admin('POST', '/api/users', { name: 'sam' })).statusCode).toBe(409);
+    expect((await admin('POST', '/api/users', { name: 'You' })).statusCode).toBe(409);
+    expect((await admin('POST', '/api/invite/options', { token: 'nope' }, { cookie: '' })).statusCode).toBe(404);
   });
 });
 

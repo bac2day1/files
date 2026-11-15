@@ -3,14 +3,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import QRCode from 'qrcode';
 import type { Config } from './config.js';
 import { CodeGuard, describeWait, freshLock, type CodeStatus, type WrongResult } from './codeGuard.js';
-import type { CodeLock, Store } from './db.js';
+import type { CodeLock } from './db.js';
 import { HttpError } from './paths.js';
+import { Tenants, runAs, sha256, type Tenant } from './tenants.js';
 import { generateSecret, otpauthUri, verifyTotp } from './totp.js';
 
 const COOKIE = 'sid';
 const BACKUP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
 
 function safeEqual(a: string, b: string): boolean {
   const ha = crypto.createHash('sha256').update(a).digest();
@@ -64,7 +63,7 @@ export class Auth {
   private guard: CodeGuard;
 
   constructor(
-    private store: Store,
+    private tenants: Tenants,
     private config: Config,
     private log: (msg: string) => void,
   ) {
@@ -72,14 +71,19 @@ export class Auth {
       () => this.codeLock(),
       () => this.store.data.passkeys.length > 0,
     );
-    if (!store.data.auth) {
+    if (!this.store.data.auth) {
       this.setupKey = crypto.randomBytes(18).toString('base64url');
       this.log(`FIRST-TIME SETUP: open ${config.adminOrigin}/ and enter this setup key: ${this.setupKey}`);
     } else if (config.unlockCodes) {
       this.guard.clear();
-      void store.save();
+      void this.store.save();
       this.log('UNLOCK_CODES is set: authenticator-code sign-in has been re-opened. Remove the setting once you are in.');
     }
+  }
+
+  /** Code sign-in (authenticator app and backup codes) belongs to the owner alone; everyone else uses passkeys. */
+  private get store() {
+    return this.tenants.owner.store;
   }
 
   private codeLock(): CodeLock {
@@ -137,21 +141,25 @@ export class Auth {
     this.perIp.reset(clientIp(req));
   }
 
-  isLoggedIn(req: FastifyRequest): boolean {
+  /** Who is signed in on this request, if anyone. */
+  tenantFor(req: FastifyRequest): Tenant | null {
     const sid = req.cookies[COOKIE];
-    if (!sid) return false;
-    const hash = sha256(sid);
-    const now = Date.now();
-    return this.store.data.sessions.some((s) => s.hash === hash && s.expiresAt > now);
+    if (!sid) return null;
+    return this.tenants.forSession(sha256(sid));
   }
 
-  async startSession(reply: FastifyReply) {
+  isLoggedIn(req: FastifyRequest): boolean {
+    return this.tenantFor(req) !== null;
+  }
+
+  async startSession(reply: FastifyReply, tenant: Tenant = this.tenants.owner) {
     const sid = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
-    const sessions = this.store.data.sessions.filter((s) => s.expiresAt > now);
+    const store = tenant.store;
+    const sessions = store.data.sessions.filter((s) => s.expiresAt > now);
     sessions.push({ hash: sha256(sid), expiresAt: now + this.config.sessionTtlMs });
-    this.store.data.sessions = sessions.slice(-20);
-    await this.store.save();
+    store.data.sessions = sessions.slice(-20);
+    await store.save();
     reply.setCookie(COOKIE, sid, {
       httpOnly: true,
       sameSite: 'strict',
@@ -161,16 +169,30 @@ export class Auth {
     });
   }
 
-  requireLogin = async (req: FastifyRequest) => {
-    if (!this.isLoggedIn(req)) throw new HttpError(401, 'Please sign in');
+  /** Pins the request to the signed-in person for everything that runs after it. */
+  requireLogin = (req: FastifyRequest, _reply: FastifyReply, done: (err?: Error) => void) => {
+    const tenant = this.tenantFor(req);
+    if (!tenant) return done(new HttpError(401, 'Please sign in'));
+    req.tenant = tenant;
+    runAs(tenant, done);
+  };
+
+  /** Reading the body can drop the per-request context, so pin it again before the handler runs. */
+  rejoin = (req: FastifyRequest, _reply: FastifyReply, done: (err?: Error) => void) => {
+    if (!req.tenant) return done(new HttpError(401, 'Please sign in'));
+    runAs(req.tenant, done);
   };
 
   register(app: FastifyInstance) {
-    app.get('/api/session', async (req) => ({
-      state: !this.enrolled ? 'needs-setup' : this.isLoggedIn(req) ? 'logged-in' : 'logged-out',
-      passkeys: this.store.data.passkeys.length > 0,
-      codes: this.codeStatus(req),
-    }));
+    app.get('/api/session', async (req) => {
+      const me = this.tenantFor(req);
+      return {
+        state: !this.enrolled ? 'needs-setup' : me ? 'logged-in' : 'logged-out',
+        passkeys: this.tenants.active().some((t) => t.store.data.passkeys.length > 0),
+        codes: this.codeStatus(req),
+        ...(me ? { user: { id: me.id, name: me.user.name, role: me.user.role } } : {}),
+      };
+    });
 
     app.post<{ Body: { setupKey?: string } }>('/api/setup/begin', async (req) => {
       if (this.enrolled || !this.setupKey) throw new HttpError(409, 'Already set up');
@@ -247,8 +269,11 @@ export class Auth {
       const sid = req.cookies[COOKIE];
       if (sid) {
         const hash = sha256(sid);
-        this.store.data.sessions = this.store.data.sessions.filter((s) => s.hash !== hash);
-        await this.store.save();
+        const mine = this.tenants.forSession(hash);
+        if (mine) {
+          mine.store.data.sessions = mine.store.data.sessions.filter((s) => s.hash !== hash);
+          await mine.store.save();
+        }
       }
       reply.clearCookie(COOKIE, { path: '/' });
       return { ok: true };

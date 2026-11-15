@@ -8,6 +8,7 @@ import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
 import { sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
 import { FileTile, I, StarFilled } from './Icons';
+import { EntryTile } from './EntryTile';
 import { Modal, PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
 import { UploadTray, useUploads } from './UploadTray';
@@ -608,7 +609,7 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
                   <input type="checkbox" aria-label={`Select ${e.name}`} checked={on} onChange={() => toggleCheck(e.name)} />
                 </span>
                 <span className="tile-hit" onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)} onMouseLeave={peek.cancel}>
-                  <FileTile name={e.name} isDir={isDir} size={44} />
+                  <EntryTile path={full} name={e.name} isDir={isDir} mtime={e.mtime} size={44} />
                 </span>
                 <span className="c-name name">
                   {isDir ? (

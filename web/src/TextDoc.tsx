@@ -50,6 +50,22 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
+  const [wrap, setWrap] = useState(() => {
+    try {
+      return localStorage.getItem('editor-wrap') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleWrap = () =>
+    setWrap((w) => {
+      try {
+        localStorage.setItem('editor-wrap', w ? '0' : '1');
+      } catch {
+        /* the choice just won't be remembered */
+      }
+      return !w;
+    });
   const rev = useRef('');
   const editor = useRef<EditorApi>(null);
   const live = useRef({ draft: '', baseline: '' });
@@ -205,6 +221,11 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
         <button className="ghost icon-text" disabled={dirty} onClick={onHistory} title={dirty ? 'Save or revert first so the comparison is accurate' : 'See earlier versions and what changed'}>
           <I.history size={18} /> History
         </button>
+        {mode === 'source' && (
+          <button className={`ghost icon-text${wrap ? ' on' : ''}`} aria-pressed={wrap} onClick={toggleWrap} title="Wrap long lines to fit the window">
+            <I.wrap size={18} /> Wrap
+          </button>
+        )}
         <span className={`doc-status${dirty ? ' dirty' : ''}`} role="status" aria-live="polite">
           {status}
         </span>
@@ -255,7 +276,7 @@ export const TextDoc = forwardRef<TextDocApi, Props>(function TextDoc({ path, na
             />
           </Suspense>
         ) : (
-          <TextEditor key={`src-${editorKey}`} ref={editor} value={draft} onChange={setDraft} onState={setState} label={`Editing ${name}`} />
+          <TextEditor key={`src-${editorKey}`} ref={editor} value={draft} onChange={setDraft}           onState={setState} label={`Editing ${name}`} wrap={wrap} />
         )}
       </div>
     </div>

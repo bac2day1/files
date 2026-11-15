@@ -32,7 +32,7 @@ async function readHead(abs: string, bytes: number, size: number) {
 /** Read-only helpers for looking at things without downloading them: previews, pictures, video, ZIP and QR codes. */
 export function registerAdminExtras(api: FastifyInstance, deps: { config: Config; search: SearchIndex; favorites: () => string[] }) {
   const { config, search } = deps;
-  const root = config.filesDir;
+  const root = () => config.filesDir;
 
   api.get<{ Querystring: { path?: string; full?: string } }>('/api/peek', async (req, reply) => {
     const target = await resolveSafe(root, req.query.path);
@@ -74,10 +74,11 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
   // Pictures are served when they are plain raster formats, SVG, or something converted below.
   // SVG can hold script, so it only goes out with a locked-down policy (no scripts, no network) and is shown through an <img>.
   // HEIC and Paint.NET files are converted to an ordinary picture first (the original is still what gets downloaded).
-  api.get<{ Querystring: { path?: string } }>('/api/image', async (req, reply) => {
+  api.get<{ Querystring: { path?: string; v?: string } }>('/api/image', async (req, reply) => {
     const target = await resolveSafe(root, req.query.path);
     const name = target.segments.at(-1) ?? '';
-    const headers = { 'Cache-Control': 'private, max-age=60', 'Content-Security-Policy': SANDBOX };
+    // A version stamp (the file's modified time) makes the picture safe to keep for a day, so list thumbnails load once.
+    const headers = { 'Cache-Control': req.query.v ? 'private, max-age=86400' : 'private, max-age=60', 'Content-Security-Policy': SANDBOX };
     if (target.stat?.isFile() && isConvertible(name)) {
       const done = await convertedPicture(path.join(config.dataDir, 'previews'), target.abs, target.stat, name);
       return sendFile(req, reply, done.file, done.stat, { mime: done.mime, fileName: name, headers });

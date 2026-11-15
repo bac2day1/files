@@ -1,4 +1,4 @@
-import { startAuthentication } from '@simplewebauthn/browser';
+import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from './api';
 import { I } from './Icons';
@@ -142,6 +142,77 @@ export function Login({ onDone, passkeys }: { onDone: () => void; passkeys?: boo
         {codeNote && <div className="warn-note">{codeNote}</div>}
         {error && !codeNote && <div className="error">{error}</div>}
       </form>
+    </div>
+  );
+}
+
+/** Where an invited person lands from the link the owner sent them: they pick a passkey and they are in. */
+export function Invite({ token, onDone }: { token: string; onDone: () => void }) {
+  const [who, setWho] = useState<string | null>(null);
+  const [bad, setBad] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const supported = !!window.PublicKeyCredential;
+
+  useEffect(() => {
+    api<{ name: string }>('GET', `/api/invite/${encodeURIComponent(token)}`).then(
+      (r) => setWho(r.name),
+      (e: Error) => setBad(e.message),
+    );
+  }, [token]);
+
+  const leave = () => {
+    history.replaceState(null, '', '/');
+    onDone();
+  };
+
+  const create = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { options, cid } = await api<{ options: Parameters<typeof startRegistration>[0]['optionsJSON']; cid: string }>('POST', '/api/invite/options', { token });
+      const response = await startRegistration({ optionsJSON: options });
+      await api('POST', '/api/invite/verify', { token, cid, response, name: 'This device' });
+      leave();
+    } catch (err) {
+      const e = err as Error;
+      setError(e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled. Nothing was set up.' : e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="center">
+      <div className="panel auth">
+        <div className="logo big">
+          <I.folder size={34} />
+        </div>
+        {bad ? (
+          <>
+            <h1>Invite not valid</h1>
+            <div className="error">{bad}</div>
+            <button className="ghost" onClick={leave}>
+              Go to sign in
+            </button>
+          </>
+        ) : who === null ? (
+          <p className="muted">Checking your invite…</p>
+        ) : (
+          <>
+            <h1>Welcome, {who}</h1>
+            <p className="muted">Your own private space is ready. Create a passkey (your fingerprint, face or device PIN) and you are in. It is the only way you sign in, so use a device you keep.</p>
+            {supported ? (
+              <button className="primary icon-text passkey-main" autoFocus disabled={busy} onClick={() => void create()}>
+                <I.key size={20} /> {busy ? 'Waiting for your passkey…' : 'Create my passkey'}
+              </button>
+            ) : (
+              <div className="warn-note">This browser can’t make passkeys. Open this link in a current browser on your phone or computer.</div>
+            )}
+            {error && <div className="error">{error}</div>}
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -47,14 +47,17 @@ export function CopyField({ value }: { value: string }) {
     <div className="copy">
       <input readOnly value={value} onFocus={(e) => e.target.select()} aria-label="Link" />
       <button
-        className="primary"
+        className="primary copy-btn"
         onClick={async () => {
           await navigator.clipboard.writeText(value);
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         }}
       >
-        {copied ? 'Copied ✓' : 'Copy'}
+        <span className={copied ? 'ghosted' : ''}>Copy</span>
+        <span className={copied ? '' : 'ghosted'} aria-live="polite">
+          Copied ✓
+        </span>
       </button>
     </div>
   );

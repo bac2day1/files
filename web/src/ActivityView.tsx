@@ -8,13 +8,13 @@ interface Item {
   path: string;
   detail?: string;
 }
-interface Health {
-  expiringSoon: { id: string; path: string; label: string; expiresAt: number; kind: 'share' | 'upload' }[];
-  missing: { id: string; path: string; label: string; kind: 'share' | 'upload' }[];
-  expired: number;
-}
 
 const WORDS: Record<string, string> = {
+  'user-added': 'Added a person:',
+  'user-invited': 'Made a sign-up link for',
+  'user-disabled': 'Switched off',
+  'user-enabled': 'Switched on',
+  'user-removed': 'Deleted',
   upload: 'You uploaded',
   'pass-upload': 'Someone uploaded',
   delete: 'Moved to Trash',
@@ -35,8 +35,34 @@ const WORDS: Record<string, string> = {
   'codes-on': 'Code sign-in switched back on by a passkey',
 };
 
+const ICONS: Record<string, keyof typeof I> = {
+  upload: 'upload',
+  'pass-upload': 'inbox',
+  delete: 'trash',
+  restore: 'undo',
+  'restore-version': 'history',
+  replace: 'upload',
+  edit: 'edit',
+  rename: 'edit',
+  move: 'move',
+  share: 'link',
+  'upload-link': 'inbox',
+  approve: 'check',
+  reject: 'close',
+  'passkey-added': 'key',
+  'passkey-removed': 'key',
+  'passkey-login': 'key',
+  'codes-off': 'shield',
+  'codes-on': 'shield',
+  'user-added': 'users',
+  'user-invited': 'users',
+  'user-disabled': 'users',
+  'user-enabled': 'users',
+  'user-removed': 'users',
+};
+
 const GROUPS = [
-  { id: '', label: 'Everything' },
+  { id: '', label: 'All activity' },
   { id: 'uploads', label: 'Uploads' },
   { id: 'changes', label: 'Changes' },
   { id: 'sharing', label: 'Sharing' },
@@ -54,7 +80,6 @@ interface Page {
   items: Item[];
   total: number;
   hasMore: boolean;
-  health?: Health;
 }
 
 function dayLabel(ts: number): string {
@@ -72,7 +97,6 @@ export function ActivityView({ onExpired, notify }: { onExpired: () => void; not
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [health, setHealth] = useState<Health | null>(null);
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
   const [group, setGroup] = useState('');
@@ -112,7 +136,6 @@ export function ActivityView({ onExpired, notify }: { onExpired: () => void; not
       setItems(p.items);
       setTotal(p.total);
       setHasMore(p.hasMore);
-      if (p.health) setHealth(p.health);
     });
   }, [fetchPage]);
 
@@ -138,81 +161,41 @@ export function ActivityView({ onExpired, notify }: { onExpired: () => void; not
     return () => io.disconnect();
   }, [more, hasMore]);
 
-  const h = health;
-  const allClear = h && h.expiringSoon.length === 0 && h.missing.length === 0;
   const filtered = !!(q || group || range);
 
   return (
     <>
-      <h2 className="section">Link health</h2>
-      <div className="health">
-        {allClear && (
-          <div className="health-card ok">
-            <I.shield size={26} />
-            <div>
-              <strong>All links look healthy</strong>
-              <span className="muted tiny">{h.expired ? `${h.expired} expired link${h.expired === 1 ? '' : 's'} can be cleared on Shared links.` : 'Nothing expiring this week and nothing pointing at a missing file.'}</span>
-            </div>
-          </div>
-        )}
-        {h?.missing.map((m) => (
-          <div className="health-card bad" key={m.id}>
-            <I.alert size={26} />
-            <div>
-              <strong>{m.label || m.path || 'Home'}</strong>
-              <span className="muted tiny">
-                This {m.kind === 'share' ? 'share' : 'upload'} link points at something that no longer exists. Turn it off under Shared links.
-              </span>
-            </div>
-          </div>
-        ))}
-        {h?.expiringSoon.map((m) => (
-          <div className="health-card warn" key={m.id}>
-            <I.clock size={26} />
-            <div>
-              <strong>{m.label || m.path || 'Home'}</strong>
-              <span className="muted tiny">
-                {m.kind === 'share' ? 'Share' : 'Upload'} link ends {formatWhen(m.expiresAt)}.
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <h2 className="section">Recent changes</h2>
-      <div className="act-search">
-        <I.search size={20} />
-        <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search by file name or detail" aria-label="Search activity" />
-        {text && (
-          <button className="icon-btn" aria-label="Clear search" onClick={() => setText('')}>
-            <I.close size={18} />
-          </button>
-        )}
-      </div>
-      <div className="filters">
-        <span className="filter-label">Show</span>
-        {GROUPS.map((g) => (
-          <button key={g.id} className={`chip-btn${group === g.id ? ' on' : ''}`} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>
-            {g.label}
-          </button>
-        ))}
-      </div>
-      <div className="filters">
-        <span className="filter-label">When</span>
-        <div className="seg" role="group" aria-label="Time range">
-          {RANGES.map((r) => (
-            <button key={r.id} className={range === r.id ? 'on' : ''} onClick={() => setRange(r.id)}>
-              {r.label}
+      <div className="act-bar">
+        <label className="act-search">
+          <I.search size={20} />
+          <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search activity" aria-label="Search activity" />
+          {text && (
+            <button type="button" className="icon-btn" aria-label="Clear search" onClick={() => setText('')}>
+              <I.close size={18} />
             </button>
+          )}
+        </label>
+        <select className="act-select" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Kind of activity">
+          {GROUPS.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.label}
+            </option>
           ))}
-        </div>
-        {items !== null && (
-          <span className="muted tiny" role="status">
-            {total} {total === 1 ? 'entry' : 'entries'}
-            {filtered ? ' match' : ''}
-          </span>
-        )}
+        </select>
+        <select className="act-select" value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range">
+          {RANGES.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
+            </option>
+          ))}
+        </select>
       </div>
+      {items !== null && items.length > 0 && (
+        <p className="muted tiny act-count" role="status">
+          {total} {total === 1 ? 'entry' : 'entries'}
+          {filtered ? ' match' : ''}
+        </p>
+      )}
 
       <div className="panel list">
         {items === null && <div className="empty muted">Loading…</div>}
@@ -221,15 +204,19 @@ export function ActivityView({ onExpired, notify }: { onExpired: () => void; not
         )}
         {items?.map((a, i) => {
           const day = dayLabel(a.at);
+          const Icon = I[ICONS[a.kind] ?? 'activity'];
           return (
             <Fragment key={`${a.at}-${i}`}>
               {(i === 0 || dayLabel(items[i - 1]!.at) !== day) && <div className="feed-day">{day}</div>}
               <div className="item feed">
+                <span className="feed-icon" aria-hidden="true">
+                  <Icon size={18} />
+                </span>
                 <span className="name">
                   <span className="muted">{WORDS[a.kind] ?? a.kind}</span> {a.path && <strong>{a.path}</strong>}
                   {a.detail && <span className="muted tiny block">{a.detail}</span>}
                 </span>
-                <span className="muted tiny" title={formatWhen(a.at)}>
+                <span className="feed-time muted tiny" title={formatWhen(a.at)}>
                   {formatAgo(a.at)}
                 </span>
               </div>

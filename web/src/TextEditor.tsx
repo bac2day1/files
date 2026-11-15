@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 export interface EditorApi {
   undo: () => void;
@@ -17,6 +17,7 @@ interface Props {
   onState?: (s: EditorState) => void;
   label: string;
   readOnly?: boolean;
+  wrap?: boolean;
 }
 
 const GROUP_MS = 700;
@@ -35,7 +36,7 @@ function changeEnd(from: string, to: string): number {
  * A light plain-text editor: line numbers, Tab to indent, and its own undo/redo so a burst of typing undoes as one step
  * (the browser's built-in undo cannot be trusted once the text is controlled from outside).
  */
-export const TextEditor = forwardRef<EditorApi, Props>(function TextEditor({ value, onChange, onState, label, readOnly }, ref) {
+export const TextEditor = forwardRef<EditorApi, Props>(function TextEditor({ value, onChange, onState, label, readOnly, wrap = false }, ref) {
   const area = useRef<HTMLTextAreaElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const past = useRef<string[]>([]);
@@ -122,20 +123,59 @@ export const TextEditor = forwardRef<EditorApi, Props>(function TextEditor({ val
     }
   };
 
-  const lines = value.split('\n').length;
-  const numbers = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
+  const lines = value.split('\n');
+  const numbers = wrap ? null : Array.from({ length: lines.length }, (_, i) => i + 1).join('\n');
+
+  // With wrapping, one numbered line can span several rows. A hidden copy of the text, set the same way as the
+  // textarea, tells us how tall each line really is so its number can sit beside the first row.
+  const mirror = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [heights, setHeights] = useState<number[]>([]);
+
+  useEffect(() => {
+    const el = area.current;
+    if (!wrap || !el) return;
+    const watch = new ResizeObserver(() => setWidth(el.clientWidth));
+    watch.observe(el);
+    setWidth(el.clientWidth);
+    return () => watch.disconnect();
+  }, [wrap]);
+
+  useLayoutEffect(() => {
+    const m = mirror.current;
+    if (!wrap || !m || !width) return;
+    m.style.width = `${width}px`;
+    m.replaceChildren(
+      ...lines.map((text) => {
+        const row = document.createElement('div');
+        row.textContent = text === '' ? '\u200b' : text;
+        return row;
+      }),
+    );
+    setHeights(Array.from(m.children, (c) => (c as HTMLElement).getBoundingClientRect().height));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wrap, width, value]);
 
   return (
-    <div className="ted">
+    <div className={`ted${wrap ? ' wrap' : ''}`}>
       <div className="ted-gutter" ref={gutter} aria-hidden="true">
-        <pre>{numbers}</pre>
+        {wrap ? (
+          lines.map((_, i) => (
+            <div key={i} style={{ height: heights[i] }}>
+              {i + 1}
+            </div>
+          ))
+        ) : (
+          <pre>{numbers}</pre>
+        )}
       </div>
+      {wrap && <div className="ted-mirror" ref={mirror} aria-hidden="true" />}
       <textarea
         ref={area}
         className="ted-area"
         value={value}
         readOnly={readOnly}
-        wrap="off"
+        wrap={wrap ? 'soft' : 'off'}
         spellCheck={false}
         autoCapitalize="off"
         autoComplete="off"
