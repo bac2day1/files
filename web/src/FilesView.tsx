@@ -434,7 +434,15 @@ export function FilesView({ onExpired, onPath }: { onExpired: () => void; onPath
     const paths = selected.has(name) ? selectedPaths : [join(path, name)];
     if (!selected.has(name)) setSelected(new Set([name]));
     e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(paths));
-    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.effectAllowed = 'copyMove';
+    // Chromium browsers turn this into a real file when dropped on the desktop or a folder. A folder travels as a zip.
+    const only = paths.length === 1 ? entries.find((x) => join(path, x.name) === paths[0]) : undefined;
+    if (only) {
+      const isDir = only.type === 'dir';
+      const url = isDir ? `/api/zip?p=${encodeURIComponent(paths[0]!)}` : `/api/download?path=${encodeURIComponent(paths[0]!)}`;
+      const fileName = (isDir ? `${only.name}.zip` : only.name).replace(/[:\\/]/g, '_');
+      e.dataTransfer.setData('DownloadURL', `${isDir ? 'application/zip' : 'application/octet-stream'}:${fileName}:${new URL(url, window.location.href).href}`);
+    }
     peek.hide();
     const ghost = document.createElement('div');
     ghost.className = 'drag-ghost';

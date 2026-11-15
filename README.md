@@ -182,7 +182,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 ## Everything it does
 
 **Organize**
-- Folders in a left sidebar, with drag and drop between folders and rows, and drag files onto the page to upload
+- Folders in a left sidebar, with drag and drop between folders and rows, drag files onto the page to upload, and (Chromium browsers) drag a single file or folder out to the desktop to save it
 - Favorites pinned at the top of the sidebar (star, or press `F`)
 - Sortable columns, a file-type column, multi-select with a quick action bar
 - Right-click a file (or a selection) for a full action menu, including group actions like move, share and ZIP
