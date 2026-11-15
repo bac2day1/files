@@ -178,7 +178,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 
 | The page people see when you give them an upload pass | Light theme |
 | --- | --- |
-| ![Anonymous upload page with supported types grouped by kind](docs/screenshots/upload-page.png) | ![Light theme](docs/screenshots/light-theme.png) |
+| ![Anonymous upload page showing the guest's own uploads, supported types and a progress card](docs/screenshots/upload-page.png) | ![Light theme](docs/screenshots/light-theme.png) |
 
 ## Everything it does
 
