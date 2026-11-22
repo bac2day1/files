@@ -126,6 +126,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .crumb:hover { background: var(--panel2); }
 .crumb.drop { background: color-mix(in srgb, var(--accent) 22%, transparent); outline: 2px dashed var(--accent); }
 .sep { color: var(--muted); display: inline-grid; vertical-align: middle; }
+.crumb-count { color: var(--muted); font-size: 14px; font-weight: 500; margin-left: 6px; white-space: nowrap; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .search-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .section { margin: 26px 0 10px; display: flex; align-items: center; gap: 8px; }

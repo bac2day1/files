@@ -503,6 +503,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   });
 
   const crumbs = path.split('/').filter(Boolean);
+  const fileCount = (listing?.entries ?? []).filter((e) => e.type !== 'dir').length;
   const arrow = (k: SortKey) => (sort.key === k ? (sort.dir === 'asc' ? <I.up size={14} /> : <I.down size={14} />) : null);
   const ariaSort = (k: SortKey) => (sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
   const folderName = path ? baseOf(path) : 'Home';
@@ -569,6 +570,11 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                 </span>
               );
             })}
+            {listing && listing.path === path && (
+              <span className="crumb-count" aria-live="polite">
+                ({fileCount} {fileCount === 1 ? 'file' : 'files'})
+              </span>
+            )}
           </nav>
           <div className="actions">
             {path && (
