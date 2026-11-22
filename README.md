@@ -225,7 +225,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 **Look and feel**
 - Automatic light/dark theme (follows your device, the default), or pick light or dark. Your choice is remembered
 - A mobile layout with a slim header and a slide-up action menu
-- Upload tray lists the newest items first, with long names trimmed so nothing scrolls sideways
+- Upload tray lists the newest items first, with long names trimmed so nothing scrolls sideways. Four files upload at once, and a drop of 20 or more files bundles the small ones (2 MB or less) into a few requests shown as one row with a running count; larger files keep their own progress bar
 
 **Safe by design**
 - Sign in with a **passkey** (the main way: fingerprint, face or device PIN). The 6-digit authenticator code (auto-submits) and backup codes stay as the fallback, with escalating pauses on wrong codes and a full switch-off until your next passkey sign-in after 10 misses

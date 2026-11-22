@@ -5,14 +5,14 @@ interface InitResponse {
   chunkSize: number;
 }
 
-function sendChunk(url: string, blob: Blob, onProgress: (loaded: number) => void, signal: AbortSignal): Promise<void> {
+function sendChunk(url: string, blob: Blob, onProgress: (loaded: number) => void, signal: AbortSignal, method = 'PUT'): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('PUT', url);
+    xhr.open(method, url);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded);
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.responseText);
       let message = 'Upload failed';
       try {
         message = JSON.parse(xhr.responseText).error ?? message;
@@ -36,6 +36,37 @@ export interface UploadResult {
   name: string;
   replaced: boolean;
   skipped: boolean;
+}
+
+export interface BatchEntry {
+  file: File;
+  folder: string;
+  conflict: Conflict;
+}
+
+export type BatchResult = UploadResult | { error: string };
+
+/** How a batch is laid out on the wire, and where each file's bytes start (so progress can be shared out per file). */
+export function encodeBatch(dir: string, entries: BatchEntry[]): { body: Blob; starts: number[] } {
+  const head = new TextEncoder().encode(JSON.stringify({ dir, files: entries.map((e) => ({ folder: e.folder, name: e.file.name, size: e.file.size, conflict: e.conflict })) }));
+  const length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, head.length);
+  const starts: number[] = [];
+  let at = 4 + head.length;
+  for (const e of entries) {
+    starts.push(at);
+    at += e.file.size;
+  }
+  return { body: new Blob([length, head, ...entries.map((e) => e.file)]), starts };
+}
+
+/** Sends many small files in one request. Each file gets its own result, so one bad file does not sink the rest. */
+export async function uploadBatch(entries: BatchEntry[], dir: string, onProgress: (loaded: number, starts: number[]) => void, signal: AbortSignal): Promise<BatchResult[]> {
+  const { body, starts } = encodeBatch(dir, entries);
+  const text = await sendChunk('/api/uploads/batch', body, (loaded) => onProgress(loaded, starts), signal, 'POST');
+  const results = (JSON.parse(text) as { results?: BatchResult[] }).results;
+  if (!Array.isArray(results) || results.length !== entries.length) throw new Error('The server gave an unexpected answer');
+  return results;
 }
 
 /** Uploads in small pieces so files of any size fit under Cloudflare's per-request limit, and resumes after hiccups. */

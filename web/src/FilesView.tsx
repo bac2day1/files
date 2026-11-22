@@ -13,7 +13,7 @@ import { EntryTile } from './EntryTile';
 import { Modal, PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
 import { StatsModal, compactCount } from './StatsView';
-import { UploadTray, useUploads } from './UploadTray';
+import { BUNDLE_AT, UploadTray, useUploads } from './UploadTray';
 import type { Conflict } from './upload';
 import { readDrop, readInput, topOf, type PickResult, type Picked } from './pickFiles';
 import { goTo, navigate } from './route';
@@ -186,7 +186,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
       const hasFolders = picked.some((p) => p.folder) || found.emptyFolders.length > 0;
       if (names.length > 0) setConflict({ files: picked, names, total: tops.length, dir, emptyFolders: found.emptyFolders, hasFolders });
       else {
-        uploads.add(picked, dir, 'rename');
+        uploads.add(picked, dir, 'rename', picked.length >= BUNDLE_AT ? uploads.newGroup() : undefined);
         void makeFolders(dir, found.emptyFolders).then(changed);
       }
     },
@@ -198,8 +198,9 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
     const clash = new Set(conflict.names);
     const fresh = conflict.files.filter((f) => !clash.has(topOf(f)));
     const clashing = conflict.files.filter((f) => clash.has(topOf(f)));
-    if (fresh.length) uploads.add(fresh, conflict.dir, 'rename');
-    if (clashing.length) uploads.add(clashing, conflict.dir, c);
+    const group = conflict.files.length >= BUNDLE_AT ? uploads.newGroup() : undefined;
+    if (fresh.length) uploads.add(fresh, conflict.dir, 'rename', group);
+    if (clashing.length) uploads.add(clashing, conflict.dir, c, group);
     void makeFolders(conflict.dir, conflict.emptyFolders).then(changed);
     setConflict(null);
   };

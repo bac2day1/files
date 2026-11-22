@@ -174,7 +174,9 @@
   var trayActions = document.getElementById('tray-actions');
   var trayList = document.getElementById('tray-list');
   var nextId = 1;
-  var running = false;
+  var running = 0;
+  // A browser keeps about six connections to one address; four uploads at once leaves room for the page's own requests.
+  var MAX_PARALLEL = 4;
   var fadeTimer = 0;
   var goneTimer = 0;
   var SETTLED = { done: 1, cancelled: 1 };
@@ -212,11 +214,12 @@
   }
 
   function speedText() {
-    var i = items.filter(function (x) { return x.status === 'uploading'; })[0];
-    if (!i || !i.startedAt || i.progress <= 0.02) return '';
-    var speed = (i.progress * i.file.size) / Math.max((Date.now() - i.startedAt) / 1000, 0.5);
+    var active = items.filter(function (x) { return x.status === 'uploading' && x.startedAt && x.progress > 0.02; });
+    if (!active.length) return '';
+    var speed = active.reduce(function (sum, i) { return sum + (i.progress * i.file.size) / Math.max((Date.now() - i.startedAt) / 1000, 0.5); }, 0);
     if (speed <= 0) return '';
-    var left = ((1 - i.progress) * i.file.size) / speed;
+    var remaining = items.filter(isBusy).reduce(function (sum, i) { return sum + (1 - i.progress) * i.file.size; }, 0);
+    var left = remaining / speed;
     var rate = fmtSize(speed) + '/s';
     if (left < 3) return rate;
     return left < 90 ? rate + ' \u00b7 ' + Math.round(left) + 's left' : rate + ' \u00b7 ' + Math.round(left / 60) + ' min left';
@@ -309,10 +312,12 @@
   function removeItem(i) { items = items.filter(function (x) { return x !== i; }); syncRows(); }
 
   function next() {
-    if (running) return;
-    var i = items.filter(function (x) { return x.status === 'queued'; }).sort(function (a, b) { return a.id - b.id; })[0];
-    if (!i) return;
-    running = true;
+    var queued = items.filter(function (x) { return x.status === 'queued'; }).sort(function (a, b) { return a.id - b.id; });
+    while (running < MAX_PARALLEL && queued.length) start(queued.shift());
+  }
+
+  function start(i) {
+    running++;
     i.ctrl = new AbortController();
     i.startedAt = Date.now();
     setStatus(i, 'uploading');
@@ -330,7 +335,7 @@
       else setStatus(i, 'error', { error: e.message });
     }).then(function () {
       i.ctrl = null;
-      running = false;
+      running--;
       next();
     });
   }

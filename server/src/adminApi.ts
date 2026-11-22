@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PassThrough, type Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { registerAdminExtras } from './adminExtras.js';
 import type { Auth } from './auth.js';
@@ -22,6 +22,7 @@ import { CHUNK_BODY_LIMIT, type Conflict, type UploadManager } from './uploads.j
 const MAX_SHARE_SECONDS = 365 * 24 * 3600;
 const MAX_PASS_SECONDS = 7 * 24 * 3600;
 const PREVIEW_SECONDS = 600;
+const MAX_BATCH_FILES = 500;
 
 const DAY_MS = 24 * 3600 * 1000;
 const RANGE_MS: Record<string, number> = { day: DAY_MS, week: 7 * DAY_MS, month: 30 * DAY_MS };
@@ -706,16 +707,24 @@ export function registerAdminApi(
       return { ok: true };
     });
 
-    api.post<{ Body: { dir?: string; folder?: string; name?: string; size?: number; conflict?: Conflict } }>('/api/uploads', async (req) => {
+    interface UploadRequest {
+      dir?: unknown;
+      folder?: unknown;
+      name?: unknown;
+      size?: unknown;
+      conflict?: unknown;
+    }
+
+    async function startUpload(body: UploadRequest) {
       // `folder` is where inside `dir` the file belongs, so a dropped folder keeps its shape (A/B/C lands in dir/A/B).
-      const base = await resolveSafe(root, req.body?.dir);
+      const base = await resolveSafe(root, body.dir);
       if (!base.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
-      const inside = cleanSegments(req.body?.folder);
+      const inside = cleanSegments(body.folder);
       if (!inside) throw new HttpError(400, 'Invalid folder');
       const dir = inside.length ? await resolveSafe(root, [...base.segments, ...inside].join('/')) : base;
-      const conflict = req.body?.conflict ?? 'rename';
+      const conflict = (body.conflict ?? 'rename') as Conflict;
       if (!['rename', 'replace', 'skip'].includes(conflict)) throw new HttpError(400, 'Invalid choice');
-      const created = await uploads.init(
+      return uploads.init(
         {
           owner: mine(),
           kind: 'admin',
@@ -730,10 +739,57 @@ export function registerAdminApi(
             await store.save();
           },
         },
-        req.body?.name,
-        req.body?.size,
+        body.name,
+        body.size,
       );
-      return { ...created, chunkSize: config.chunkSize };
+    }
+
+    api.post<{ Body: UploadRequest }>('/api/uploads', async (req) => ({ ...(await startUpload(req.body ?? {})), chunkSize: config.chunkSize }));
+
+    /**
+     * Many small files in one request, so a big drop does not pay the per-file round trips. The body is a 4-byte length, a JSON list
+     * of the files, then their bytes back to back. Every file still goes through the normal upload checks and gets its own result.
+     */
+    api.post('/api/uploads/batch', { bodyLimit: CHUNK_BODY_LIMIT }, async (req) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of req.body as Readable) {
+        total += (chunk as Buffer).length;
+        if (total > CHUNK_BODY_LIMIT) throw new HttpError(413, 'Batch too large');
+        chunks.push(chunk as Buffer);
+      }
+      const body = Buffer.concat(chunks);
+      const headLen = body.length >= 4 ? body.readUInt32BE(0) : 0;
+      let manifest: { dir?: unknown; files?: (UploadRequest & { size?: number })[] };
+      try {
+        manifest = JSON.parse(body.subarray(4, 4 + headLen).toString('utf8'));
+      } catch {
+        throw new HttpError(400, 'Invalid batch');
+      }
+      const files = manifest.files;
+      if (!Array.isArray(files) || files.length === 0 || files.length > MAX_BATCH_FILES) throw new HttpError(400, 'Invalid batch');
+      let offset = 4 + headLen;
+      const sizes = files.map((f) => (Number.isInteger(f?.size) && f.size! >= 0 ? f.size! : -1));
+      if (sizes.some((s) => s < 0) || offset + sizes.reduce((a, b) => a + b, 0) !== body.length) throw new HttpError(400, 'Invalid batch');
+
+      const results: ({ name: string; replaced: boolean; skipped: boolean } | { error: string })[] = [];
+      for (const [i, f] of files.entries()) {
+        const data = body.subarray(offset, offset + sizes[i]!);
+        offset += sizes[i]!;
+        let id: string | undefined;
+        try {
+          id = (await startUpload({ dir: manifest.dir, folder: f.folder, name: f.name, size: sizes[i], conflict: f.conflict })).id;
+          if (data.length > 0) await uploads.append(id, mine(), 0, Readable.from([data]));
+          const out = await uploads.complete(id, mine());
+          if (!out.skipped) store.log('upload', out.name);
+          results.push(out);
+        } catch (err) {
+          if (id) await uploads.abort(id, mine()).catch(() => {});
+          results.push({ error: err instanceof HttpError ? err.message : 'Upload failed' });
+        }
+      }
+      changed();
+      return { results };
     });
 
     api.get<{ Params: { id: string } }>('/api/uploads/:id', async (req) => uploads.status(req.params.id, mine()));

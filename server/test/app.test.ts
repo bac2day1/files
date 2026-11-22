@@ -401,6 +401,17 @@ describe('folder uploads', () => {
     expect(listing.entries.map((e: { name: string }) => e.name).sort()).toEqual(['C.xml', 'pic.webp']);
   });
 
+  it('takes many uploads at the same time, giving clashing names a number', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Home' });
+    const names = ['a.txt', 'b.txt', 'c.txt', 'same.txt', 'same.txt', 'same.txt'];
+    const results = await Promise.all(names.map((name, i) => send({ dir: 'Home', folder: i % 2 ? 'Sub' : '', name }, `n${i}`)));
+    expect(results.map((r) => r.statusCode)).toEqual(names.map(() => 200));
+    const top = (await admin('GET', '/api/files?path=Home')).json().entries.map((e: { name: string }) => e.name);
+    const sub = (await admin('GET', '/api/files?path=Home/Sub')).json().entries.map((e: { name: string }) => e.name);
+    expect(top.length + sub.length - 1).toBe(names.length);
+  });
+
   it('refuses folders that escape, hidden names, bad types and missing parents without creating anything', async () => {
     await enroll();
     await admin('POST', '/api/folders', { path: '', name: 'Home' });
@@ -409,6 +420,58 @@ describe('folder uploads', () => {
     expect((await send({ dir: 'Home', folder: 'Nope', name: 'a.exe' })).statusCode).toBe(415);
     expect((await send({ dir: 'Missing', folder: 'A', name: 'a.txt' })).statusCode).toBe(404);
     expect((await admin('GET', '/api/files?path=Home')).json().entries).toEqual([]);
+  });
+
+  describe('bundled uploads', () => {
+    const bundle = (dir: string, files: { name: string; data: string; folder?: string; conflict?: string }[], size?: number) => {
+      const head = Buffer.from(JSON.stringify({ dir, files: files.map((f) => ({ folder: f.folder ?? '', name: f.name, size: size ?? f.data.length, conflict: f.conflict ?? 'rename' })) }));
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(head.length);
+      return app.inject({
+        method: 'POST',
+        url: '/api/uploads/batch',
+        headers: { host: ADMIN, origin: `https://${ADMIN}`, cookie, 'content-type': 'application/octet-stream' },
+        payload: Buffer.concat([len, head, ...files.map((f) => Buffer.from(f.data))]),
+      });
+    };
+
+    it('saves many files, with folders and empty files, in one request', async () => {
+      await enroll();
+      await admin('POST', '/api/folders', { path: '', name: 'Home' });
+      const res = await bundle('Home', [
+        { name: 'a.txt', data: 'one' },
+        { name: 'b.xml', data: '<b/>', folder: 'A/B' },
+        { name: 'empty.txt', data: '' },
+      ]);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().results.map((r: { name: string }) => r.name)).toEqual(['a.txt', 'b.xml', 'empty.txt']);
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'Home', 'a.txt'), 'utf8')).toBe('one');
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'Home', 'A', 'B', 'b.xml'), 'utf8')).toBe('<b/>');
+      expect(fs.statSync(path.join(dataDir, 'files', 'Home', 'empty.txt')).size).toBe(0);
+    });
+
+    it('follows the same-name choice per file, and one bad file does not sink the rest', async () => {
+      await enroll();
+      await admin('POST', '/api/folders', { path: '', name: 'Home' });
+      await bundle('Home', [{ name: 'a.txt', data: 'old' }]);
+      const res = await bundle('Home', [
+        { name: 'a.txt', data: 'new', conflict: 'skip' },
+        { name: 'bad.exe', data: 'x' },
+        { name: 'ok.txt', data: 'fine' },
+      ]);
+      const [skipped, bad, ok] = res.json().results;
+      expect(skipped.skipped).toBe(true);
+      expect(bad.error).toBeTruthy();
+      expect(ok.name).toBe('ok.txt');
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'Home', 'a.txt'), 'utf8')).toBe('old');
+    });
+
+    it('refuses a body whose sizes do not add up, and creates nothing', async () => {
+      await enroll();
+      await admin('POST', '/api/folders', { path: '', name: 'Home' });
+      expect((await bundle('Home', [{ name: 'a.txt', data: 'abc' }], 5)).statusCode).toBe(400);
+      expect((await admin('GET', '/api/files?path=Home')).json().entries).toEqual([]);
+    });
   });
 });
 
