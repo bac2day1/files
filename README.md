@@ -183,7 +183,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 ## Everything it does
 
 **Organize**
-- Folders in a left sidebar, with drag and drop between folders and rows, drag files onto the page to upload, and (Chromium browsers) drag a single file or folder out to the desktop to save it
+- Folders in a left sidebar, with drag and drop between folders and rows, drag files **or whole folders** onto the page (or use **Upload folder**) to upload; folders keep their structure (A/B/C lands as A/B/C, hidden files and unsupported types inside are left out), and (Chromium browsers) drag a single file or folder out to the desktop to save it
 - Favorites pinned at the top of the sidebar (star, or press `F`)
 - Sortable columns, a file-type column, multi-select with a quick action bar
 - Every place has its own address (folders, a file open in Quick Look, Trash, each Settings tab, searches with their filters), so refresh keeps you where you were, Back/Forward work, and you can bookmark or paste a link straight to a spot
@@ -208,7 +208,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Animated GIF/WebP/APNG flagged "Animated"; transparent images shown on a checkerboard when you hover
 
 **Edit**
-- Plain editor for text, logs and CSV; a CodeMirror editor for `.html`, `.css`, `.js`, `.json`, `.svg` and Markdown source with syntax colours, code folding and a **Tidy up** button (Prettier, loaded only on demand; a file with a syntax error is left unchanged); rich Formatted/Markdown editor for `.md`
+- Plain editor for text, logs, CSV and XML; a CodeMirror editor for `.html`, `.css`, `.js`, `.json`, `.svg` and Markdown source with syntax colours, code folding and a **Tidy up** button (Prettier, loaded only on demand; a file with a syntax error is left unchanged); rich Formatted/Markdown editor for `.md`
 - **Word documents (.docx):** light editing for text, headings, lists, tables, links and basic formatting. Pictures, headers/footers and complex layout are simplified, and the untouched original stays in History
 - Save, undo, redo, revert; conflict protection if the file changed elsewhere
 - Version history back to the original, with a side-by-side diff and one-click restore

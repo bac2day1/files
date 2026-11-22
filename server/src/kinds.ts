@@ -2,7 +2,7 @@ import { extOf } from './paths.js';
 
 export type Kind = 'text' | 'image' | 'video' | 'pdf' | 'other';
 
-const TEXT = new Set(['txt', 'md', 'csv', 'json', 'log', 'html', 'htm', 'css', 'js', 'svg']);
+const TEXT = new Set(['txt', 'md', 'csv', 'json', 'log', 'xml', 'html', 'htm', 'css', 'js', 'svg']);
 const RASTER = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico']);
 const VIDEO = new Set(['mp4', 'webm']);
 const CONVERTED = new Set(['heic', 'heif', 'pdn']);

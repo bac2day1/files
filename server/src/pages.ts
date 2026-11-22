@@ -109,6 +109,7 @@ const TYPE_GROUPS: { title: string; items: [label: string, exts: string[]][] }[]
     items: [
       ['CSV', ['csv']],
       ['JSON', ['json']],
+      ['XML', ['xml']],
     ],
   },
   {

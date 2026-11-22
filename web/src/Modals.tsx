@@ -302,7 +302,7 @@ const TYPE_GROUPS = [
   { label: 'Pictures', exts: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'pdn'] },
   { label: 'Videos', exts: ['mp4', 'webm'] },
   { label: 'PDFs', exts: ['pdf'] },
-  { label: 'Text & data', exts: ['txt', 'md', 'csv', 'json', 'log'] },
+  { label: 'Text & data', exts: ['txt', 'md', 'csv', 'json', 'xml', 'log'] },
 ];
 
 export function PassModal({ path, onClose }: { path: string; onClose: () => void }) {

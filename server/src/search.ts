@@ -15,7 +15,7 @@ import { walkFiles } from './tree.js';
 const MAX_FILE_TEXT = 1024 * 1024;
 const MAX_DOCX_TEXT = 10 * 1024 * 1024;
 const MAX_TOTAL_TEXT = 24 * 1024 * 1024;
-const TEXT_EXTS = new Set(['txt', 'md', 'csv', 'json', 'log', 'html', 'htm', 'css', 'js', 'svg']);
+const TEXT_EXTS = new Set(['txt', 'md', 'csv', 'json', 'log', 'xml', 'html', 'htm', 'css', 'js', 'svg']);
 const MARKUP_EXTS = new Set(['html', 'htm', 'svg']);
 const DIM = 192;
 const WINDOW = 2;

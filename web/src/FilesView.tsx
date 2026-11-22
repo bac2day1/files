@@ -6,7 +6,7 @@ import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, Toast
 import { HistoryModal } from './HistoryModal';
 import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
-import { sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
+import { extOf, sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
 import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
 import { EntryTile } from './EntryTile';
@@ -15,6 +15,7 @@ import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
 import { StatsModal, compactCount } from './StatsView';
 import { UploadTray, useUploads } from './UploadTray';
 import type { Conflict } from './upload';
+import { readDrop, readInput, topOf, type PickResult, type Picked } from './pickFiles';
 import { goTo, navigate } from './route';
 
 type Dialog =
@@ -68,9 +69,10 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number; ctx?: boolean; names?: string[] } | null>(null);
   const [sideOpen, setSideOpen] = useState(false);
   const [dropOn, setDropOn] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<{ files: File[]; names: string[]; dir: string } | null>(null);
+  const [conflict, setConflict] = useState<{ files: Picked[]; names: string[]; total: number; dir: string; emptyFolders: string[]; hasFolders: boolean } | null>(null);
   const pathRef = useRef(path);
   const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const toasts = useToasts();
   const peek = useHoverPeek();
   const touch = useMedia(NO_HOVER);
@@ -159,25 +161,46 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
     toasts.push((err as Error).message, { tone: 'error' });
   };
 
-  // Uploads: ask first if a file with that name is already in the folder.
+  // Empty folders in a dropped folder are made up front; ones that already exist are fine.
+  const makeFolders = useCallback(async (dir: string, folders: string[]) => {
+    for (const rel of [...folders].sort()) {
+      const parts = rel.split('/');
+      for (let i = 0; i < parts.length; i++) {
+        await api('POST', '/api/folders', { path: [dir, ...parts.slice(0, i)].filter(Boolean).join('/'), name: parts[i] }).catch(() => {});
+      }
+    }
+  }, []);
+
+  // Uploads: ask first if a file or folder with that name is already in the folder.
   const startUpload = useCallback(
-    (files: File[], dir = pathRef.current) => {
-      if (files.length === 0) return;
+    (found: PickResult, dir = pathRef.current) => {
+      const allowed = new Set(listing?.allowed ?? []);
+      // Inside a dropped folder, types that can never be uploaded are left out instead of filling the list with errors.
+      const picked = found.picked.filter((p) => !p.folder || allowed.size === 0 || allowed.has(extOf(p.file.name)));
+      const skipped = found.picked.length - picked.length + found.hidden;
+      if (skipped > 0) toasts.push(`${skipped} file${skipped === 1 ? '' : 's'} in the folder left out (hidden or not an allowed type)`);
+      if (picked.length === 0 && found.emptyFolders.length === 0) return;
       const existing = dir === pathRef.current ? new Set((listing?.entries ?? []).map((e) => e.name.toLowerCase())) : new Set<string>();
-      const names = files.filter((f) => existing.has(f.name.toLowerCase())).map((f) => f.name);
-      if (names.length > 0) setConflict({ files, names, dir });
-      else uploads.add(files, dir, 'rename');
+      const tops = [...new Set(picked.map(topOf))];
+      const names = tops.filter((n) => existing.has(n.toLowerCase()));
+      const hasFolders = picked.some((p) => p.folder) || found.emptyFolders.length > 0;
+      if (names.length > 0) setConflict({ files: picked, names, total: tops.length, dir, emptyFolders: found.emptyFolders, hasFolders });
+      else {
+        uploads.add(picked, dir, 'rename');
+        void makeFolders(dir, found.emptyFolders).then(changed);
+      }
     },
-    [listing, uploads],
+    [listing, uploads, toasts, makeFolders, changed],
   );
 
   const chooseConflict = (c: Conflict) => {
     if (!conflict) return;
     const clash = new Set(conflict.names);
-    const fresh = conflict.files.filter((f) => !clash.has(f.name));
-    const clashing = conflict.files.filter((f) => clash.has(f.name));
+    const fresh = conflict.files.filter((f) => !clash.has(topOf(f)));
+    const clashing = conflict.files.filter((f) => clash.has(topOf(f)));
     if (fresh.length) uploads.add(fresh, conflict.dir, 'rename');
     if (clashing.length) uploads.add(clashing, conflict.dir, c);
+    void makeFolders(conflict.dir, conflict.emptyFolders).then(changed);
     setConflict(null);
   };
 
@@ -202,7 +225,13 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
       e.preventDefault();
       depth = 0;
       setPageDrag(false);
-      if (e.dataTransfer?.files.length) startUploadRef.current(Array.from(e.dataTransfer.files));
+      if (e.dataTransfer?.files.length) {
+        // The folder tree behind a drop can only be read right now, so start reading before anything else happens.
+        const dir = pathRef.current;
+        void readDrop(e.dataTransfer)
+          .then((found) => startUploadRef.current(found, dir))
+          .catch(() => toasts.push('That folder could not be read', { tone: 'error' }));
+      }
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
@@ -555,6 +584,9 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                 <I.folderUp size={20} /> <span className="lbl">Request files</span>
               </button>
             )}
+            <button className="ghost icon-text" aria-label="Upload a folder" title="Upload a whole folder, keeping its structure" onClick={() => folderInput.current?.click()}>
+              <I.folder size={20} /> <span className="lbl">Upload folder</span>
+            </button>
             <button className="primary icon-text" onClick={() => fileInput.current?.click()}>
               <I.upload size={20} /> Upload
             </button>
@@ -564,7 +596,17 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
               multiple
               hidden
               onChange={(e) => {
-                startUpload(Array.from(e.target.files ?? []));
+                startUpload(readInput(e.target.files));
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={folderInput}
+              type="file"
+              hidden
+              {...{ webkitdirectory: '' }}
+              onChange={(e) => {
+                startUpload(readInput(e.target.files));
                 e.target.value = '';
               }}
             />
@@ -920,7 +962,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
         />
       )}
 
-      {conflict && <ConflictModal names={conflict.names} total={conflict.files.length} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
+      {conflict && <ConflictModal names={conflict.names} total={conflict.total} hasFolders={conflict.hasFolders} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
 
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share-selection' && <ShareSelectionModal paths={dialog.paths} onClose={() => setDialog(null)} />}

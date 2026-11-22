@@ -156,16 +156,18 @@ export function ConfirmModal({
 export function ConflictModal({
   names,
   total,
+  hasFolders = false,
   onClose,
   onChoose,
 }: {
   names: string[];
   total: number;
+  hasFolders?: boolean;
   onClose: () => void;
   onChoose: (c: Conflict) => void;
 }) {
   return (
-    <Modal title={names.length === 1 ? `“${names[0]}” is already here` : `${names.length} files are already here`} onClose={onClose}>
+    <Modal title={names.length === 1 ? `“${names[0]}” is already here` : `${names.length} ${hasFolders ? 'items' : 'files'} are already here`} onClose={onClose}>
       <p className="muted">
         {names.length > 1 && (
           <>
@@ -174,6 +176,7 @@ export function ConflictModal({
           </>
         )}
         What should happen with {names.length === 1 ? 'it' : 'them'}?
+        {hasFolders && ' A folder is merged: only files inside with the same name follow your choice, everything else is simply added.'}
       </p>
       <div className="choice">
         <button className="opt" onClick={() => onChoose('rename')}>

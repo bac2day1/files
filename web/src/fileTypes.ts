@@ -14,6 +14,7 @@ const TYPES: Record<string, TypeInfo> = {
   log: { kind: 'text', label: 'Log', color: '#7c8aa5' },
   csv: { kind: 'data', label: 'Spreadsheet data', color: '#2fa56a' },
   json: { kind: 'data', label: 'JSON data', color: '#d4a017' },
+  xml: { kind: 'data', label: 'XML data', color: '#0ea5a4' },
   html: { kind: 'web', label: 'Web page', color: '#e8743b' },
   htm: { kind: 'web', label: 'Web page', color: '#e8743b' },
   css: { kind: 'code', label: 'Stylesheet', color: '#8b5cf6' },

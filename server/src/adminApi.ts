@@ -10,7 +10,7 @@ import type { Pass, Share, Store } from './db.js';
 import type { Library } from './library.js';
 import { isTextual } from './kinds.js';
 import type { DocNode } from './docx.js';
-import { HttpError, allowedExtensions, cleanName, isAllowedUpload, resolveSafe } from './paths.js';
+import { HttpError, allowedExtensions, cleanName, cleanSegments, isAllowedUpload, resolveSafe } from './paths.js';
 import { sendFile } from './sendFile.js';
 import type { SearchIndex } from './search.js';
 import type { Geo } from './geo.js';
@@ -706,9 +706,13 @@ export function registerAdminApi(
       return { ok: true };
     });
 
-    api.post<{ Body: { dir?: string; name?: string; size?: number; conflict?: Conflict } }>('/api/uploads', async (req) => {
-      const dir = await resolveSafe(root, req.body?.dir);
-      if (!dir.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+    api.post<{ Body: { dir?: string; folder?: string; name?: string; size?: number; conflict?: Conflict } }>('/api/uploads', async (req) => {
+      // `folder` is where inside `dir` the file belongs, so a dropped folder keeps its shape (A/B/C lands in dir/A/B).
+      const base = await resolveSafe(root, req.body?.dir);
+      if (!base.stat?.isDirectory()) throw new HttpError(404, 'Folder not found');
+      const inside = cleanSegments(req.body?.folder);
+      if (!inside) throw new HttpError(400, 'Invalid folder');
+      const dir = inside.length ? await resolveSafe(root, [...base.segments, ...inside].join('/')) : base;
       const conflict = req.body?.conflict ?? 'rename';
       if (!['rename', 'replace', 'skip'].includes(conflict)) throw new HttpError(400, 'Invalid choice');
       const created = await uploads.init(
@@ -716,6 +720,7 @@ export function registerAdminApi(
           owner: mine(),
           kind: 'admin',
           dirAbs: dir.abs,
+          createDir: inside.length > 0 && !dir.stat,
           maxFileBytes: config.maxAdminFileBytes,
           conflict,
           onReplace: async (existingAbs, name) => {

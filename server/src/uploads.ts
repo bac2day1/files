@@ -13,6 +13,8 @@ export interface UploadContext {
   owner: string;
   kind: 'admin' | 'pass';
   dirAbs: string;
+  /** Create the folder (and any missing parents) when it does not exist yet, so a dropped folder keeps its shape. */
+  createDir?: boolean;
   maxFileBytes: number;
   /** Optional cap on total folder size (applies to pass uploads). */
   maxFolderBytes?: number;
@@ -91,6 +93,11 @@ export class UploadManager {
     if (typeof rawSize !== 'number' || !Number.isInteger(rawSize) || rawSize < 0) throw new HttpError(400, 'Invalid size');
     if (rawSize > ctx.maxFileBytes) throw new HttpError(413, 'File is too large');
 
+    if (ctx.createDir) {
+      await fs.promises.mkdir(ctx.dirAbs, { recursive: true }).catch(() => {
+        throw new HttpError(409, 'A file is in the way of that folder');
+      });
+    }
     const dirStat = await fs.promises.stat(ctx.dirAbs).catch(() => null);
     if (!dirStat?.isDirectory()) throw new HttpError(404, 'Folder not found');
 

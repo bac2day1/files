@@ -22,6 +22,8 @@ const TYPES: Record<string, TypeInfo> = {
   csv: { mime: 'text/plain; charset=utf-8', pass: true },
   json: { mime: 'text/plain; charset=utf-8', pass: true },
   log: { mime: 'text/plain; charset=utf-8', pass: true },
+  // Served as plain text, so nothing inside an XML file can ever run.
+  xml: { mime: 'text/plain; charset=utf-8', pass: true },
   png: { mime: 'image/png', pass: true },
   jpg: { mime: 'image/jpeg', pass: true },
   jpeg: { mime: 'image/jpeg', pass: true },

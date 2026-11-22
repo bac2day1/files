@@ -378,6 +378,40 @@ async function putFile(dir: string, name: string, data: string, conflict?: strin
   return (await admin('POST', `/api/uploads/${init.id}/complete`)).json();
 }
 
+describe('folder uploads', () => {
+  const send = async (body: Record<string, unknown>, data = 'x') => {
+    const init = await admin('POST', '/api/uploads', { size: data.length, ...body });
+    if (init.statusCode !== 200) return init;
+    await app.inject({
+      method: 'PUT',
+      url: `/api/uploads/${init.json().id}?offset=0`,
+      headers: { host: ADMIN, origin: `https://${ADMIN}`, cookie, 'content-type': 'application/octet-stream' },
+      payload: Buffer.from(data),
+    });
+    return admin('POST', `/api/uploads/${init.json().id}/complete`);
+  };
+
+  it('keeps the folder structure, and accepts xml and webp', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Home' });
+    expect((await send({ dir: 'Home', folder: 'A/B', name: 'C.xml' }, '<a/>')).statusCode).toBe(200);
+    expect((await send({ dir: 'Home', folder: 'A/B', name: 'pic.webp' })).statusCode).toBe(200);
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'Home', 'A', 'B', 'C.xml'), 'utf8')).toBe('<a/>');
+    const listing = (await admin('GET', '/api/files?path=Home/A/B')).json();
+    expect(listing.entries.map((e: { name: string }) => e.name).sort()).toEqual(['C.xml', 'pic.webp']);
+  });
+
+  it('refuses folders that escape, hidden names, bad types and missing parents without creating anything', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Home' });
+    expect((await send({ dir: 'Home', folder: '../x', name: 'a.txt' })).statusCode).toBe(400);
+    expect((await send({ dir: 'Home', folder: '.git', name: 'a.txt' })).statusCode).toBe(400);
+    expect((await send({ dir: 'Home', folder: 'Nope', name: 'a.exe' })).statusCode).toBe(415);
+    expect((await send({ dir: 'Missing', folder: 'A', name: 'a.txt' })).statusCode).toBe(404);
+    expect((await admin('GET', '/api/files?path=Home')).json().entries).toEqual([]);
+  });
+});
+
 const pubJson = (method: string, url: string, body?: unknown, type = 'application/json') =>
   app.inject({ method: method as 'GET', url, headers: { host: CONTENT, 'content-type': type }, payload: body as object });
 

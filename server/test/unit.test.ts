@@ -101,6 +101,8 @@ describe('path safety', () => {
     expect(isAllowedUpload('page.html', 'pass')).toBe(false);
     expect(isAllowedUpload('pic.svg', 'pass')).toBe(false);
     expect(isAllowedUpload('movie.mp4', 'pass')).toBe(true);
+    expect(isAllowedUpload('data.XML', 'pass')).toBe(true);
+    expect(isAllowedUpload('pic.webp', 'pass')).toBe(true);
     expect(isAllowedUpload('run.exe', 'admin')).toBe(false);
   });
 });

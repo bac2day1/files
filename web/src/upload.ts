@@ -45,8 +45,9 @@ export async function uploadFile(
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
   conflict: Conflict = 'rename',
+  folder = '',
 ): Promise<UploadResult> {
-  const created = await api<InitResponse>('POST', '/api/uploads', { dir, name: file.name, size: file.size, conflict });
+  const created = await api<InitResponse>('POST', '/api/uploads', { dir, folder, name: file.name, size: file.size, conflict });
   const base = `/api/uploads/${created.id}`;
   let offset = 0;
   let retries = 0;

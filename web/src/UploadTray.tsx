@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatSize } from './api';
 import { I } from './Icons';
 import { uploadFile, type Conflict } from './upload';
+import type { Picked } from './pickFiles';
 
 export interface UploadItem {
   id: number;
   name: string;
   dir: string;
+  /** Where inside `dir` the file goes, for files that came from a dropped folder. */
+  folder: string;
   file: File;
   conflict: Conflict;
   progress: number;
@@ -34,11 +37,12 @@ export function useUploads(onFinished: (dir: string) => void) {
     setItems((list) => list.map((i) => (i.id === id ? { ...i, ...change, ...(change.status && change.status !== i.status ? { at: Date.now() } : {}) } : i)));
   }, []);
 
-  const add = useCallback((files: File[], dir: string, conflict: Conflict = 'rename') => {
-    const added: UploadItem[] = files.map((file) => ({
+  const add = useCallback((files: Picked[], dir: string, conflict: Conflict = 'rename') => {
+    const added: UploadItem[] = files.map(({ file, folder }) => ({
       id: nextId.current++,
-      name: file.name,
+      name: folder ? `${folder}/${file.name}` : file.name,
       dir,
+      folder,
       file,
       conflict,
       progress: 0,
@@ -56,7 +60,7 @@ export function useUploads(onFinished: (dir: string) => void) {
     const ctrl = new AbortController();
     controllers.current.set(next.id, ctrl);
     patch(next.id, { status: 'uploading', startedAt: Date.now() });
-    uploadFile(next.file, next.dir, (p) => patch(next.id, { progress: p }), ctrl.signal, next.conflict)
+    uploadFile(next.file, next.dir, (p) => patch(next.id, { progress: p }), ctrl.signal, next.conflict, next.folder)
       .then((r) => {
         patch(next.id, { status: r.skipped ? 'skipped' : 'done', progress: 1, savedAs: r.name, replaced: r.replaced });
         finishedRef.current(next.dir);
@@ -140,7 +144,7 @@ function stateText(i: UploadItem): string {
     case 'uploading':
       return `${Math.round(i.progress * 100)}%`;
     case 'done':
-      return i.replaced ? 'Replaced' : i.savedAs && i.savedAs !== i.name ? `Saved as ${i.savedAs}` : 'Done';
+      return i.replaced ? 'Replaced' : i.savedAs && i.savedAs !== i.file.name ? `Saved as ${i.savedAs}` : 'Done';
     case 'skipped':
       return 'Skipped (already there)';
     case 'cancelled':
