@@ -165,6 +165,22 @@ describe('sharing', () => {
     expect((await content(`/s/not-a-real-token/`)).statusCode).toBe(404);
   });
 
+  it.each([
+    ['backup.ZIP', 'application/zip'],
+    ['backup.rar', 'application/vnd.rar'],
+  ])('uploads %s from the dashboard and shares it as a download', async (name, mime) => {
+    await enroll();
+    const data = Buffer.from([0, 1, 0xff, 0xfe]);
+    expect(await uploadAdmin('', name, data)).toBe(name);
+    const share = await admin('POST', '/api/shares', { path: name, expiresInSeconds: null });
+    expect(share.statusCode).toBe(200);
+    const download = await content(new URL(share.json().url).pathname);
+    expect(download.statusCode).toBe(200);
+    expect(download.headers['content-type']).toBe(mime);
+    expect(download.headers['content-disposition']).toMatch(/^attachment;/);
+    expect(download.rawPayload).toEqual(data);
+  });
+
   it('serves index.html for a folder and supports single-file links', async () => {
     await enroll();
     await admin('POST', '/api/folders', { path: '', name: 'Site' });
@@ -826,6 +842,28 @@ describe('looking inside and getting things out', () => {
 });
 
 describe('upload link options', () => {
+  it('shows and accepts both archive formats on an archives-only upload link', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
+    const pass = await admin('POST', '/api/passes', { path: 'Inbox', expiresInSeconds: 3600, allowedTypes: ['zip', 'rar'] });
+    expect(pass.statusCode).toBe(200);
+    const url = new URL(pass.json().url).pathname;
+    const page = await content(url);
+    expect(page.body).toContain('Archives');
+    expect(page.body).toContain('accept=".zip,.rar"');
+    expect((await pubJson('POST', `${url}/api`, { name: 'photo.png', size: 1 })).statusCode).toBe(415);
+
+    const data = Buffer.from([0, 1, 0xff, 0xfe]);
+    for (const name of ['backup.zip', 'backup.RAR']) {
+      const init = await pubJson('POST', `${url}/api`, { name, size: data.length });
+      expect(init.statusCode).toBe(200);
+      const upload = `${url}/api/${init.json().id}`;
+      expect((await pubJson('PUT', `${upload}?offset=0`, data, 'application/octet-stream')).statusCode).toBe(200);
+      expect((await pubJson('POST', `${upload}/complete`, {})).statusCode).toBe(200);
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'Inbox', name))).toEqual(data);
+    }
+  });
+
   it('limits file types, shows a message, and holds files for approval', async () => {
     await enroll();
     await admin('POST', '/api/folders', { path: '', name: 'Inbox' });
@@ -841,6 +879,7 @@ describe('upload link options', () => {
     const page = await content(`/u/${token}`);
     expect(page.body).toContain('Send me your photos');
     expect((await pubJson('POST', `/u/${token}/api`, { name: 'a.txt', size: 1 })).statusCode).toBe(415);
+    expect((await pubJson('POST', `/u/${token}/api`, { name: 'backup.zip', size: 1 })).statusCode).toBe(415);
 
     const init = (await pubJson('POST', `/u/${token}/api`, { name: 'a.png', size: 3 })).json();
     await pubJson('PUT', `/u/${token}/api/${init.id}?offset=0`, Buffer.from('png'), 'application/octet-stream');

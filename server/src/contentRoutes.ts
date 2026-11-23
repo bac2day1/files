@@ -7,6 +7,7 @@ import { FailureLimiter, clientIp } from './auth.js';
 import type { Config } from './config.js';
 import type { Pass, PassUpload, Share, Store } from './db.js';
 import type { Geo } from './geo.js';
+import { isArchive } from './kinds.js';
 import { HttpError, allowedExtensions, cleanName, joinRel, mimeFor, resolveSafe } from './paths.js';
 import { listingPage, messagePage, playerPage, setAssetVersion, uploadPage, type ListEntry } from './pages.js';
 import { sendFile } from './sendFile.js';
@@ -207,7 +208,7 @@ export function registerContentRoutes(
   ) {
     baseHeaders(reply);
     const mime = mimeFor(name);
-    const download = req.query.download !== undefined;
+    const download = req.query.download !== undefined || isArchive(name);
     count(req, reply, seen.link, seen.p, { download: download || !mime, folder: seen.folder });
     if (!mime) {
       return sendFile(req, reply, abs, stat, { mime: 'application/octet-stream', download: true, fileName: name });
@@ -387,7 +388,7 @@ export function registerContentRoutes(
         if (list.length > MAX_RECORDS) list.splice(0, list.length - MAX_RECORDS);
       }
       store.log('pass-upload', pass.approval ? `${pass.path || 'Home'} (waiting for OK)` : [pass.path, out.name].filter(Boolean).join('/'), pass.label || undefined);
-      void store.save();
+      await store.save();
       if (!pass.approval) search.markDirty();
       return { name: out.name };
     });

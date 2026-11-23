@@ -132,6 +132,13 @@ const TYPE_GROUPS: { title: string; items: [label: string, exts: string[]][] }[]
     ],
   },
   {
+    title: 'Archives',
+    items: [
+      ['ZIP', ['zip']],
+      ['RAR', ['rar']],
+    ],
+  },
+  {
     title: 'Web and code',
     items: [
       ['HTML', ['html', 'htm']],

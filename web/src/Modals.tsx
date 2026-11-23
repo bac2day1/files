@@ -303,6 +303,7 @@ const TYPE_GROUPS = [
   { label: 'Videos', exts: ['mp4', 'webm'] },
   { label: 'PDFs', exts: ['pdf'] },
   { label: 'Text & data', exts: ['txt', 'md', 'csv', 'json', 'xml', 'log'] },
+  { label: 'Archives (ZIP, RAR)', exts: ['zip', 'rar'] },
 ];
 
 export function PassModal({ path, onClose }: { path: string; onClose: () => void }) {

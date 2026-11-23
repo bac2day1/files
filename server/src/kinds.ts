@@ -24,6 +24,11 @@ export const isVideo = (name: string) => VIDEO.has(extOf(name));
 export const isTextual = (name: string) => TEXT.has(extOf(name));
 
 /** Formats whose bytes are already compressed, so zipping them again only costs time. */
-const PACKED = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'mp4', 'webm', 'pdf', 'docx', 'zip']);
-export const isPacked = (name: string) => PACKED.has(extOf(name));
+const PACKED = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'mp4', 'webm', 'pdf', 'docx']);
+const ARCHIVES = ['zip', 'rar'];
+export const isArchive = (name: string) => ARCHIVES.includes(extOf(name));
+export const isPacked = (name: string) => {
+  const ext = extOf(name);
+  return PACKED.has(ext) || ARCHIVES.includes(ext);
+};
 export const isDocx = (name: string) => extOf(name) === 'docx';

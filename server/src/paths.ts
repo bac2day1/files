@@ -37,6 +37,8 @@ const TYPES: Record<string, TypeInfo> = {
   webm: { mime: 'video/webm', pass: true },
   pdf: { mime: 'application/pdf', pass: true },
   docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pass: true },
+  zip: { mime: 'application/zip', pass: true },
+  rar: { mime: 'application/vnd.rar', pass: true },
   html: { mime: 'text/html; charset=utf-8', pass: false },
   htm: { mime: 'text/html; charset=utf-8', pass: false },
   css: { mime: 'text/css; charset=utf-8', pass: false },
