@@ -228,7 +228,7 @@ export function UsersView({ onExpired, notify }: { onExpired: () => void; notify
   return (
     <>
       {error && <div className="error banner">{error}</div>}
-      <h2 className="section">People</h2>
+      <h2 className="section">Logins</h2>
       <p className="muted lead">
         Everyone has their own private space with the same features you have. You can add, switch off, re-invite or remove people, but you can never see their files, links or history.
       </p>

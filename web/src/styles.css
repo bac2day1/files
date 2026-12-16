@@ -487,11 +487,56 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .known, .known fieldset { min-width: 0; overflow-wrap: anywhere; }
 .known fieldset { border: none; margin: 0; padding: 0; }
 .known p { margin: 6px 0 14px; }
+.known-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 24px 0 18px; }
+.known-heading h2 { margin: 0; }
+.known-heading p { margin-bottom: 0; }
 .people-tabs, .face-actions { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
-.people-tabs, .person-control { margin-bottom: 18px; }
+.people-tabs { margin-bottom: 18px; }
 .people-tabs button { min-height: 46px; border-radius: 28px; padding: 5px 14px; background: var(--panel); border: 1px solid var(--line); max-width: 100%; white-space: normal; }
 .people-tabs button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-color: var(--accent); color: var(--accent); }
-.people-tabs img { border-radius: 50%; width: 32px; height: 32px; margin-left: -6px; }
+.people-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 12px; }
+.people-filter label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; min-height: 36px; }
+.people-filter input[role="switch"] { appearance: none; width: 36px; height: 21px; border-radius: 12px; padding: 3px; margin: 0; background: var(--muted); border: none; cursor: pointer; }
+.people-filter input:checked { background: var(--accent); }
+.people-filter input::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0004; }
+.people-filter input:checked::before { transform: translateX(15px); }
+.people-cards, .people-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(214px, 100%), 1fr)); gap: 12px; align-items: start; }
+.person-card, .people-photo { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; min-width: 0; }
+.person-card:has([aria-pressed="true"]) { --mark: var(--person-color, var(--accent)); border-color: var(--mark); box-shadow: inset 0 0 0 1px var(--mark); }
+.person-select { justify-content: start; width: 100%; padding: 12px; text-align: left; gap: 12px; }
+.person-select:hover, .person-controls button:hover { background: var(--panel2); }
+.person-select[aria-pressed="true"] { color: color-mix(in srgb, var(--mark) 50%, var(--text)); background: color-mix(in srgb, var(--mark) 11%, transparent); }
+.person-select[aria-pressed="true"] img { outline: 2px solid var(--person-color, transparent); outline-offset: 2px; }
+.person-select[aria-pressed="true"] svg { color: var(--mark); }
+.person-select img { width: 54px; height: 54px; border-radius: 50%; }
+.person-select span { flex: 1; min-width: 0; }
+.person-select small { display: block; margin-top: 2px; color: var(--muted); }
+.person-controls { display: flex; border-top: 1px solid var(--line); padding: 2px 4px; }
+.person-controls button { flex: 1; padding: 6px 3px; font-size: 13px; min-height: 36px; }
+.person-controls button:last-child { color: var(--danger); }
+.person-editor label { display: block; margin-bottom: 12px; }
+.person-editor input:not([type="radio"]), .person-editor select { margin-top: 6px; }
+.person-editor h3 { margin: 12px 0 8px; font-size: 15px; }
+.cover-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 8px; max-height: 40vh; overflow: auto; margin-bottom: 10px; }
+.cover-picker button { padding: 2px; border-radius: 50%; position: relative; border: 2px solid transparent; }
+.cover-picker button[aria-pressed="true"] { border-color: var(--accent); }
+.cover-picker img { width: 100%; border-radius: 50%; aspect-ratio: 1; }
+.cover-picker svg { position: absolute; bottom: 0; right: 0; background: var(--accent); color: var(--accent-ink); border-radius: 50%; padding: 2px; }
+.gallery-heading { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 24px 0 12px; }
+.gallery-heading h3 { margin: 0; font-size: 19px; }
+.person-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.people-gallery { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+.people-preview { position: relative; width: 100%; display: flex; padding: 0; border: 0; border-radius: 0; aspect-ratio: 3 / 2; background: var(--panel2); cursor: zoom-in; }
+.people-preview:focus-visible, .person-select:focus-visible { outline-offset: -3px; }
+.people-preview img { width: 100%; height: 100%; object-fit: contain; }
+.face-circles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke-width: 2.5px; filter: drop-shadow(0 0 1px #000c); }
+.people-caption { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 8px 14px; }
+.people-caption > div { min-width: 0; }
+.people-caption strong, .people-caption span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.people-caption span { font-size: 13px; margin-top: 3px; }
+.people-photo > .image-info { border: none; border-top: 1px solid var(--line); border-radius: 0; }
+.people-photo > .image-info summary { padding: 12px 14px; }
+.people-photo .face-card { grid-template-columns: 25% minmax(0, 1fr); gap: 8px; padding: 8px; }
 .face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; }
 .face-card { display: grid; grid-template-columns: min(32%, 94px) minmax(0, 1fr); align-items: start; gap: 12px; background: var(--panel); border: 1px solid var(--line); padding: 12px; border-radius: 16px; }
 .face-card img { width: 100%; aspect-ratio: 1; border-radius: 12px; background: var(--panel2); }
@@ -499,8 +544,7 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .face-card .face-link:hover { text-decoration: underline; }
 .face-card .face-actions { margin-top: 8px; }
 .face-card form :is(select, input) { display: block; margin-top: 6px; width: 100%; min-width: 0; font-size: 14px; padding: 6px; }
-.known .person-control input { max-width: min(280px, 100%); }
-.face-grid + .face-actions { margin-top: 16px; }
+.people-pages { margin-top: 16px; justify-content: center; }
 .pf-frame input { cursor: ew-resize; touch-action: pan-y; opacity: 0; margin: 0; padding: 0; border: 0; appearance: none; }
 .pf-frame input::-webkit-slider-thumb { appearance: none; width: 1px; height: 1px; }
 .pf-frame input::-moz-range-thumb { width: 1px; height: 1px; border: 0; }
@@ -915,6 +959,8 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
   .toasts { bottom: calc(14px + env(safe-area-inset-bottom)); }
   .subtabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .subtabs button { flex: 0 0 auto; }
+  .subtabs.settings-tabs { flex-wrap: wrap; overflow: visible; }
+  .settings-tabs button { padding: 6px 9px; font-size: 14px; gap: 5px; }
   .filters { flex-wrap: wrap; }
   .search-filters .seg { width: 100%; }
   .search-filters .seg button { flex: 1; }

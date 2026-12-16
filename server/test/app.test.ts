@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance } from 'fastify';
 import { ExifTool } from 'exiftool-vendored';
 import sharp from 'sharp';
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { docToDocx } from '../src/docx.js';
+import { FaceDetector } from '../src/people.js';
 import { totp } from '../src/totp.js';
 
 const ADMIN = 'files.test';
@@ -342,6 +344,8 @@ describe('photo tools', () => {
     const thumb = await admin('GET', '/api/image?path=scene.jpg&thumb=1');
     expect(thumb.headers['content-type']).toBe('image/webp');
     expect(await sharp(thumb.rawPayload).metadata()).toMatchObject({ width: 102, height: 128 });
+    const gallery = await admin('GET', '/api/image?path=scene.jpg&thumb=gallery');
+    expect(await sharp(gallery.rawPayload).metadata()).toMatchObject({ width: 240, height: 300, format: 'webp' });
     const preview = await admin('POST', '/api/photos', { ...edit, extras: ['wow'], cutout: true });
     expect(preview.statusCode, preview.body).toBe(200);
     expect(preview.json().name).toBe('scene.png');
@@ -1642,20 +1646,105 @@ describe('more than one person', () => {
     expect((await admin('DELETE', `${url}/${result.id}`)).json().profiles).toEqual([]);
   });
 
-  it('recovers the two missed faces in a tall group photo without duplicating the two clear faces', async () => {
+  it('recovers four faces in a tall group photo and locates older matches without changing reviews', async () => {
     await enroll();
     const sample = path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample4.jpg');
     const square = await sharp(sample).resize(720, 720, { fit: 'contain', background: '#aaa' }).png().toBuffer();
     const portrait = await sharp(square).extend({ bottom: 560, background: '#aaa' }).png().toBuffer();
     await uploadAdmin('', 'group.png', portrait);
+    // Simulate the encoded size of a large upscaled PNG without a huge fixture.
+    fs.truncateSync(path.join(dataDir, 'files', 'group.png'), 97 * 1024 * 1024);
+    const preview = await admin('GET', '/api/image?path=group.png&thumb=gallery');
+    expect(await sharp(preview.rawPayload).metadata()).toMatchObject({ width: 360, height: 640, format: 'webp' });
     const url = '/api/photos/people';
     expect((await admin('POST', url, { action: 'scan', path: 'group.png' })).statusCode).toBe(200);
-    await vi.waitFor(async () => {
+    const waitForFaces = () => vi.waitFor(async () => {
       const result = (await admin('GET', `${url}?path=group.png`)).json();
       expect(result.scanning).toBe(false);
       expect(result.faces).toHaveLength(4);
+      return result.faces;
     }, { timeout: 12000, interval: 200 });
-  }, 15000);
+    const [first, second] = await waitForFaces();
+    await admin('POST', url, { action: 'create', face: first.id, name: 'Oak' });
+    await admin('POST', url, { action: 'ignore', face: second.id });
+    const saved = await waitForFaces();
+    const person = saved[0].person;
+    const positions = async () => (await admin('GET', `${url}?filter=photos&people=${person}`)).json().photos[0].positions;
+    const before = await positions();
+    expect(before).toHaveLength(1);
+    expect(before[0].person).toBe(person);
+    expect(before[0].x).toBeGreaterThan(0);
+    expect(before[0].x).toBeLessThan(1);
+    expect(before[0].y).toBeGreaterThan(0);
+    expect(before[0].y).toBeLessThan(720 / 1280);
+    expect(before[0].radius).toBeGreaterThan(0);
+    await app.close();
+    const old = new DatabaseSync(path.join(dataDir, 'people.sqlite'));
+    old.exec('DROP TABLE face_positions');
+    old.close();
+    await start();
+    expect(await waitForFaces()).toEqual(saved);
+    expect(await positions()).toEqual(before);
+  }, 30000);
+
+  it('groups confirmed photos by person, keeps shared photos unique and manages covers and duplicates privately', async () => {
+    await enroll();
+    const member = cookieOf((await redeem((await invite('Guest')).token)).done);
+    const url = '/api/photos/people';
+    const list = async (query = '') => (await admin('GET', url + query)).json();
+    const change = async (body: object, status = 200) => {
+      const response = await admin('POST', url, body);
+      expect(response.statusCode, response.body).toBe(status);
+    };
+    const gallery = (ids: string[] = []) => list(`?filter=photos&people=${ids.join(',')}`);
+    const image = await sharp({ create: { width: 100, height: 80, channels: 3, background: 'blue' } }).jpeg().toBuffer();
+    const crop = await sharp(image).webp().toBuffer();
+    const detector = vi.spyOn(FaceDetector.prototype, 'run').mockImplementation(async (_, rel) =>
+      Array.from({ length: rel === 'pair.jpg' ? 3 : 1 }, (_, i) => ({
+        descriptor: new Float32Array(128), crop, x: 0.2 + i * 0.3, y: 0.4, radius: 0.1,
+      })));
+    try {
+      await uploadAdmin('', 'pair.jpg', image);
+      await uploadAdmin('', 'solo.jpg', image);
+      await change({ action: 'scan' });
+      await vi.waitFor(async () => expect((await list()).faces).toHaveLength(4));
+    } finally {
+      detector.mockRestore();
+    }
+    const [one, two, other, solo] = (await list()).faces;
+    await change({ action: 'create', face: one.id, name: 'Ash' });
+    const ash = (await list()).people[0].id;
+    expect((await gallery()).photos).toHaveLength(1);
+    await change({ action: 'create', face: two.id, name: 'Birch' });
+    const birch = (await list()).people[1].id;
+    await change({ action: 'assign', face: solo.id, person: ash });
+    await change({ action: 'assign', face: other.id, person: ash });
+    expect((await gallery()).total).toBe(2);
+    expect((await gallery()).photos[0].positions).toEqual([]);
+    const single = (await gallery([ash])).photos;
+    expect(single).toHaveLength(2);
+    expect(single[0].positions.map((p: { person: string }) => p.person)).toEqual([ash, ash]);
+    const together = (await gallery([ash, birch])).photos;
+    expect(together).toMatchObject([{ path: 'pair.jpg' }]);
+    expect(together[0].people.sort()).toEqual([ash, birch].sort());
+    expect(together[0].positions.map((p: { x: number }) => p.x).sort()).toEqual([0.2, 0.5, 0.8]);
+    expect(together[0].positions.map((p: { person: string }) => p.person).sort()).toEqual([ash, ash, birch].sort());
+    expect((await as(member, 'GET', `${url}?filter=photos`)).json().photos).toEqual([]);
+    await change({ action: 'rename', person: ash, name: 'Invalid', face: two.id }, 400);
+    await change({ action: 'rename', person: ash, name: 'Aster', face: solo.id });
+    await change({ action: 'merge', person: ash, target: ash }, 400);
+    await change({ action: 'merge', person: ash, target: 'missing' }, 404);
+    await change({ action: 'merge', person: birch, target: ash });
+    expect((await list()).people).toEqual([{ id: ash, name: 'Aster', cover: solo.id, photos: 2 }]);
+    expect((await gallery()).photos[0].people).toEqual([ash]);
+    expect((await gallery([ash])).photos[0].positions.map((p: { person: string }) => p.person)).toEqual([ash, ash, ash]);
+    await change({ action: 'reset', face: solo.id });
+    expect((await list()).people[0].cover).not.toBe(solo.id);
+    await change({ action: 'forget', person: ash, disposition: 'delete' }, 400);
+    await change({ action: 'forget', person: ash, disposition: 'ignore' });
+    expect((await gallery()).counts).toMatchObject({ photos: 0, ignored: 3, unknown: 1 });
+    expect((await admin('GET', '/api/image?path=pair.jpg')).rawPayload).toEqual(image);
+  });
 
   it('scans existing and new photos locally, suggests but never assigns, and isolates people by login', async () => {
     await enroll();
@@ -1713,6 +1802,7 @@ describe('more than one person', () => {
     expect((await list()).people[0]).toMatchObject({ name: 'Thistle', photos: 2 });
     await admin('POST', url, { action: 'forget', person: person.id });
     expect((await list()).people).toEqual([]);
+    expect((await list()).faces).toEqual(expect.arrayContaining([expect.objectContaining({ id: face, person: null, ignored: false })]));
     expect((await admin('GET', '/api/search?q=Thistle')).json().hits).toHaveLength(0);
   }, 35000);
 

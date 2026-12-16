@@ -4,6 +4,7 @@ import { ActivityView } from './ActivityView';
 import { api, formatAgo } from './api';
 import { I } from './Icons';
 import { LinksView } from './LinksView';
+import { PeopleView } from './PeopleView';
 import type { SettingsTab } from './route';
 import { UsersView } from './UsersView';
 
@@ -130,8 +131,9 @@ function Security({ admin }: { admin: boolean }) {
 const TABS: { id: SettingsTab; label: string; icon: keyof typeof I; adminOnly?: boolean }[] = [
   { id: 'activity', label: 'Activity', icon: 'activity' },
   { id: 'links', label: 'Shared links', icon: 'link' },
+  { id: 'people', label: 'Known people', icon: 'users' },
   { id: 'security', label: 'Security', icon: 'shield' },
-  { id: 'users', label: 'People', icon: 'users', adminOnly: true },
+  { id: 'users', label: 'Logins', icon: 'key', adminOnly: true },
 ];
 
 export function SettingsView({
@@ -152,7 +154,7 @@ export function SettingsView({
   return (
     <>
       <h1 className="page-title">Settings</h1>
-      <div className="subtabs" role="tablist" aria-label="Settings sections">
+      <div className="subtabs settings-tabs" role="tablist" aria-label="Settings sections">
         {tabs.map((t) => {
           const Icon = I[t.icon];
           return (
@@ -166,6 +168,7 @@ export function SettingsView({
         {current === 'links' && <LinksView onExpired={onExpired} />}
         {current === 'activity' && <ActivityView onExpired={onExpired} notify={notify} />}
         {current === 'security' && <Security admin={admin} />}
+        {current === 'people' && <PeopleView onError={(message) => notify(message, 'error')} />}
         {current === 'users' && <UsersView onExpired={onExpired} notify={notify} />}
       </div>
     </>

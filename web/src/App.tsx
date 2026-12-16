@@ -7,7 +7,6 @@ import { pageTitle } from './fileTypes';
 import { COMPACT, useMedia } from './device';
 import { FilesView } from './FilesView';
 import { I } from './Icons';
-import { People } from './People';
 import { startLive, useOnLive } from './live';
 import { goTo, navigate, tidyAddress, useRoute, type Route } from './route';
 import { SearchView } from './SearchView';
@@ -17,7 +16,7 @@ import { TrashView } from './TrashView';
 
 type SessionState = 'loading' | 'needs-setup' | 'logged-out' | 'logged-in';
 
-const SETTINGS_NAMES: Record<SettingsTab, string> = { activity: 'Activity', links: 'Shared links', security: 'Security', users: 'People' };
+const SETTINGS_NAMES: Record<SettingsTab, string> = { activity: 'Activity', links: 'Shared links', security: 'Security', people: 'Known people', users: 'Logins' };
 
 const ThemeIcon = ({ mode, size }: { mode: ThemeMode; size: number }) => {
   const Icon = mode === 'auto' ? I.auto : mode === 'light' ? I.sun : I.moon;
@@ -89,7 +88,7 @@ export function App() {
       ? pageTitle('', `Search: ${query.trim()}`)
       : route.page === 'files'
         ? pageTitle(route.path)
-        : pageTitle('', route.page === 'settings' ? `Settings · ${SETTINGS_NAMES[route.tab]}` : route.page === 'people' ? 'Known people' : 'Trash');
+        : pageTitle('', route.page === 'settings' ? `Settings · ${SETTINGS_NAMES[route.tab]}` : 'Trash');
     document.title = waiting > 0 ? `(${waiting}) ${where}` : where;
   }, [state, route, searching, query, waiting]);
 
@@ -210,9 +209,6 @@ if (invite) {
         </label>
         <ApprovalInbox items={approvals.items} decide={approvals.decide} open={inboxOpen} setOpen={setInboxOpen} />
         <div className="hdr-icons">
-          <button className={`icon-btn${tab === 'people' ? ' on' : ''}`} title="Known people" aria-label="Known people" onClick={() => navigate({ page: 'people' })}>
-            <I.users size={22} />
-          </button>
           <button
             className="icon-btn"
             aria-label={`Theme: ${THEME_NAMES[themeMode]}. Switch to ${THEME_NAMES[nextTheme]}`}
@@ -245,9 +241,6 @@ if (invite) {
           </button>
           {moreOpen && (
             <div className="hdr-menu" role="menu" onMouseDown={(e) => e.stopPropagation()}>
-              <button role="menuitem" onClick={() => inMenu(() => navigate({ page: 'people' }))}>
-                <I.users size={22} /> Known people
-              </button>
               <button role="menuitem" onClick={() => inMenu(() => pick('trash'))}>
                 <I.trash size={22} /> Trash
                 {trashCount > 0 && <span className="pip">{trashCount > 99 ? '99+' : trashCount}</span>}
@@ -283,8 +276,6 @@ if (invite) {
           />
         ) : route.page === 'files' ? (
           <FilesView onExpired={refresh} path={route.path} view={route.view} />
-        ) : route.page === 'people' ? (
-          <People />
         ) : route.page === 'settings' ? (
           <SettingsView tab={route.tab} onTab={(t) => navigate({ page: 'settings', tab: t })} onExpired={refresh} notify={notify} admin={admin} />
         ) : (

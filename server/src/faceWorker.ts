@@ -69,7 +69,11 @@ async function detect(data: Uint8Array, width: number, height: number) {
       const { left, top, size } = square(box, width, height, 1.55);
       const crop = await sharp(data, { raw: { width, height, channels: 3 } })
         .extract({ left, top, width: size, height: size }).resize(144).webp().toBuffer();
-      faces.push({ descriptor, crop });
+      // Relative to the oriented photo, not the padded (and sometimes edge-clamped) cover crop.
+      const x = (box.x + box.width / 2) / width;
+      const y = (box.y + box.height / 2) / height;
+      const radius = Math.max(box.width, box.height) * 0.62 / width;
+      faces.push({ descriptor, crop, x, y, radius });
     }
     return faces;
   } finally {

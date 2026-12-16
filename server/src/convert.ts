@@ -58,6 +58,14 @@ export async function picture(abs: string, stat: fs.Stats, name: string, animate
   return sharp(bytes, { ...options, animated: animated && ['gif', 'webp'].includes(ext) }).autoOrient();
 }
 
+export async function previewPicture(abs: string, stat: fs.Stats, name: string, size: number) {
+  // A 64 MP enhanced PNG can exceed the editor's buffer limit. Decode from disk for small previews.
+  const image = extOf(name) === 'png' && stat.size <= options.limitInputPixels * 4
+    ? sharp(abs, options).autoOrient()
+    : await picture(abs, stat, name);
+  return image.resize(size, size, { fit: 'inside', withoutEnlargement: true });
+}
+
 // One conversion at a time keeps memory use predictable, and identical requests share the same work.
 let queue: Promise<unknown> = Promise.resolve();
 const inFlight = new Map<string, Promise<Converted>>();
@@ -80,9 +88,9 @@ async function prune(dir: string) {
   }
 }
 
-async function cachedPicture(cacheDir: string, abs: string, stat: fs.Stats, format: 'preview' | 'thumbnail' | 'jpg' | 'png' | 'gif' | 'webp' | 'tiff', render: () => Promise<{ bytes: Buffer; kind: string }>, metadata?: PhotoMetadata): Promise<Converted> {
+async function cachedPicture(cacheDir: string, abs: string, stat: fs.Stats, format: 'preview' | 'thumbnail' | 'gallery' | 'jpg' | 'png' | 'gif' | 'webp' | 'tiff', render: () => Promise<{ bytes: Buffer; kind: string }>, metadata?: PhotoMetadata): Promise<Converted> {
   const key = crypto.createHash('sha256').update(`${abs}|${stat.ino}|${stat.size}|${stat.mtimeMs}|${stat.ctimeMs}|${format}${metadata ? ':metadata-v2' : ''}`).digest('hex');
-  for (const kind of format === 'preview' ? ['jpg', 'png'] : [format === 'thumbnail' ? 'webp' : format]) {
+  for (const kind of format === 'preview' ? ['jpg', 'png'] : [format === 'thumbnail' || format === 'gallery' ? 'webp' : format]) {
     const hit = await fs.promises.stat(path.join(cacheDir, `${key}.${kind}`)).catch(() => null);
     if (hit?.isFile()) return { file: path.join(cacheDir, `${key}.${kind}`), stat: hit, mime: kind === 'jpg' ? 'image/jpeg' : `image/${kind}` };
   }
@@ -112,10 +120,11 @@ async function cachedPicture(cacheDir: string, abs: string, stat: fs.Stats, form
   return tracked;
 }
 
-export async function thumbnail(cacheDir: string, abs: string, stat: fs.Stats, name: string): Promise<Converted> {
-  return cachedPicture(cacheDir, abs, stat, 'thumbnail', async () => {
-    const image = await picture(abs, stat, name);
-    const bytes = await image.resize(128, 128, { fit: 'inside', withoutEnlargement: true }).webp().toBuffer();
+export async function thumbnail(cacheDir: string, abs: string, stat: fs.Stats, name: string, format: 'thumbnail' | 'gallery' = 'thumbnail'): Promise<Converted> {
+  const size = format === 'gallery' ? 640 : 128;
+  return cachedPicture(cacheDir, abs, stat, format, async () => {
+    const image = await previewPicture(abs, stat, name, size);
+    const bytes = await image.webp().toBuffer();
     return { bytes, kind: 'webp' };
   });
 }

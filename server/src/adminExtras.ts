@@ -90,9 +90,12 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
     const cache = req.query.version !== undefined ? 'private, no-store' : req.query.v ? 'private, max-age=86400' : 'private, max-age=60';
     const headers = { 'Cache-Control': cache, 'Content-Security-Policy': SANDBOX };
     if (isSvg(name) && stat.size > SVG_PREVIEW_BYTES) throw new HttpError(413, 'This drawing is too big to preview');
-    if (req.query.thumb === '1' || isConvertible(name)) {
-      const convert = req.query.thumb === '1' ? thumbnail : convertedPicture;
-      const done = await convert(path.join(config.dataDir, 'previews'), abs, stat, name);
+    const thumb = req.query.thumb;
+    if (thumb === '1' || thumb === 'gallery' || isConvertible(name)) {
+      const cacheDir = path.join(config.dataDir, 'previews');
+      const done = thumb === '1' || thumb === 'gallery'
+        ? await thumbnail(cacheDir, abs, stat, name, thumb === 'gallery' ? 'gallery' : 'thumbnail')
+        : await convertedPicture(cacheDir, abs, stat, name);
       return sendFile(req, reply, done.file, done.stat, { mime: done.mime, fileName: name, headers });
     }
     if (isSvg(name)) {

@@ -204,7 +204,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
 - Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page
 - Settings has four tabs: **Activity** (a searchable, filterable history with infinite scroll), **Shared links**, **Security**, and **People** (owner only)
-- **More than one person:** the owner adds people from Settings → People. Each person gets a one-time invite link (good for 7 days), registers their own passkey, and then has a completely separate drive with the same features, starting with a copy of the walkthrough in their home folder. The owner can re-invite (the way back in if a passkey is lost), remove a single passkey (the person is signed out everywhere at once; passkeys can only be removed, never added for someone), switch a person off and on, or delete them (typing their name to confirm), but cannot see their files. Invite links come with a Copy button and a QR code, like a share. People sign in with a passkey only, with no authenticator code or backup codes
+- **Logins:** the owner invites people from **Settings → Logins**. Each one-time link or QR code lasts 7 days. Each person registers their own passkey and gets a separate private drive. The owner can re-invite someone, remove passkeys, disable a login or delete it after confirming the name. Members sign in by passkey only.
 
 **Find**
 - One search box for file names and file contents (word matches and meaning-style matches), including `.docx` text
@@ -268,9 +268,11 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 
 ## Known people
 
-- Open **Known people** in the header or expand **People in this photo** in Quick Look or Image Enhancement. Use **Identify** to create a person or choose an existing name. Confirm suggestions, ignore individual faces or revisit them under **Ignored**.
+- Open **Settings → Known people → Review**, or expand **People in this photo** in Quick Look or Image Enhancement. Use **Identify** to create a person or choose an existing name.
+- **All photos** shows every photo with a confirmed person once. Select a person to filter, or several to see only photos they appear in together. Open a picture for Quick Look, or expand **People in this photo** to change or unlink one face.
+- **Circle selected faces** gives each selected person a color and circles their confirmed faces in the gallery. Switch it off without losing your filters. Your browser remembers the switch. The circles never change your photos or downloads.
+- **Edit** changes a name and cover face. **Merge** moves a duplicate’s faces to the person you keep. **Remove** sends the faces to Review or Ignored without deleting photos or affecting logins.
 - **Scan for people** checks just that photo. **Rescan library** checks your entire library. Both keep confirmed names and ignored faces. The scanner takes a closer look at uncertain faces locally, without using cloud credits. Rescan older photos to pick up missed faces.
-- Select a person to browse linked photos, rename them or forget them. Search finds confirmed names. Forgetting removes the name and returns linked faces to review without deleting photos.
 - Existing and newly added photos are scanned locally in the background. The detector can miss faces or suggest the wrong name. Face crops, numerical matching data and names stay in each login's private `people.sqlite`, outside shared folders. Protect this file in backups. The app never writes these labels into pictures or sends the matching data to cloud services.
 
 ## Settings (environment variables)
@@ -336,7 +338,7 @@ docs         Interactive tour, sizzle page (generated from the tour), screenshot
 
 ## Good to know
 
-- HEIC and Paint.NET previews are smaller converted copies. Direct file links still serve the stored file. Conversions and photo edits accept sources up to 80 MB; decoded size limits also apply.
+- HEIC and Paint.NET previews are smaller converted copies. Direct file links still serve the stored file. Conversions and photo edits accept sources up to 80 MB; decoded size limits also apply. Thumbnails and local face scans can read larger PNGs up to 64 megapixels and 256 million bytes.
 - HTML hover previews run in an isolated box: no network, no cookies, no external assets.
 - Text editing is limited to files of 1 MB or less; the original upload plus the 50 most recent versions are kept per text file. Word files keep their original plus the 10 most recent versions.
 - Approval alerts check for new uploads every few seconds. **Deny** deletes the file for good.

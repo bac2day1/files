@@ -1,17 +1,17 @@
 import { useSyncExternalStore } from 'react';
 
-export type SettingsTab = 'activity' | 'links' | 'security' | 'users';
+export type SettingsTab = 'activity' | 'links' | 'security' | 'people' | 'users';
 
 /** Every place in the app has an address, so refreshing stays put and places can be bookmarked or linked to. */
 export type Route =
   | { page: 'files'; path: string; view?: string }
   | { page: 'trash' }
-  | { page: 'people' }
   | { page: 'settings'; tab: SettingsTab }
   | { page: 'search'; q: string; type?: string; folder?: string; here?: boolean };
 
-const SETTINGS_SLUGS: Record<SettingsTab, string> = { activity: 'activity', links: 'links', security: 'security', users: 'people' };
+const SETTINGS_SLUGS: Record<SettingsTab, string> = { activity: 'activity', links: 'links', security: 'security', people: 'known-people', users: 'logins' };
 const SLUG_TABS = Object.fromEntries(Object.entries(SETTINGS_SLUGS).map(([k, v]) => [v, k])) as Record<string, SettingsTab>;
+SLUG_TABS.people = 'users';
 
 const clean = (p: string) => p.split('/').filter(Boolean).join('/');
 const encodePath = (p: string) => clean(p).split('/').filter(Boolean).map(encodeURIComponent).join('/');
@@ -33,7 +33,7 @@ export function parseRoute(pathname: string, search: string, hash = ''): Route {
     return { page: 'files', path: clean(parts.slice(1).join('/')), ...(view ? { view: clean(view) } : {}) };
   }
   if (parts[0] === 'trash' && parts.length === 1) return { page: 'trash' };
-  if (parts[0] === 'people' && parts.length === 1) return { page: 'people' };
+  if (parts[0] === 'people' && parts.length === 1) return { page: 'settings', tab: 'people' };
   if (parts[0] === 'settings') return { page: 'settings', tab: SLUG_TABS[parts[1] ?? ''] ?? 'activity' };
   if (parts[0] === 'search') {
     const type = q.get('type');
@@ -51,7 +51,6 @@ export function parseRoute(pathname: string, search: string, hash = ''): Route {
 
 export function routeHref(r: Route): string {
   if (r.page === 'trash') return '/trash';
-  if (r.page === 'people') return '/people';
   if (r.page === 'settings') return `/settings/${SETTINGS_SLUGS[r.tab]}`;
   if (r.page === 'search') {
     const q = new URLSearchParams({ q: r.q });
@@ -105,7 +104,8 @@ export function useRoute(): Route {
 export function tidyAddress() {
   const r = current();
   const href = routeHref(r);
-  if (window.location.hash.startsWith('#/') || (r.page === 'files' && !r.path && !r.view && window.location.pathname !== '/')) {
+  if (window.location.hash.startsWith('#/') || /^\/(?:settings\/)?people\/?$/.test(window.location.pathname) ||
+      (r.page === 'files' && !r.path && !r.view && window.location.pathname !== '/')) {
     window.history.replaceState(null, '', href);
     snapshot = null;
   }
