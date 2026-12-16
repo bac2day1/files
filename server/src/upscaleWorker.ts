@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createRequire } from 'node:module';
-import sharp from 'sharp';
 
 const require = createRequire(import.meta.url);
 const wasm: typeof import('@tensorflow/tfjs-backend-wasm') = require('@tensorflow/tfjs-backend-wasm');
@@ -9,7 +8,9 @@ const tf: typeof import('@tensorflow/tfjs') = require('@tensorflow/tfjs');
 wasm.setThreadsCount(1);
 if (!await tf.setBackend('wasm')) throw new Error('Cannot start local upscaling');
 
-const { rgb, width, height, scale }: { rgb: Uint8Array; width: number; height: number; scale: 2 | 4 } = workerData;
+const { padded, width, height, scale, margin, tile }: {
+  padded: Uint8Array; width: number; height: number; scale: 2 | 4; margin: number; tile: number;
+} = workerData;
 // Load only the packaged network and weights. No remote model requests or user files.
 const dir = new URL(`../../../../../models/x${scale}/`, import.meta.resolve('@upscalerjs/esrgan-slim'));
 const definition = JSON.parse(await fs.readFile(new URL('model.json', dir), 'utf8'));
@@ -19,11 +20,6 @@ const model = await tf.loadLayersModel(tf.io.fromMemory({
   weightData: Uint8Array.from(weights).buffer,
 }));
 
-// Each tile sees more than the network's ten-pixel receptive radius. Keep only its center.
-const margin = 12;
-const tile = 160;
-const padded = await sharp(rgb, { raw: { width, height, channels: 3 } })
-  .extend({ top: margin, bottom: margin, left: margin, right: margin, extendWith: 'copy' }).raw().toBuffer();
 const stride = (width + 2 * margin) * 3;
 const pixels = new Uint8ClampedArray(width * height * scale * scale * 3);
 for (let y = 0; y < height; y += tile) {

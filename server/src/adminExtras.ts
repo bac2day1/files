@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import QRCode from 'qrcode';
 import { isAnimatedFile } from './animated.js';
 import type { Config } from './config.js';
-import { convertedPicture, isConvertible, thumbnail } from './convert.js';
+import { convertedPicture, isConvertible, thumbnail, videoThumbnail } from './convert.js';
 import { isRaster, isSvg, isVideo, kindOf } from './kinds.js';
 import { withExtension, type Library } from './library.js';
 import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
@@ -17,7 +17,7 @@ const FULL_BYTES = 128 * 1024;
 const SANDBOX = "default-src 'none'; sandbox";
 const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
 const SVG_PREVIEW_BYTES = 8 * 1024 * 1024;
-const HTML_PREVIEW_BYTES = 2 * 1024 * 1024;
+const HTML_PREVIEW_BYTES = 32 * 1024 * 1024;
 
 async function readHead(abs: string, bytes: number, size: number) {
   const handle = await fs.promises.open(abs, 'r');
@@ -91,6 +91,11 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
     const headers = { 'Cache-Control': cache, 'Content-Security-Policy': SANDBOX };
     if (isSvg(name) && stat.size > SVG_PREVIEW_BYTES) throw new HttpError(413, 'This drawing is too big to preview');
     const thumb = req.query.thumb;
+    if ((thumb === '1' || thumb === 'gallery') && isVideo(name)) {
+      const cacheDir = path.join(config.dataDir, 'previews');
+      const done = await videoThumbnail(cacheDir, abs, stat, name, thumb === 'gallery' ? 'gallery' : 'thumbnail');
+      return sendFile(req, reply, done.file, done.stat, { mime: done.mime, fileName: name, headers });
+    }
     if (thumb === '1' || thumb === 'gallery' || isConvertible(name)) {
       const cacheDir = path.join(config.dataDir, 'previews');
       const done = thumb === '1' || thumb === 'gallery'
@@ -105,8 +110,8 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
     return sendFile(req, reply, abs, stat, { mime: mimeFor(name) ?? 'application/octet-stream', fileName: name, headers });
   });
 
-  // A rendered look at an HTML page for the hover card. The page runs in a locked box: no network, no cookies, no access to this site.
-  api.get<{ Querystring: { path?: string } }>('/api/html', async (req, reply) => {
+  // A rendered look at an HTML page for list thumbnails and the hover card. The page runs in a locked box: no network, no cookies, no access to this site.
+  api.get<{ Querystring: { path?: string; v?: string } }>('/api/html', async (req, reply) => {
     const target = await resolveSafe(root, req.query.path);
     const name = target.segments.at(-1) ?? '';
     if (!target.stat?.isFile() || !['html', 'htm'].includes(extOf(name))) throw new HttpError(404, 'Page not found');
@@ -116,7 +121,7 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
       mime: 'text/html; charset=utf-8',
       fileName: name,
       headers: {
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': req.query.v ? 'private, max-age=86400' : 'private, no-store',
         'Content-Security-Policy':
           "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
       },

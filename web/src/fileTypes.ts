@@ -55,6 +55,8 @@ export const isRasterName = (name: string) => RASTER.has(extOf(name));
 export const pictureTitle = (name: string) => isRasterName(name) ? name.slice(0, name.lastIndexOf('.')) : name;
 export const isSvgName = (name: string) => extOf(name) === 'svg';
 export const isVideoName = (name: string) => ['mp4', 'webm'].includes(extOf(name));
+export const isHtmlName = (name: string) => ['html', 'htm'].includes(extOf(name));
+export const HTML_PREVIEW_BYTES = 32 * 1024 * 1024;
 
 export type SortKey = 'name' | 'type' | 'size' | 'mtime';
 export type SortDir = 'asc' | 'desc';

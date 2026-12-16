@@ -9,7 +9,7 @@ FROM node:22-alpine
 LABEL org.opencontainers.image.source="https://github.com/bac2day1/files" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080
-RUN apk add --no-cache perl
+RUN apk add --no-cache perl ffmpeg
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

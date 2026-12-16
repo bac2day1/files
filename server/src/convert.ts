@@ -1,16 +1,22 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import decodeHeic from 'heic-decode';
 import decodeIco from 'decode-ico';
 import sharp from 'sharp';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { kindOf } from './kinds.js';
+import { isVideo, kindOf } from './kinds.js';
 import { sendFile } from './sendFile.js';
 import { HttpError, extOf } from './paths.js';
 import { downscale, encodeJpeg, encodePng, hasTransparency, type Raster } from './pixels.js';
 import { readPdn } from './pdn.js';
 import type { PhotoMetadata } from './photoMetadata.js';
+
+const execFileAsync = promisify(execFile);
+const FFMPEG_TIMEOUT_MS = 15_000;
+const FFMPEG_MAX_BUFFER = 32 * 1024 * 1024;
 
 /** Pictures browsers cannot show directly. They are converted once to an ordinary picture and kept in a small cache. */
 const CONVERTIBLE = new Set(['heic', 'heif', 'pdn']);
@@ -125,6 +131,44 @@ export async function thumbnail(cacheDir: string, abs: string, stat: fs.Stats, n
   return cachedPicture(cacheDir, abs, stat, format, async () => {
     const image = await previewPicture(abs, stat, name, size);
     const bytes = await image.webp().toBuffer();
+    return { bytes, kind: 'webp' };
+  });
+}
+
+async function grabVideoFrame(abs: string, seekSeconds?: number): Promise<Buffer> {
+  const args = ['-v', 'error', '-nostdin'];
+  if (seekSeconds !== undefined) args.push('-ss', String(seekSeconds));
+  args.push('-i', abs, '-an', '-sn', '-dn', '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1');
+  const { stdout } = await execFileAsync('ffmpeg', args, {
+    encoding: 'buffer',
+    timeout: FFMPEG_TIMEOUT_MS,
+    maxBuffer: FFMPEG_MAX_BUFFER,
+    windowsHide: true,
+  });
+  return stdout;
+}
+
+export async function videoThumbnail(cacheDir: string, abs: string, stat: fs.Stats, name: string, format: 'thumbnail' | 'gallery' = 'thumbnail'): Promise<Converted> {
+  if (!isVideo(name)) throw new HttpError(415, 'Choose a video');
+  const size = format === 'gallery' ? 640 : 128;
+  return cachedPicture(cacheDir, abs, stat, format, async () => {
+    let frame: Buffer;
+    try {
+      frame = await grabVideoFrame(abs, 0.1).catch((err) => {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') throw err;
+        return Buffer.alloc(0);
+      });
+      if (frame.length === 0) frame = await grabVideoFrame(abs);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') throw new HttpError(404, 'Video thumbnail unavailable');
+      throw new HttpError(415, 'This video could not be read');
+    }
+    if (frame.length === 0) throw new HttpError(415, 'This video could not be read');
+    const bytes = await sharp(frame, options)
+      .resize(size, size, { fit: 'inside', withoutEnlargement: true })
+      .webp()
+      .toBuffer();
     return { bytes, kind: 'webp' };
   });
 }

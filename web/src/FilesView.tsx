@@ -736,7 +736,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                   <input type="checkbox" aria-label={`Select ${e.name}`} checked={on} onChange={() => toggleCheck(e.name)} />
                 </span>
                 <span className="tile-hit" onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)} onMouseLeave={peek.cancel}>
-                  <EntryTile path={full} name={e.name} isDir={isDir} mtime={e.mtime} size={44} />
+                  <EntryTile path={full} name={e.name} isDir={isDir} mtime={e.mtime} fileSize={e.size} size={44} />
                 </span>
                 <span className="c-name name">
                   {isDir ? (

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import { api, formatAgo, formatSize, type Peek } from './api';
 import { matches, NO_HOVER } from './device';
-import { extOf, isRasterName, isSvgName, isVideoName, typeOf } from './fileTypes';
+import { extOf, HTML_PREVIEW_BYTES, isHtmlName, isRasterName, isSvgName, isVideoName, typeOf } from './fileTypes';
 import { HistoryModal } from './HistoryModal';
 import { FileTile, I } from './Icons';
 import { ImageDetails, ZoomFrame } from './ImageDetails';
@@ -107,7 +107,7 @@ function PeekCard({ target }: { target: Target }) {
     };
   }, [target.path]);
 
-  const isPage = ['html', 'htm'].includes(extOf(target.name));
+  const isPage = isHtmlName(target.name);
   const W = isPage ? 460 : 340;
   const left = Math.min(Math.max(12, target.x + 18), window.innerWidth - W - 12);
   const flip = target.y > window.innerHeight * 0.62;
@@ -126,16 +126,19 @@ function PeekCard({ target }: { target: Target }) {
           </div>
         </div>
       </div>
-      {peek?.kind === 'text' && isPage && (
+      {peek?.kind === 'text' && isPage && peek.size <= HTML_PREVIEW_BYTES && (
         <div className="peek-page" style={{ height: 720 * scale }}>
           <iframe
             title={`Preview of ${target.name}`}
             sandbox="allow-scripts"
             tabIndex={-1}
-            src={`/api/html?path=${encodeURIComponent(target.path)}`}
+            src={`/api/html?path=${encodeURIComponent(target.path)}&v=${Math.round(peek.mtime)}`}
             style={{ transform: `scale(${scale})` }}
           />
         </div>
+      )}
+      {peek?.kind === 'text' && isPage && peek.size > HTML_PREVIEW_BYTES && (
+        <div className="muted tiny">This page is too large for an inline preview.</div>
       )}
       {peek?.kind === 'text' && !isPage && peek.text !== undefined && <pre className="peek-text">{peek.text.split('\n').slice(0, 14).join('\n')}</pre>}
       {peek?.kind === 'image' && isRasterName(target.name) && (

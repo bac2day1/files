@@ -102,7 +102,44 @@ type Row = {
   saved?: { path: string; previous: string }; error?: string; skipped?: boolean;
 };
 type Props = { paths: string[]; onClose: () => void; onChanged: () => void };
-type Work = { mode: 'processing' | 'saving'; path: string; done: number; total: number; started: number; stopping?: boolean };
+type Work = { mode: 'processing' | 'saving'; path: string; done: number; total: number; started: number; stopping?: boolean; stage?: string };
+type JobPoll =
+  | { status: 'running'; stage?: string }
+  | { status: 'done'; result: Draft }
+  | { status: 'error'; statusCode: number; error: string };
+
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+const isTransientPollError = (err: unknown) =>
+  !(err instanceof ApiError) || [502, 503, 504, 520, 521, 522, 523, 524].includes(err.status);
+
+async function enhanceViaJob(
+  body: Record<string, unknown>,
+  onStage: (stage: string) => void,
+  unmounted: { current: boolean },
+): Promise<Draft> {
+  const { id } = await api<{ id: string }>('POST', '/api/photos/jobs', body);
+  let failures = 0;
+  while (!unmounted.current) {
+    await sleep(failures ? Math.min(4000, 1000 * failures) : 1500);
+    if (unmounted.current) break;
+    try {
+      const poll = await api<JobPoll>('GET', `/api/photos/jobs/${id}`);
+      failures = 0;
+      if (poll.status === 'running') {
+        if (poll.stage) onStage(poll.stage);
+        continue;
+      }
+      if (poll.status === 'done') return poll.result;
+      throw new ApiError(poll.statusCode, poll.error);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        throw new ApiError(404, 'Processing stopped because the server restarted. Try again.');
+      }
+      if (!isTransientPollError(err) || ++failures > 20) throw err;
+    }
+  }
+  throw new Error('Cancelled');
+}
 
 const actionFor = (r: Recipe) => r.background === 'only' ? 'transparent' : r.source.action;
 const catalogKey = (r: Recipe) => `${r.source.service}:${actionFor(r)}`;
@@ -149,8 +186,8 @@ function DevelopingLight({ src }: { src: string }) {
   return <span className="photo-light" aria-hidden="true"><img src={src} alt="" /></span>;
 }
 
-function PhotoStage({ before, after, name, processing, onSize }: {
-  before: string; after?: string; name: string; processing: boolean; onSize: (size: Dimensions) => void;
+function PhotoStage({ before, after, name, processing, stage, onSize }: {
+  before: string; after?: string; name: string; processing: boolean; stage?: string; onSize: (size: Dimensions) => void;
 }) {
   const [split, setSplit] = useState(50);
   const [ratio, setRatio] = useState(0);
@@ -181,7 +218,7 @@ function PhotoStage({ before, after, name, processing, onSize }: {
             <span className="pf-divider" style={{ left: `${split}%` }}><span><I.chevron size={16} /><I.chevron size={16} /></span></span>
           </>
         )}
-        {processing && !failed && <span className="pf-tag pf-enhancing" aria-hidden="true"><I.magic size={16} />Enhancing…</span>}
+        {processing && !failed && <span className="pf-tag pf-enhancing" aria-hidden="true"><I.magic size={16} />{stage ?? 'Enhancing…'}</span>}
         {failed && <span className="pf-tag" role="alert">{failed}</span>}
       </ZoomFrame>
     </div>
@@ -212,6 +249,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
   const [renameError, setRenameError] = useState('');
   const [editing, setEditing] = useState(false);
   const stop = useRef(false);
+  const unmounted = useRef(false);
   const list = useRef<HTMLUListElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const processing = work?.mode === 'processing';
@@ -260,7 +298,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
     const store = (value: Catalog) => setCatalogs((prev) => ({ ...prev, [key]: value }));
     loadCatalog(key).then(store, (err: Error) => store({ models: [], error: err.message }));
   }, [key, catalog]);
-  useEffect(() => () => { stop.current = true; }, []);
+  useEffect(() => () => { stop.current = true; unmounted.current = true; }, []);
   useEffect(() => {
     const selected = list.current?.querySelector('[aria-pressed="true"]');
     if (list.current && selected) {
@@ -348,7 +386,12 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
       try {
         if (mode === 'processing') {
           const params = input(row);
-          const next = await api<Draft>('POST', '/api/photos', { path: row.path, ...params });
+          const next = await enhanceViaJob(
+            { path: row.path, ...params },
+            (stage) => setWork((current) => current && current.path === row.path ? { ...current, stage } : current),
+            unmounted,
+          );
+          if (unmounted.current) return;
           update(row.path, { draft: next, previewKey: JSON.stringify(params) });
           if (row.draft) discardPreview(row.draft);
         } else if (row.draft) {
@@ -357,8 +400,13 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
           onChanged();
         }
       } catch (err) {
+        if (unmounted.current) return;
         const expired = mode === 'saving' && err instanceof ApiError && err.status === 404;
         update(row.path, { error: (err as Error).message, ...(expired && { draft: undefined, previewKey: undefined }) });
+        // Stop the batch if the session expired or another job already owns the per-user lock.
+        if (mode === 'processing' && err instanceof ApiError && (err.status === 401 || err.status === 409)) {
+          stop.current = true;
+        }
       }
     }
     setFocus((p) => p ?? selection[0]!.path);
@@ -391,6 +439,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
           <I.magic size={18} />
           <strong>{processing ? 'Processing' : 'Saving'} {work.done + 1} of {work.total}</strong>
           <span className="pf-running">{baseOf(work.path)}</span>
+          {work.stage && <span className="muted">{work.stage}</span>}
           <Elapsed key={work.started} started={work.started} />
           {focus && <button className="ghost small" onClick={() => setFocus(null)}>Follow</button>}
         </>}
@@ -432,7 +481,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
             <small className="muted">{status(active)}</small>
           </div>
           {renameError && <small className="error" role="alert">{renameError}</small>}
-          <PhotoStage key={`${before}:${after}`} before={before} after={after} name={baseOf(active.path)} processing={running}
+          <PhotoStage key={`${before}:${after}`} before={before} after={after} name={baseOf(active.path)} processing={running} stage={work?.stage}
             onSize={(dimensions) => update(active.path, { dimensions })} />
           <div className="pf-line tiny">
             <a href={before} target="_blank" rel="noreferrer">Original{original && ` · ${original.width} × ${original.height}`}</a>

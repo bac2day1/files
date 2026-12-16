@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import sharp, { type Sharp } from 'sharp';
@@ -92,24 +93,44 @@ type Dimensions = { width: number; height: number };
 let upscaleQueue = Promise.resolve();
 
 async function superResolve(image: Sharp, width: number, height: number, scale: 2 | 4) {
-  const rgb = await image.clone().toColourspace('srgb').removeAlpha().raw().toBuffer();
-  const worker = new Worker(new URL(import.meta.url.endsWith('.ts') ? './upscaleWorker.ts' : './upscaleWorker.js', import.meta.url), {
-    execArgv: [], workerData: { rgb, width, height, scale },
-  });
+  // Each tile sees more than the network's ten-pixel receptive radius; split large photos into overlapping bands.
+  const margin = 12;
+  const tile = 256;
+  const padded = await image.clone().toColourspace('srgb').removeAlpha()
+    .extend({ top: margin, bottom: margin, left: margin, right: margin, extendWith: 'copy' })
+    .raw().toBuffer();
+  const stride = (width + 2 * margin) * 3;
+  const maxWorkers = Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 2)));
+  const count = width * height < 250_000 ? 1 : Math.min(maxWorkers, Math.max(1, Math.ceil(height / tile)));
+  const script = new URL(import.meta.url.endsWith('.ts') ? './upscaleWorker.ts' : './upscaleWorker.js', import.meta.url);
+  const workers: Worker[] = [];
   try {
-    const pixels = await new Promise<ArrayBuffer>((resolve, reject) => {
-      worker.once('message', resolve);
-      worker.once('error', reject);
-      worker.once('exit', () => reject(new Error('Local upscaler stopped without returning pixels')));
-    });
+    const bands = await Promise.all(Array.from({ length: count }, (_, index) => {
+      const y0 = Math.floor((index * height) / count);
+      const y1 = Math.floor(((index + 1) * height) / count);
+      const bandHeight = y1 - y0;
+      const band = Uint8Array.from(padded.subarray(y0 * stride, (y1 + 2 * margin) * stride));
+      const worker = new Worker(script, {
+        execArgv: [],
+        workerData: { padded: band, width, height: bandHeight, scale, margin, tile },
+        transferList: [band.buffer],
+      });
+      workers.push(worker);
+      return new Promise<ArrayBuffer>((resolve, reject) => {
+        worker.once('message', resolve);
+        worker.once('error', reject);
+        worker.once('exit', () => reject(new Error('Local upscaler stopped without returning pixels')));
+      });
+    }));
     const raw = { width: width * scale, height: height * scale, channels: 3 as const };
-    return sharp(Buffer.from(pixels), { raw });
+    const buffer = bands.length === 1 ? Buffer.from(bands[0]!) : Buffer.concat(bands.map((b) => Buffer.from(b)));
+    return sharp(buffer, { raw });
   } finally {
-    await worker.terminate();
+    await Promise.allSettled(workers.map((worker) => worker.terminate()));
   }
 }
 
-async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean) {
+async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, onStage?: (stage: string) => void) {
   const { width, height, hasAlpha } = await image.metadata();
   const ratio = Math.max(target.width / width, target.height / height);
   if (ratio <= 1 && keepLarger) return { image };
@@ -122,6 +143,7 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean) 
   if (ratio <= 1) return { image: image.resize(resize) };
   const scale = ratio > 2.01 && width * height * 16 <= maxPixels ? 4 : 2;
   if (width * height * scale ** 2 > maxPixels) throw new HttpError(422, 'The edited photo is too large for the local upscaler.');
+  onStage?.(`Upscaling ${scale}×…`);
   // Bound memory across logins and keep inference off the web server's event loop.
   const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
   upscaleQueue = job.then(() => {}, () => {});
@@ -133,7 +155,7 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean) 
   return { image: enlarged, localScale: scale };
 }
 
-export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string) {
+export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, onStage?: (stage: string) => void) {
   const transparent = settings.action === 'transparent';
   const print = settings.extras.includes('print');
   const original = (await image.metadata()).autoOrient;
@@ -145,6 +167,7 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
   let edited: Sharp;
   let localScale: number | undefined;
   if (settings.action === 'restore' || settings.service === 'openai') {
+    onStage?.(settings.service === 'openai' ? 'Enhancing with OpenAI…' : 'Enhancing with Copilot…');
     const { data, info } = await image.png().toBuffer({ resolveWithObject: true });
     const bytes = await generate(config, settings, data, info.width, info.height);
     edited = sharp(bytes, { limitInputPixels: maxPixels });
@@ -153,17 +176,21 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
       if (stats.isOpaque || !stats.channels.at(-1)?.max) throw new HttpError(422, 'No usable transparency was returned. Try the local cutout.');
     }
   } else {
+    onStage?.(transparent ? 'Removing background…' : settings.service === 'local' ? 'Adjusting photo…' : 'Analyzing photo…');
     const plan = settings.service === 'local' ? undefined :
       await guidance(config, settings, await image.clone().resize(1536, 1536, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer());
     edited = transparent ? await removeBackground(image, plan) : await correct(image, plan, settings);
   }
-  if (settings.cutout) edited = await removeBackground(edited, undefined);
+  if (settings.cutout) {
+    onStage?.('Removing background…');
+    edited = await removeBackground(edited, undefined);
+  }
   if (print) {
     const { width, height } = await edited.metadata();
     const landscape = width > height;
     edited.resize(landscape ? 6000 : 4800, landscape ? 4800 : 6000, { fit: 'inside', kernel: 'lanczos3' }).withMetadata({ density: 300 });
   } else if (!transparent && (settings.action === 'restore' || scale > 1)) {
-    const result = await sizePhoto(edited, target, !settings.upscale || scale === 1);
+    const result = await sizePhoto(edited, target, !settings.upscale || scale === 1, onStage);
     edited = result.image;
     localScale = result.localScale;
   }
