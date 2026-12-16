@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, type Readable } from 'node:stream';
 import { HttpError, cleanName, dirSize, extOf, isAllowedUpload } from './paths.js';
-import { uniqueName } from './tree.js';
+import { sameBytes, uniqueName } from './tree.js';
 
 export type Conflict = 'rename' | 'replace' | 'skip';
 
@@ -174,6 +174,11 @@ export class UploadManager {
         return { name: s.name, replaced: false, skipped: true };
       }
       const replacing = !!clash?.isFile() && s.conflict === 'replace';
+      // Sending the same file again changes nothing, so keep the one that is there and save no extra copy.
+      if (replacing && (await sameBytes(s.tmp, wanted))) {
+        await this.drop(s);
+        return { name: s.name, replaced: false, skipped: true };
+      }
       const finalName = clash && !replacing ? await uniqueName(s.dirAbs, s.name) : s.name;
       const dest = path.join(s.dirAbs, finalName);
       if (replacing) await s.onReplace?.(dest, finalName);

@@ -19,6 +19,26 @@ export async function moveAcross(from: string, to: string): Promise<void> {
 
 export const exists = (p: string) => fs.promises.lstat(p).then(() => true, () => false);
 
+/** True when two files hold exactly the same bytes. */
+export async function sameBytes(a: string, b: string): Promise<boolean> {
+  const [sa, sb] = await Promise.all([fs.promises.stat(a).catch(() => null), fs.promises.stat(b).catch(() => null)]);
+  if (!sa?.isFile() || !sb?.isFile() || sa.size !== sb.size) return false;
+  if (sa.ino !== 0 && sa.ino === sb.ino && sa.dev === sb.dev) return true;
+  const [fa, fb] = await Promise.all([fs.promises.open(a, 'r'), fs.promises.open(b, 'r')]);
+  try {
+    const x = Buffer.allocUnsafe(1 << 20);
+    const y = Buffer.allocUnsafe(1 << 20);
+    for (let pos = 0; pos < sa.size; ) {
+      const [ra, rb] = await Promise.all([fa.read(x, 0, x.length, pos), fb.read(y, 0, y.length, pos)]);
+      if (ra.bytesRead !== rb.bytesRead || ra.bytesRead === 0 || !x.subarray(0, ra.bytesRead).equals(y.subarray(0, rb.bytesRead))) return false;
+      pos += ra.bytesRead;
+    }
+    return true;
+  } finally {
+    await Promise.all([fa.close(), fb.close()]);
+  }
+}
+
 /** "name (1).ext", "name (2).ext", … until nothing is in the way. */
 export async function uniqueName(dir: string, name: string, suffix = '', currentName?: string): Promise<string> {
   const dot = name.lastIndexOf('.');

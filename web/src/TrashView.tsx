@@ -84,12 +84,12 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
   const [confirm, setConfirm] = useState<{ kind: 'one'; item: TrashEntry } | { kind: 'all' } | null>(null);
   const [shorten, setShorten] = useState<number | null>(null);
   const [copies, setCopies] = useState<TrashEntry | null>(null);
-  const [tidy, setTidy] = useState<{ records: number; strays: number; bytes: number } | null>(null);
+  const [tidy, setTidy] = useState<{ records: number; strays: number; bytes: number; kept: number } | null>(null);
 
   const scanVersions = async () => {
     try {
-      const r = await api<{ records: number; strays: number; bytes: number }>('POST', '/api/versions/cleanup', { dryRun: true });
-      if (r.records + r.strays === 0) notify('Nothing to clean up. Every saved copy still belongs to a file.');
+      const r = await api<{ records: number; strays: number; bytes: number; kept: number }>('POST', '/api/versions/cleanup', { dryRun: true });
+      if (r.records + r.strays === 0) notify(`Nothing to clean up. ${r.kept} saved earlier ${r.kept === 1 ? 'copy differs' : 'copies differ'} from the current file and still belong to files you have.`);
       else setTidy(r);
     } catch (err) {
       notify((err as Error).message, 'error');
@@ -99,7 +99,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
   const cleanVersions = async () => {
     setTidy(null);
     try {
-      const r = await api<{ records: number; strays: number; bytes: number }>('POST', '/api/versions/cleanup', { dryRun: false });
+      const r = await api<{ records: number; strays: number; bytes: number; kept: number }>('POST', '/api/versions/cleanup', { dryRun: false });
       notify(`Cleaned up ${r.records + r.strays} leftover ${r.records + r.strays === 1 ? 'copy' : 'copies'}, freeing ${formatSize(r.bytes)}`);
       await load();
     } catch (err) {
@@ -173,7 +173,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
       <div className="search-head">
         <h1 className="page-title">Trash</h1>
         <span className="row-actions always">
-          <button className="btn ghost small" onClick={() => void scanVersions()} title="Find saved earlier copies whose file is gone and remove them">
+          <button className="btn ghost small" onClick={() => void scanVersions()} title="Find saved earlier copies that are leftovers (file gone, or identical to the current file) and remove them">
             Clean up old copies
           </button>
           {items.length > 0 && (
@@ -244,7 +244,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
       </div>
       {tidy && (
         <ConfirmModal title="Clean up old copies?" confirm="Clean up" danger onClose={() => setTidy(null)} onConfirm={() => void cleanVersions()}>
-          Found {tidy.records + tidy.strays} saved earlier {tidy.records + tidy.strays === 1 ? 'copy' : 'copies'} ({formatSize(tidy.bytes)}) whose file is gone and isn’t in Trash. Removing them can’t be undone. Files and Trash are not touched.
+          Found {tidy.records + tidy.strays} saved earlier {tidy.records + tidy.strays === 1 ? 'copy' : 'copies'} ({formatSize(tidy.bytes)}) whose file is gone and isn’t in Trash, or that are identical to the current file. Removing them can’t be undone. Files and Trash are not touched.
         </ConfirmModal>
       )}
       {copies && <EarlierCopies item={copies} onClose={() => setCopies(null)} onPick={(id) => void restore(copies, id)} />}

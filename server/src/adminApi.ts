@@ -332,7 +332,7 @@ export function registerAdminApi(
 
     /** Scans the versions folder for copies whose file is gone. `dryRun` only reports what would be removed. */
     api.post<{ Body: { dryRun?: boolean } | undefined }>('/api/versions/cleanup', async (req) => {
-      const report = await library.tidyVersions({ dryRun: req.body?.dryRun !== false, graceMs: 0 });
+      const report = await library.tidyVersions({ dryRun: req.body?.dryRun !== false, graceMs: 0, identical: true });
       if (req.body?.dryRun === false) changed();
       return report;
     });

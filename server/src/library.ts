@@ -6,7 +6,7 @@ import type { Store, TrashItem, VersionRecord } from './db.js';
 import { docToDocx, docxToHtml, type DocNode, type WordPage } from './docx.js';
 import { isDocx, isTextual, kindOf } from './kinds.js';
 import { HttpError, cleanSegments, dirSize, extOf, resolveSafe, type Resolved } from './paths.js';
-import { baseOf, exists, isInside, moveAcross, parentOf, rebase, uniqueName } from './tree.js';
+import { baseOf, exists, isInside, moveAcross, parentOf, rebase, sameBytes, uniqueName } from './tree.js';
 
 const MAX_VERSIONS_PER_FILE = 10;
 const MAX_TEXT_VERSIONS = 51; // the original upload plus the 50 most recent
@@ -38,7 +38,9 @@ export interface TidyReport {
   /** Stored copies that no record points to. */
   strays: number;
   bytes: number;
-  reasons: { trash: number; fileGone: number; missing: number };
+  /** Saved copies that stay. */
+  kept: number;
+  reasons: { trash: number; fileGone: number; missing: number; same: number };
 }
 
 /**
@@ -191,7 +193,7 @@ export class Library {
    * Keeps the versions folder honest: hands older history to the Trash item it belongs to, and removes
    * records with no bytes, history for files that vanished outside the app, and bytes with no record.
    */
-  async tidyVersions({ dryRun = false, graceMs = 7 * 24 * 3600 * 1000, now = Date.now() } = {}): Promise<TidyReport> {
+  async tidyVersions({ dryRun = false, graceMs = 7 * 24 * 3600 * 1000, now = Date.now(), identical = false } = {}): Promise<TidyReport> {
     const d = this.store.data;
     const onDisk = (rel: string) => exists(path.join(this.root, ...rel.split('/')));
     const rootThere = await exists(this.root);
@@ -208,7 +210,7 @@ export class Library {
     }
 
     const trashIds = new Set(d.trash.map((t) => t.id));
-    const doomed = new Map<string, 'trash' | 'missing' | 'file gone'>();
+    const doomed = new Map<string, 'trash' | 'missing' | 'file gone' | 'same'>();
     for (const v of d.versions) {
       const owner = v.trashId ?? adopted.get(v.id);
       if (owner) {
@@ -218,6 +220,10 @@ export class Library {
         doomed.set(v.id, 'file gone');
       }
       if (!doomed.has(v.id) && !(await exists(this.versionFile(v.id)))) doomed.set(v.id, 'missing');
+      // A copy saved by an upload that sent the very same bytes keeps nothing the current file lacks.
+      else if (identical && !doomed.has(v.id) && !owner && (v.reason === 'upload' || !v.reason) && (await sameBytes(this.versionFile(v.id), path.join(this.root, ...v.path.split('/'))))) {
+        doomed.set(v.id, 'same');
+      }
     }
 
     const known = new Set(d.versions.map((v) => v.id));
@@ -235,7 +241,8 @@ export class Library {
       records: doomed.size,
       strays: strays.length,
       bytes,
-      reasons: { trash: 0, fileGone: 0, missing: 0 },
+      kept: d.versions.length - doomed.size,
+      reasons: { trash: 0, fileGone: 0, missing: 0, same: 0 },
     };
     for (const why of doomed.values()) report.reasons[why === 'file gone' ? 'fileGone' : why]++;
     if (dryRun) return report;

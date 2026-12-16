@@ -1293,6 +1293,27 @@ describe('trash and versions', () => {
     }
   });
 
+  it('does not save a copy when a replacing upload carries the same bytes, and cleans up older ones that match', async () => {
+    await enroll();
+    await putFile('', 'same.txt', 'hello');
+    const again = await putFile('', 'same.txt', 'hello', 'replace');
+    expect(again).toMatchObject({ skipped: true });
+    expect((await admin('GET', '/api/versions?path=same.txt')).json().versions).toHaveLength(0);
+
+    // A copy saved before that rule existed: the file later went back to the same bytes.
+    await putFile('', 'old.txt', 'one');
+    await putFile('', 'old.txt', 'two', 'replace');
+    await putFile('', 'keep.txt', 'a');
+    await putFile('', 'keep.txt', 'b', 'replace');
+    expect((await admin('POST', '/api/versions/cleanup', { dryRun: true })).json()).toMatchObject({ records: 0, kept: 2 });
+
+    fs.writeFileSync(path.join(dataDir, 'files', 'old.txt'), 'one');
+    expect((await admin('POST', '/api/versions/cleanup', { dryRun: true })).json()).toMatchObject({ records: 1, kept: 1, reasons: { same: 1 } });
+    expect((await admin('POST', '/api/versions/cleanup', { dryRun: false })).json()).toMatchObject({ records: 1 });
+    expect((await admin('GET', '/api/versions?path=old.txt')).json().versions).toHaveLength(0);
+    expect((await admin('GET', '/api/versions?path=keep.txt')).json().versions).toHaveLength(1);
+  });
+
   it('keeps at most ten earlier copies of a non-text file', async () => {
     await enroll();
     await putFile('', 'n.pdf', 'v0');
