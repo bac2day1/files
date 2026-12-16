@@ -482,6 +482,28 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .tag-chips button { border-radius: 18px; background: color-mix(in srgb, var(--accent) 10%, var(--panel)); color: var(--accent); font-size: 13px; padding: 4px 10px; white-space: normal; max-width: 100%; }
 .tag-chips button:hover { border-color: var(--accent); }
 .scan-actions { margin-bottom: 12px; }
+.face-picker { box-sizing: border-box; width: min(1040px, 96vw); height: min(920px, 94dvh); max-width: none; max-height: none; padding: clamp(12px, 2vw, 24px); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 60px #0008; background: var(--panel); color: var(--text); font-size: 15px; }
+.face-picker[open] { display: flex; flex-direction: column; }
+.face-picker::backdrop { background: #060b13b8; }
+.face-picker header { display: flex; align-items: center; gap: 16px; }
+.face-picker header strong { flex: none; font-size: 18px; }
+.face-picker header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.face-picker p { font-size: 14px; }
+.mark-bounds { flex: 1 0 180px; position: relative; margin-bottom: 46px; }
+.mark-frame { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; background: var(--bg); border-radius: 10px; touch-action: none; overflow: visible; }
+.mark-frame .zoom-tools { top: calc(100% + 8px); bottom: auto; }
+.mark-photo { position: relative; width: 100%; max-height: 100%; clip-path: inset(min(0px, 50% - 50cqh) min(0px, 50% - 50cqw) round 8px); }
+.mark-frame img, .mark-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark-frame img { cursor: crosshair; outline-offset: -3px; }
+.mark-layer { transform: var(--zoom); pointer-events: none; }
+.mark-layer button { position: absolute; transform: translate(-50%, -50%); aspect-ratio: 1; pointer-events: auto; cursor: move; touch-action: none; padding: 0; border: none; border-radius: 50%; }
+.mark-layer svg { width: 100%; height: 100%; overflow: visible; pointer-events: none; filter: drop-shadow(0 0 1px #0008); }
+.face-picker form { margin-top: 14px; }
+.face-picker fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.face-picker fieldset > * { flex: 1 1 190px; min-width: 0; }
+.face-picker label { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; }
+.face-picker input[type="range"] { min-width: 0; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.face-picker .modal-actions { margin-top: 12px; }
 .caption-choice { display: flex; align-items: center; gap: 7px; padding: 8px 0 14px; cursor: pointer; }
 .caption-choice small { display: block; }
 .known, .known fieldset { min-width: 0; overflow-wrap: anywhere; }

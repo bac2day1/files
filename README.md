@@ -269,6 +269,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 ## Known people
 
 - Open **Settings → Known people → Review**, or expand **People in this photo** in Quick Look or Image Enhancement. Use **Identify** to create a person or choose an existing name.
+- **Missed someone?** Choose **Add person** under **People in this photo**. Tap their face, drag or resize the circle, then pick a name or create one and save. The circle stays private and survives rescans. Only a clear, single face can help with future local suggestions.
 - Start with just the people cards. Select someone to see their photos and the people who appear with them. Each additional selection narrows both lists to photos with everyone selected. **Clear selection** returns to the cards.
 - **Review** shows faces awaiting confirmation. **Ignored** shows up to 25 recently ignored faces, newest first. Open a photo’s **People in this photo** to restore older faces or correct a match.
 - **Circle selected faces** gives each selected person a color and circles their confirmed faces in the gallery. Switch it off without losing your filters. Your browser remembers the switch. The circles never change your photos or downloads.

@@ -1808,6 +1808,60 @@ describe('more than one person', () => {
     expect((await admin('GET', `${url}?path=crowd.png`)).json().faces).toHaveLength(27);
   });
 
+  it('keeps manual circles on missed faces without inventing matches or duplicating tags', async () => {
+    await enroll();
+    const url = '/api/photos/people';
+    const list = async (query: string) => (await admin('GET', `${url}?${query}`)).json();
+    const photo = () => list('path=portrait.png');
+    const image = await sharp({ create: { width: 240, height: 480, channels: 3, background: 'blue' } }).png().toBuffer();
+    await uploadAdmin('', 'portrait.png', image);
+    const mark = { x: 0.3, y: 0.25, radius: 0.15 };
+    const payload = { action: 'mark', path: 'portrait.png', rev: (await photo()).rev, mark };
+    const add = (options: object) => admin('POST', url, { ...payload, ...options });
+    expect((await add({ mark: { ...mark, x: 1.2 }, name: 'Lee' })).statusCode).toBe(400);
+    expect((await add({ rev: 'stale', name: 'Lee' })).statusCode).toBe(409);
+    const first = await add({ name: 'Lee' });
+    expect(first.json()).toMatchObject({ ok: true, suggestions: false });
+    const { faces, people } = await photo();
+    expect(faces).toHaveLength(1);
+    const person = people[0].id;
+    expect((await add({ name: 'Duplicate' })).statusCode).toBe(409);
+    expect((await photo()).people).toHaveLength(1);
+    expect((await add({ person, mark: { ...mark, y: 0.8 } })).statusCode).toBe(200);
+    await admin('POST', url, { action: 'scan', path: 'portrait.png' });
+    await vi.waitFor(async () => expect((await photo()).scanning).toBe(false), { timeout: 12000, interval: 200 });
+    const gallery = await list(`filter=photos&people=${person}`);
+    expect(gallery.photos).toHaveLength(1);
+    expect(gallery.photos[0].positions).toEqual(expect.arrayContaining([{ person, ...mark }, { person, ...mark, y: 0.8 }]));
+    expect((await admin('GET', '/api/image?path=portrait.png')).rawPayload).toEqual(image);
+    await admin('POST', url, { action: 'reset', face: faces[0].id });
+    expect((await list('filter=unknown')).faces[0]).not.toHaveProperty('suggested');
+  }, 25000);
+
+  it('uses a reliable manual face for suggestions, keeps the exact circle on rescan and avoids a second copy', async () => {
+    await enroll();
+    const sample = fs.readFileSync(path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample1.jpg'));
+    const url = '/api/photos/people';
+    const list = async (query: string) => (await admin('GET', `${url}?${query}`)).json();
+    const scan = async () => {
+      await admin('POST', url, { action: 'scan' });
+      await vi.waitFor(async () => expect((await list('filter=overview')).scanning).toBe(false), { timeout: 12000, interval: 200 });
+    };
+    await uploadAdmin('', 'first.jpg', sample);
+    await scan();
+    const before = await list('path=first.jpg');
+    const mark = { x: 0.26, y: 0.37, radius: 0.08 };
+    const added = await admin('POST', url, { action: 'mark', path: 'first.jpg', rev: before.rev, mark, name: 'Ash' });
+    expect(added.json()).toMatchObject({ ok: true, suggestions: true });
+    await uploadAdmin('', 'second.jpg', sample);
+    await scan();
+    const after = await list('path=first.jpg');
+    expect(after.faces).toHaveLength(before.faces.length);
+    const person = after.people[0].id;
+    expect((await list(`filter=photos&people=${person}`)).photos[0].positions).toEqual([{ person, ...mark }]);
+    expect((await list('path=second.jpg')).faces).toContainEqual(expect.objectContaining({ suggested: person, person: null }));
+  }, 30000);
+
   it('scans existing and new photos locally, suggests but never assigns, and isolates people by login', async () => {
     await enroll();
     const member = cookieOf((await redeem((await invite('Sam')).token)).done);

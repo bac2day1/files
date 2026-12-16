@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useState, ViewTransition, type CSSProperties } from 'react';
 import { api, baseOf, parentOf } from './api';
+import { FacePicker } from './FacePicker';
 import { pictureTitle } from './fileTypes';
 import { I } from './Icons';
 import { useOnLive } from './live';
@@ -24,6 +25,7 @@ function nextColor(selected: Selection[]) {
   }
 }
 type Results = {
+  rev?: string;
   people: Person[]; faces: Face[]; photos?: Photo[]; total?: number; more: boolean; counts: { unknown: number; ignored: number; photos: number };
   scanning: boolean; remaining: number; failed: number; error: string; unreadable?: boolean; unsupported?: boolean;
 };
@@ -182,6 +184,8 @@ export function People({ path, onPreview }: PeopleProps) {
   const [data, setData] = useState<Results>();
   const [busy, setBusy] = useState(false);
   const [requested, setRequested] = useState(false);
+  const [marking, setMarking] = useState<string>();
+  const [marked, setMarked] = useState('');
   const [error, setError] = useState('');
   const [manage, setManage] = useState<{ id: string; mode: Manage }>();
   useOnLive(() => setRevision((n) => n + 1));
@@ -218,6 +222,7 @@ export function People({ path, onPreview }: PeopleProps) {
   const update = async (change: Change) => {
     setBusy(true);
     setError('');
+    setMarked('');
     try {
       await api('POST', endpoint, change);
       if (change.action === 'scan') {
@@ -255,8 +260,12 @@ export function People({ path, onPreview }: PeopleProps) {
     {!data && !error && <p role="status">Loading people…</p>}
     {data && <fieldset disabled={busy}>
       {path && !data.unsupported && <div className="face-actions scan-actions">
+        <button className="primary small" disabled={!data.rev} onClick={() => { setMarked(''); setMarking(data.rev); }}>
+          <I.plus size={16} /> Add person
+        </button>
         <button className="ghost small" disabled={data.scanning} onClick={() => update({ action: 'scan', path })}>Scan for people</button>
       </div>}
+      {marked && <p className="muted" role="status">{marked}</p>}
       {requested && !data.scanning && !data.error && !(path ? data.unreadable : data.failed) && <p className="muted" role="status">Scan complete</p>}
       {data.scanning && <p role="status" className="muted">Scanning photos locally… {data.remaining > 0 && `${data.remaining} left`}</p>}
       {(data.error || (path ? data.unreadable : data.failed > 0)) && <p className="error">
@@ -329,6 +338,8 @@ export function People({ path, onPreview }: PeopleProps) {
         <button className="ghost" disabled={!data.more} onClick={() => { setLoading(true); setOffset(offset + 60); }}>Next</button>
       </div>}
     </fieldset>}
+    {path && data && marking && <FacePicker path={path} rev={marking} people={data.people} close={() => setMarking(undefined)}
+      saved={(message) => { setMarking(undefined); setMarked(message); setRevision((n) => n + 1); }} />}
     {data && manage && chosen && <PersonDialog person={chosen} people={data.people} mode={manage.mode} busy={busy}
       update={update} error={error} close={() => { if (!busy) { setManage(undefined); setError(''); } }} />}
   </section>;

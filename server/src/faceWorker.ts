@@ -81,11 +81,32 @@ async function detect(data: Uint8Array, width: number, height: number) {
   }
 }
 
-export type Detection = Awaited<ReturnType<typeof detect>>[number];
+export type Detection = Awaited<ReturnType<typeof detect>>[number] & { aspect?: number };
+export type FaceMark = { x: number; y: number; radius: number };
 
-parentPort!.on('message', async ({ data, width, height }) => {
+async function markedFace(data: Uint8Array, width: number, height: number, mark: FaceMark) {
+  const x = mark.x * width, y = mark.y * height, r = mark.radius * width;
+  const box = { x: x - r, y: y - r, width: r * 2, height: r * 2 };
+  const region = (scale: number) => {
+    const { left, top, size } = square(box, width, height, scale);
+    const image = sharp(data, { raw: { width, height, channels: 3 } })
+      .extract({ left, top, width: size, height: size });
+    return { image, left, top, size };
+  };
+  const crop = await region(1.12).image.resize(144).webp().toBuffer();
+  const { image, left, top, size } = region(2.5);
+  // Keep the tag even if the circle is too small, ambiguous, or not a recognizable face.
+  const found = size < 32 ? [] : await detect(await image.raw().toBuffer(), size, size);
+  const inside = found.filter((f) => Math.hypot(left + f.x * size - x, top + f.y * size - y) < r);
+  const face = inside.length === 1 ? inside[0] : undefined;
+  const reliable = face && Math.hypot(left + face.x * size - x, top + face.y * size - y) < r * 0.55
+    && face.radius * size >= Math.max(10, r * 0.45) && face.radius * size <= r * 1.5;
+  return { ...mark, crop, aspect: width / height, descriptor: reliable ? face.descriptor : new Float32Array(0) };
+}
+
+parentPort!.on('message', async ({ data, width, height, mark }) => {
   try {
-    parentPort!.postMessage({ faces: await detect(data, width, height) });
+    parentPort!.postMessage({ faces: mark ? [await markedFace(data, width, height, mark)] : await detect(data, width, height) });
   } catch (err) {
     parentPort!.postMessage({ error: String(err) });
   }

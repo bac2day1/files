@@ -6,7 +6,7 @@ import { Worker } from 'node:worker_threads';
 import type { FastifyInstance } from 'fastify';
 import type { Config } from './config.js';
 import { previewPicture } from './convert.js';
-import type { Detection } from './faceWorker.js';
+import type { Detection, FaceMark } from './faceWorker.js';
 import { kindOf } from './kinds.js';
 import { revOf } from './library.js';
 import { extOf, HttpError, resolveSafe } from './paths.js';
@@ -21,14 +21,14 @@ export class FaceDetector {
   private queue: Promise<void> = Promise.resolve();
   private idle?: NodeJS.Timeout;
 
-  run(config: Config, rel: string, rev: string) {
+  run(config: Config, rel: string, rev: string, mark?: FaceMark) {
     const next = this.queue.then(async () => {
       const { abs, stat } = await resolveSafe(config.filesDir, rel);
       if (!stat?.isFile() || revOf(stat) !== rev) throw new HttpError(409, 'Picture changed');
       const image = await previewPicture(abs, stat, rel, 1280);
       const { data, info: { width, height } } = await image
         .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
-      if (Math.min(width, height) < 32) return [];
+      if (!mark && Math.min(width, height) < 32) return [];
       clearTimeout(this.idle);
       const worker = this.worker ??= new Worker(new URL(import.meta.url.endsWith('.ts') ? './faceWorker.ts' : './faceWorker.js', import.meta.url), { execArgv: [] });
       try {
@@ -37,7 +37,7 @@ export class FaceDetector {
           worker.once('exit', () => reject(new DetectorError('Face worker stopped')));
           worker.once('message', (result: { faces: Detection[] } | { error: string }) =>
             'error' in result ? reject(new Error(result.error)) : resolve(result.faces));
-          worker.postMessage({ data, width, height });
+          worker.postMessage({ data, width, height, mark });
         });
       } catch (err) {
         this.worker = undefined;
@@ -65,6 +65,8 @@ export class FaceDetector {
 
 const supported = (name: string) => kindOf(name) === 'image' && !['svg', 'ico'].includes(extOf(name));
 const vector = (bytes: Uint8Array) => new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+const sameSpot = (mark: FaceMark, other: FaceMark, aspect: number) =>
+  Math.hypot(mark.x - other.x, (mark.y - other.y) / aspect) < 0.7 * Math.min(mark.radius, other.radius);
 
 function distance(input: Float32Array, example: Float32Array) {
   let sum = 0;
@@ -121,6 +123,9 @@ export class People {
       CREATE TABLE IF NOT EXISTS face_positions(
         face TEXT PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
         x REAL, y REAL, radius REAL
+      );
+      CREATE TABLE IF NOT EXISTS manual_faces(
+        face TEXT PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE, aspect REAL NOT NULL
       );
       CREATE TABLE IF NOT EXISTS ignored_order(
         sequence INTEGER PRIMARY KEY, face TEXT NOT NULL UNIQUE REFERENCES faces(id) ON DELETE CASCADE
@@ -209,10 +214,13 @@ export class People {
     if (changed) this.changed();
     const addImage = this.db.prepare(`INSERT INTO images VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET failed=excluded.failed WHERE images.rev=excluded.rev`);
     const addFace = this.db.prepare('INSERT INTO faces(id,path,descriptor,crop) VALUES(?,?,?,?)');
-    const savedFaces = this.db.prepare('SELECT id,descriptor,crop FROM faces WHERE path=?');
+    const savedFaces = this.db.prepare(`SELECT id,descriptor,crop,aspect,x,y,radius FROM faces
+      LEFT JOIN manual_faces ON manual_faces.face=faces.id LEFT JOIN face_positions USING(face)
+      WHERE path=? ORDER BY aspect IS NULL`);
     const position = this.db.prepare('INSERT OR REPLACE INTO face_positions(face,x,y,radius) VALUES(?,?,?,?)');
     const unmatched = this.db.prepare('INSERT OR IGNORE INTO face_positions(face) VALUES(?)');
-    const removeUnknown = this.db.prepare('DELETE FROM faces WHERE path=? AND person IS NULL AND ignored=0');
+    const removeUnknown = this.db.prepare(`DELETE FROM faces WHERE path=? AND person IS NULL AND ignored=0
+      AND NOT EXISTS (SELECT 1 FROM manual_faces WHERE face=faces.id)`);
     this.remaining = current.size;
     const prioritized = [...requested, ...Array.from(current.keys()).filter((rel) => !requested.has(rel))];
     for (const rel of prioritized) {
@@ -245,7 +253,13 @@ export class People {
         const rescan = force || requested.has(rel);
         if (rescan) removeUnknown.run(rel);
         const saved = savedFaces.all(rel);
-        for (const { id, descriptor, crop } of saved) {
+        for (const { id, descriptor, crop, aspect, x, y, radius } of saved) {
+          if (typeof aspect === 'number') {
+            const mark = { x: Number(x), y: Number(y), radius: Number(radius) };
+            const index = faces.findIndex((f) => sameSpot(mark, f, aspect));
+            if (index >= 0) faces.splice(index, 1);
+            continue;
+          }
           if (typeof id !== 'string' || !(descriptor instanceof Uint8Array) || !(crop instanceof Uint8Array)) throw new Error('Invalid saved face');
           const example = vector(descriptor);
           let best = Infinity, next = Infinity, index = -1;
@@ -329,7 +343,7 @@ export class People {
     const samples = new Map<string, Float32Array[]>();
     if (rows.some((row) => !row.person && !row.ignored)) {
       const examples = this.db.prepare(`SELECT person,descriptor FROM (
-        SELECT person,descriptor,row_number() OVER (PARTITION BY person ORDER BY rowid DESC) AS n FROM faces WHERE person IS NOT NULL
+        SELECT person,descriptor,row_number() OVER (PARTITION BY person ORDER BY rowid DESC) AS n FROM faces WHERE person IS NOT NULL AND length(descriptor)>0
       ) WHERE n<=8`).all();
       for (const row of examples) {
         if (typeof row.person !== 'string' || !(row.descriptor instanceof Uint8Array)) continue;
@@ -340,7 +354,7 @@ export class People {
     }
     const faces = rows.slice(0, 60).map(({ descriptor, ...face }) => ({
       ...face, ignored: !!face.ignored,
-      suggested: !face.person && !face.ignored && descriptor instanceof Uint8Array ? suggestion(vector(descriptor), samples) : undefined,
+      suggested: !face.person && !face.ignored && descriptor instanceof Uint8Array && descriptor.length ? suggestion(vector(descriptor), samples) : undefined,
     }));
     return { ...status, faces, more: rows.length > 60,
       unsupported: rel && !supported(rel), unreadable: rel && !!this.db.prepare('SELECT failed FROM images WHERE path=?').get(rel)?.failed };
@@ -352,7 +366,7 @@ export class People {
     return Buffer.from(bytes);
   }
 
-  async update(input: { action?: string; face?: string; person?: string; name?: string; path?: string; target?: string; disposition?: string }) {
+  async update(input: { action?: string; face?: string; person?: string; name?: string; path?: string; target?: string; disposition?: string; rev?: string; mark?: FaceMark }) {
     const { action, face, person, name } = input;
     if (action === 'scan') {
       if (input.path !== undefined) {
@@ -370,8 +384,28 @@ export class People {
       return;
     }
     const label = typeof name === 'string' ? name.trim() : '';
-    if (action === 'create' || action === 'rename') {
-      if (!label || label.length > 80 || /[\x00-\x1f]/.test(label)) throw new HttpError(400, 'Use a name of 1 to 80 characters');
+    const creating = action === 'create' || (action === 'mark' && person === undefined);
+    if ((creating || action === 'rename') && (!label || label.length > 80 || /[\x00-\x1f]/.test(label))) {
+      throw new HttpError(400, 'Use a name of 1 to 80 characters');
+    }
+    let manual: { rel: string; rev: string; detection: Detection; aspect: number } | undefined;
+    if (action === 'mark') {
+      const { mark, rev } = input;
+      if (!mark || !Number.isFinite(mark.x) || !Number.isFinite(mark.y) || !Number.isFinite(mark.radius)
+        || mark.x < 0 || mark.x > 1 || mark.y < 0 || mark.y > 1 || mark.radius <= 0 || mark.radius > 0.5) {
+        throw new HttpError(400, 'Place the circle on the photo.');
+      }
+      const { stat, segments } = await resolveSafe(this.config.filesDir, input.path);
+      const rel = segments.join('/');
+      if (!stat?.isFile() || !supported(rel)) throw new HttpError(400, 'Choose a supported photo.');
+      if (rev !== revOf(stat)) throw new HttpError(409, 'Photo changed. Reopen it to add a person.');
+      const [detection] = await this.detector.run(this.config, rel, rev, { x: mark.x, y: mark.y, radius: mark.radius });
+      if (!detection?.aspect) throw new HttpError(422, 'Could not read this part of the photo.');
+      const now = await resolveSafe(this.config.filesDir, rel);
+      if (!now.stat || revOf(now.stat) !== rev) throw new HttpError(409, 'Photo changed. Reopen it to add a person.');
+      manual = { rel, rev, detection, aspect: detection.aspect };
+    }
+    if (creating || action === 'rename') {
       const exists = this.db.prepare('SELECT id FROM people WHERE name=?').get(label);
       if (exists && (action !== 'rename' || exists.id !== person)) throw new HttpError(409, 'That name already exists. Choose the existing person.');
     }
@@ -381,7 +415,30 @@ export class People {
     };
     this.db.exec('BEGIN');
     try {
-      if (action === 'rename') {
+      if (manual) {
+        const { rel, rev, detection, aspect } = manual;
+        const { x, y, radius, crop, descriptor } = detection;
+        const image = this.db.prepare('SELECT rev FROM images WHERE path=?').get(rel);
+        if (image && image.rev !== rev) throw new HttpError(409, 'Photo changed. Wait for the scan to finish and try again.');
+        if (!image) this.db.prepare('INSERT INTO images VALUES(?,?,0)').run(rel, rev);
+        const nearby = this.db.prepare(`SELECT id,person,x,y,radius FROM faces JOIN face_positions ON face=faces.id
+          WHERE path=? AND radius IS NOT NULL`).all(rel).filter((f) =>
+          sameSpot(detection, { x: Number(f.x), y: Number(f.y), radius: Number(f.radius) }, aspect));
+        if (nearby.some((f) => f.person)) throw new HttpError(409, 'Already tagged here. Use Change under People in this photo.');
+        if (nearby.length > 1) throw new HttpError(409, 'Several faces are here. Make the circle smaller.');
+        const id = creating ? randomUUID() : requirePerson(person);
+        if (creating) this.db.prepare('INSERT INTO people VALUES(?,?)').run(id, label);
+        const added = nearby[0] ? String(nearby[0].id) : randomUUID();
+        this.db.prepare(`INSERT INTO faces(id,path,person,descriptor,crop) VALUES(?,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET person=excluded.person, ignored=0, descriptor=excluded.descriptor, crop=excluded.crop`)
+          .run(added, rel, id, Buffer.from(descriptor.buffer, descriptor.byteOffset, descriptor.byteLength), crop);
+        this.db.prepare('INSERT OR REPLACE INTO face_positions VALUES(?,?,?,?)').run(added, x, y, radius);
+        this.db.prepare('INSERT OR REPLACE INTO manual_faces VALUES(?,?)').run(added, aspect);
+        if (!image) {
+          this.requested.add(rel);
+          this.schedule(true);
+        }
+      } else if (action === 'rename') {
         const id = requirePerson(person);
         if (face !== undefined) {
           if (typeof face !== 'string' || !this.db.prepare('SELECT 1 FROM faces WHERE id=? AND person=?').get(face, id)) {
@@ -416,6 +473,7 @@ export class People {
       throw err;
     }
     this.changed();
+    if (manual) return { suggestions: manual.detection.descriptor.length > 0 };
   }
 }
 
@@ -427,15 +485,19 @@ export function registerPeople(api: FastifyInstance) {
     if (!/^\d{1,8}$/.test(offset) || typeof filter !== 'string' || typeof ids !== 'string') throw new HttpError(400, 'Invalid people filter');
     const selected = ids ? [...new Set(ids.split(','))] : [];
     if (selected.some((id) => !/^[a-f0-9-]{36}$/.test(id))) throw new HttpError(400, 'Invalid person selection');
-    if (rel !== undefined && !(await resolveSafe(config.filesDir, rel)).stat?.isFile()) throw new HttpError(404, 'Picture not found');
+    if (rel !== undefined) {
+      const { stat } = await resolveSafe(config.filesDir, rel);
+      if (!stat?.isFile()) throw new HttpError(404, 'Picture not found');
+      return { ...people.list(rel, filter, Number(offset), selected), rev: revOf(stat) };
+    }
     return people.list(rel, filter, Number(offset), selected);
   });
   api.get<{ Params: { id: string } }>('/api/photos/people/:id', async (req, reply) =>
     reply.header('Cache-Control', 'private, no-store').type('image/webp').send(currentTenant().people.crop(req.params.id)));
   api.post<{ Body: Parameters<People['update']>[0] }>('/api/photos/people', async (req) => {
     const { people, live } = currentTenant();
-    await people.update(req.body ?? {});
+    const result = await people.update(req.body ?? {});
     live.ping();
-    return { ok: true };
+    return { ok: true, ...result };
   });
 }
