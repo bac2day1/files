@@ -429,7 +429,8 @@ export class People {
         const id = creating ? randomUUID() : requirePerson(person);
         if (creating) this.db.prepare('INSERT INTO people VALUES(?,?)').run(id, label);
         const added = nearby[0] ? String(nearby[0].id) : randomUUID();
-        this.db.prepare(`INSERT INTO faces(id,path,person,descriptor,crop) VALUES(?,?,?,?,?)
+        // Node 22 binds an empty Buffer as NULL. Photo-only tags need a zero-byte BLOB.
+        this.db.prepare(`INSERT INTO faces(id,path,person,descriptor,crop) VALUES(?,?,?,COALESCE(?,zeroblob(0)),?)
           ON CONFLICT(id) DO UPDATE SET person=excluded.person, ignored=0, descriptor=excluded.descriptor, crop=excluded.crop`)
           .run(added, rel, id, Buffer.from(descriptor.buffer, descriptor.byteOffset, descriptor.byteLength), crop);
         this.db.prepare('INSERT OR REPLACE INTO face_positions VALUES(?,?,?,?)').run(added, x, y, radius);
