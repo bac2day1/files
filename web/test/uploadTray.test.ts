@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildRows, newestFirst, type UploadItem } from '../src/UploadTray';
+import { buildRows, overallProgress, type UploadItem } from '../src/UploadTray';
 import { encodeBatch } from '../src/upload';
 
-const item = (id: number, at: number) => ({ id, at, name: `f${id}` }) as unknown as UploadItem;
 const grouped = (id: number, group: number | undefined, status: string, error?: string) =>
   ({ id, at: id, name: `A/f${id}`, folder: 'A', group, status, error }) as unknown as UploadItem;
 
@@ -37,14 +36,40 @@ describe('encodeBatch', () => {
   });
 });
 
-describe('newestFirst', () => {
-  it('lists the most recent change at the top and does not touch the original order', () => {
-    const items = [item(1, 100), item(2, 300), item(3, 200)];
-    expect(newestFirst(items).map((i) => i.id)).toEqual([2, 3, 1]);
-    expect(items.map((i) => i.id)).toEqual([1, 2, 3]);
+describe('buildRows ordering', () => {
+  const file = (id: number, status: string, at = id, size = 100) => ({ id, at, name: `f${id}`, status, progress: 0, file: { size } }) as unknown as UploadItem;
+  const names = (rows: ReturnType<typeof buildRows>) => rows.map((r) => (r.kind === 'single' ? r.item.name : r.kind));
+
+  it('keeps files uploading now on top in the order they started, and finished ones never jump above them', () => {
+    const rows = buildRows([file(1, 'done', 900), file(2, 'uploading'), file(3, 'uploading'), file(4, 'queued'), file(5, 'queued')]);
+    expect(names(rows)).toEqual(['f2', 'f3', 'waiting', 'f1']);
+    // A file finishing later still lands below the ones in progress.
+    expect(names(buildRows([file(1, 'done', 900), file(2, 'done', 950), file(3, 'uploading')]))).toEqual(['f3', 'f2', 'f1']);
   });
 
-  it('puts later additions first when they share a timestamp', () => {
-    expect(newestFirst([item(1, 50), item(2, 50), item(3, 50)]).map((i) => i.id)).toEqual([3, 2, 1]);
+  it('puts failures right after the active files and folds everything waiting into one line', () => {
+    const rows = buildRows([file(1, 'queued'), file(2, 'error'), file(3, 'uploading'), file(4, 'queued')]);
+    expect(names(rows)).toEqual(['f3', 'f2', 'waiting']);
+    expect(rows.find((r) => r.kind === 'waiting')).toMatchObject({ ids: [1, 4] });
+  });
+
+  it('lists only the newest finished files and counts the rest', () => {
+    const rows = buildRows([file(1, 'done', 10), file(2, 'done', 20), file(3, 'done', 30), file(4, 'done', 40)], 2);
+    expect(names(rows)).toEqual(['f4', 'f3', 'more']);
+    expect(rows.at(-1)).toMatchObject({ kind: 'more', count: 2 });
+    expect(buildRows([file(1, 'done'), file(2, 'done')], 2).some((r) => r.kind === 'more')).toBe(false);
+  });
+});
+
+describe('overallProgress', () => {
+  const file = (status: string, progress: number, size: number) => ({ status, progress, file: { size } }) as unknown as UploadItem;
+
+  it('weighs files by size and counts anything settled as complete', () => {
+    expect(overallProgress([file('done', 1, 100), file('uploading', 0.5, 100), file('queued', 0, 200)])).toBeCloseTo(0.375);
+    expect(overallProgress([file('error', 0, 100), file('queued', 0, 100)])).toBeCloseTo(0.5);
+  });
+
+  it('falls back to counting files when they are all empty', () => {
+    expect(overallProgress([file('done', 1, 0), file('queued', 0, 0)])).toBe(0.5);
   });
 });

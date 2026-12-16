@@ -197,8 +197,9 @@ input:focus, select:focus { border-color: var(--accent); }
 .thumb { position: relative; display: inline-block; flex: 0 0 auto; border-radius: 12px; overflow: hidden; background: var(--panel2); }
 .thumb > .tile { position: absolute; inset: 0; }
 .thumb > img, .thumb > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.18s; pointer-events: none; }
+.thumb > iframe { position: absolute; top: 0; width: 1100px; height: 720px; border: 0; transform-origin: 0 0; background: #fff; opacity: 0; transition: opacity 0.18s; pointer-events: none; }
 .thumb.ready > .tile { visibility: hidden; }
-.thumb.ready > img, .thumb.ready > video { opacity: 1; }
+.thumb.ready > img, .thumb.ready > video, .thumb.ready > iframe { opacity: 1; }
 .thumb::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #0002; pointer-events: none; }
 .thumb-play { position: absolute; right: 3px; bottom: 3px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #000a; color: #fff; padding-left: 1px; }
 
@@ -324,12 +325,15 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .icon-btn.big { width: 44px; height: 44px; }
 
 /* upload tray */
-.tray { position: fixed; right: 20px; bottom: 20px; z-index: 15; width: min(380px, calc(100vw - 40px)); max-height: 50vh; overflow-x: hidden; overflow-y: auto; grid-template-columns: minmax(0, 1fr); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 40px #0006; padding: 12px; display: grid; gap: 10px; transition: opacity 0.6s ease, transform 0.6s ease; }
+.tray { position: fixed; right: 20px; bottom: 20px; z-index: 15; width: min(380px, calc(100vw - 40px)); max-height: min(60vh, 520px); overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 40px #0006; padding: 12px; display: flex; flex-direction: column; gap: 10px; transition: opacity 0.6s ease, transform 0.6s ease; }
 .tray.leaving { opacity: 0; transform: translateY(8px); pointer-events: none; }
-.tray-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.tray-head { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
 .tray-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tray-actions { display: flex; gap: 6px; flex: 0 0 auto; }
-.tray-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.tray-total { flex: 0 0 auto; margin-top: 0; }
+.tray-list { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
+.tray-more { justify-self: start; }
+.up.waiting .up-name { color: var(--muted); }
 .up { min-width: 0; }
 .up-top { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; align-items: center; min-width: 0; }
 .up-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

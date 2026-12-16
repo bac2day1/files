@@ -31,8 +31,23 @@ export const MAX_PARALLEL = 4;
 export const BUNDLE_AT = 20;
 /** Files up to this size can be bundled; anything bigger uploads on its own. */
 export const SMALL_FILE = 2 * 1024 * 1024;
+/** Files up to this size go up in a single request, so a photo costs one round trip instead of three. Bigger ones are sent in resumable pieces. */
+export const DIRECT_FILE = 12 * 1024 * 1024;
+/** How many finished rows the card shows before folding the rest into "show more". */
+export const FINISHED_SHOWN = 6;
 const BATCH_BYTES = 24 * 1024 * 1024;
 const BATCH_FILES = 200;
+
+/** Progress events can fire dozens of times a second; the card only needs repainting a few times a second. */
+function throttle<A extends unknown[]>(fn: (...args: A) => void, ms = 120) {
+  let last = 0;
+  return (...args: A) => {
+    const now = Date.now();
+    if (now - last < ms) return;
+    last = now;
+    fn(...args);
+  };
+}
 
 export function useUploads(onFinished: (dir: string) => void) {
   const [items, setItems] = useState<UploadItem[]>([]);
@@ -108,8 +123,9 @@ export function useUploads(onFinished: (dir: string) => void) {
         slots.current--;
         setKick((k) => k + 1);
       };
-      if (first.group === undefined) {
-        uploadFile(first.file, first.dir, (p) => patch(first.id, { progress: p }), ctrl.signal, first.conflict, first.folder)
+      if (first.group === undefined && first.file.size > DIRECT_FILE) {
+        const report = throttle((p: number) => patch(first.id, { progress: p }));
+        uploadFile(first.file, first.dir, report, ctrl.signal, first.conflict, first.folder)
           .then((r) => {
             patch(first.id, { status: r.skipped ? 'skipped' : 'done', progress: 1, savedAs: r.name, replaced: r.replaced });
             refresh(first.dir);
@@ -121,10 +137,14 @@ export function useUploads(onFinished: (dir: string) => void) {
           .finally(finish);
         return;
       }
+      // Bundled small files and single mid-size files both travel this way: one request, with a result per file.
+      const report = throttle((loaded: number, starts: number[]) =>
+        patchMany(new Map(batch.map((i, k) => [i.id, { progress: i.file.size ? Math.min(1, Math.max(0, (loaded - starts[k]!) / i.file.size)) : 0 }]))),
+      );
       uploadBatch(
         batch.map((i) => ({ file: i.file, folder: i.folder, conflict: i.conflict })),
         first.dir,
-        (loaded, starts) => patchMany(new Map(batch.map((i, k) => [i.id, { progress: i.file.size ? Math.min(1, Math.max(0, (loaded - starts[k]!) / i.file.size)) : 0 }]))),
+        report,
         ctrl.signal,
       )
         .then((results) => {
@@ -230,16 +250,24 @@ export function useUploads(onFinished: (dir: string) => void) {
   return { items, add, newGroup, cancelMany, retryMany, removeMany, clear, dismissAll, leaving, busy };
 }
 
-export type TrayRow =
+export type ItemRow =
   | { kind: 'single'; key: string; at: number; id: number; item: UploadItem }
   | { kind: 'group'; key: string; at: number; id: number; items: UploadItem[]; failed: boolean };
 
-/** Folds the files of one bundled drop into a single row; failures split off into their own rows, grouped by what went wrong. */
-export function buildRows(items: UploadItem[]): TrayRow[] {
+export type TrayRow = ItemRow | { kind: 'waiting'; key: string; ids: number[] } | { kind: 'more'; key: string; count: number };
+
+const itemsOf = (row: ItemRow) => (row.kind === 'single' ? [row.item] : row.items);
+
+/**
+ * What the card shows, top to bottom: files uploading now (in the order they started, so rows never swap places), then failures,
+ * then one line for everything still waiting, then finished files with the newest first. Only the first `finishedLimit` finished
+ * rows are listed; the rest fold into one "more" line. A bundled drop is one row, and its failures split off grouped by reason.
+ */
+export function buildRows(items: UploadItem[], finishedLimit = Infinity): TrayRow[] {
   const size = new Map<number, number>();
   for (const i of items) if (i.group !== undefined) size.set(i.group, (size.get(i.group) ?? 0) + 1);
   const groups = new Map<string, UploadItem[]>();
-  const rows: TrayRow[] = [];
+  const rows: ItemRow[] = [];
   for (const i of items) {
     if (i.group === undefined || (size.get(i.group) ?? 0) < 2) {
       rows.push({ kind: 'single', key: `i${i.id}`, at: i.at, id: i.id, item: i });
@@ -251,7 +279,38 @@ export function buildRows(items: UploadItem[]): TrayRow[] {
   for (const [key, list] of groups) {
     rows.push({ kind: 'group', key, at: Math.max(...list.map((i) => i.at)), id: Math.max(...list.map((i) => i.id)), items: list, failed: key.startsWith('e') });
   }
-  return rows.sort((a, b) => b.at - a.at || b.id - a.id);
+
+  const active: ItemRow[] = [];
+  const failed: ItemRow[] = [];
+  const finished: ItemRow[] = [];
+  const waiting: number[] = [];
+  for (const row of rows) {
+    const list = itemsOf(row);
+    if (list.some((i) => i.status === 'uploading')) active.push(row);
+    else if (list.every((i) => i.status === 'queued')) waiting.push(...list.map((i) => i.id));
+    else if (list.some((i) => i.status === 'queued')) active.push(row);
+    else if (row.kind === 'group' ? row.failed : row.item.status === 'error') failed.push(row);
+    else finished.push(row);
+  }
+  const lead = (row: ItemRow) => Math.min(...itemsOf(row).map((i) => i.id));
+  active.sort((a, b) => lead(a) - lead(b));
+  failed.sort((a, b) => b.at - a.at || b.id - a.id);
+  finished.sort((a, b) => b.at - a.at || b.id - a.id);
+
+  const out: TrayRow[] = [...active, ...failed];
+  if (waiting.length > 0) out.push({ kind: 'waiting', key: 'waiting', ids: waiting.sort((a, b) => a - b) });
+  out.push(...finished.slice(0, finishedLimit));
+  const hidden = finished.slice(finishedLimit).reduce((n, row) => n + itemsOf(row).length, 0);
+  if (hidden > 0) out.push({ kind: 'more', key: 'more', count: hidden });
+  return out;
+}
+
+/** How far along the whole list is, weighted by file size; anything settled counts as complete. */
+export function overallProgress(items: UploadItem[]): number {
+  const settled = (i: UploadItem) => i.status !== 'queued' && i.status !== 'uploading';
+  const total = items.reduce((sum, i) => sum + i.file.size, 0);
+  if (total === 0) return items.length ? items.filter(settled).length / items.length : 0;
+  return items.reduce((sum, i) => sum + (settled(i) ? i.file.size : i.progress * i.file.size), 0) / total;
 }
 
 function groupLabel(items: UploadItem[]): string {
@@ -335,17 +394,19 @@ function stateText(i: UploadItem): string {
   }
 }
 
-/** Newest activity first; files added together keep the latest-added on top. */
-export function newestFirst(items: UploadItem[]): UploadItem[] {
-  return [...items].sort((a, b) => b.at - a.at || b.id - a.id);
-}
-
 export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads> }) {
   const { items, leaving, cancelMany, retryMany, removeMany, clear, dismissAll, busy } = uploads;
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => {
+    if (items.length === 0) setShowAll(false);
+  }, [items.length]);
   if (items.length === 0) return null;
   const finished = items.filter((i) => i.status !== 'queued' && i.status !== 'uploading').length;
   const speed = timeLeft(items);
   const hasError = items.some((i) => i.status === 'error');
+  const folded = buildRows(items, FINISHED_SHOWN);
+  const canFold = folded.some((r) => r.kind === 'more');
+  const rows = showAll && canFold ? buildRows(items) : folded;
   return (
     <div className={`tray${leaving ? ' leaving' : ''}`} role="status" aria-live="polite">
       <div className="tray-head">
@@ -366,9 +427,33 @@ export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads>
           </span>
         )}
       </div>
+      {items.length > 1 && (
+        <div className="bar tray-total" aria-hidden="true">
+          <i style={{ width: `${overallProgress(items) * 100}%` }} />
+        </div>
+      )}
       <div className="tray-list">
-        {buildRows(items).map((row) => {
+        {rows.map((row) => {
           if (row.kind === 'group') return <GroupRow key={row.key} row={row} uploads={uploads} />;
+          if (row.kind === 'waiting') {
+            return (
+              <div className="up waiting" key={row.key}>
+                <div className="up-top">
+                  <span className="up-name">{row.ids.length} waiting</span>
+                  <button className="icon-btn tiny-btn" aria-label={`Cancel ${row.ids.length} waiting files`} title="Cancel the waiting files" onClick={() => cancelMany(row.ids)}>
+                    <I.close size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          if (row.kind === 'more') {
+            return (
+              <button className="ghost small tray-more" key={row.key} onClick={() => setShowAll(true)}>
+                Show {row.count} more finished
+              </button>
+            );
+          }
           const i = row.item;
           return (
             <div className={`up ${i.status}`} key={row.key}>
@@ -399,6 +484,11 @@ export function UploadTray({ uploads }: { uploads: ReturnType<typeof useUploads>
             </div>
           );
         })}
+        {showAll && canFold && (
+          <button className="ghost small tray-more" onClick={() => setShowAll(false)}>
+            Show fewer
+          </button>
+        )}
       </div>
     </div>
   );
