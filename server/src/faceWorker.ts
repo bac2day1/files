@@ -1,0 +1,88 @@
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { parentPort } from 'node:worker_threads';
+import type { IRect } from '@vladmandic/face-api';
+import sharp from 'sharp';
+
+const require = createRequire(import.meta.url);
+const wasm: typeof import('@tensorflow/tfjs-backend-wasm') = require('@tensorflow/tfjs-backend-wasm');
+const api: typeof import('@vladmandic/face-api') = require('@vladmandic/face-api/dist/face-api.node-wasm.js');
+const tf: typeof import('@tensorflow/tfjs') = require('@tensorflow/tfjs');
+wasm.setThreadsCount(1);
+if (!await tf.setBackend('wasm')) throw new Error('Cannot start face recognition');
+const dir = path.resolve(path.dirname(require.resolve('@vladmandic/face-api')), '..', 'model');
+await Promise.all([api.nets.ssdMobilenetv1, api.nets.faceLandmark68Net, api.nets.faceRecognitionNet].map((net) => net.loadFromDisk(dir)));
+
+const confidence = 0.6;
+const search = new api.SsdMobilenetv1Options({ minConfidence: 0.25, maxResults: 50 });
+const confirm = new api.SsdMobilenetv1Options({ minConfidence: confidence, maxResults: 50 });
+
+function square(box: IRect, width: number, height: number, scale: number) {
+  const size = Math.min(width, height, Math.ceil(Math.max(box.width, box.height) * scale));
+  const left = Math.max(0, Math.min(width - size, Math.round(box.x + (box.width - size) / 2)));
+  const top = Math.max(0, Math.min(height - size, Math.round(box.y + (box.height - size) / 2)));
+  return { left, top, size };
+}
+
+async function findFaces(input: ReturnType<typeof api.tf.tensor3d>) {
+  const [height, width] = input.shape;
+  const candidates = await api.detectAllFaces(input, search);
+  const faces = candidates.filter((face) => face.score >= confidence);
+  // A tall or wide frame can shrink faces below the detector's useful scale.
+  // Recheck uncertain regions locally, limiting extra work on crowded photos.
+  let remaining = 6;
+  for (const { score, box } of candidates) {
+    if (score >= confidence) continue;
+    const close = square(box, width, height, 3);
+    const wide = square(box, width, height, 8);
+    for (const { left, top, size } of close.size === wide.size ? [close] : [close, wide]) {
+      if (!remaining) return faces;
+      if (size === height && size === width) continue;
+      remaining--;
+      const region = api.tf.slice3d(input, [top, left, 0], [size, size, 3]);
+      try {
+        const detections = await api.detectAllFaces(region, confirm);
+        const match = detections.find((d) => api.iou(box, d.box.shift(left, top)) >= 0.35);
+        if (!match) continue;
+        const found = match.box.shift(left, top);
+        if (!faces.some((face) => api.iou(face.box, found) >= 0.35)) {
+          const relative = new api.Rect(found.x / width, found.y / height, found.width / width, found.height / height);
+          faces.push(new api.FaceDetection(match.score, relative, { width, height }));
+        }
+        break;
+      } finally {
+        region.dispose();
+      }
+    }
+  }
+  return faces;
+}
+
+async function detect(data: Uint8Array, width: number, height: number) {
+  const input = api.tf.tensor3d(data, [height, width, 3], 'int32');
+  try {
+    const verified = await findFaces(input);
+    const locations = verified.map((detection) => ({ detection }));
+    const detections = await new api.DetectAllFaceLandmarksTask(Promise.resolve(locations), input, false).withFaceDescriptors();
+    const faces = [];
+    for (const { detection: { box }, descriptor } of detections) {
+      const { left, top, size } = square(box, width, height, 1.55);
+      const crop = await sharp(data, { raw: { width, height, channels: 3 } })
+        .extract({ left, top, width: size, height: size }).resize(144).webp().toBuffer();
+      faces.push({ descriptor, crop });
+    }
+    return faces;
+  } finally {
+    input.dispose();
+  }
+}
+
+export type Detection = Awaited<ReturnType<typeof detect>>[number];
+
+parentPort!.on('message', async ({ data, width, height }) => {
+  try {
+    parentPort!.postMessage({ faces: await detect(data, width, height) });
+  } catch (err) {
+    parentPort!.postMessage({ error: String(err) });
+  }
+});

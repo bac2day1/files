@@ -1,3 +1,6 @@
+import { kindOf } from './kinds.js';
+import { extOf } from './paths.js';
+
 export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
@@ -55,7 +58,7 @@ function iconFor(entry: ListEntry): string {
   if (entry.isDir) return '📁';
   const ext = entry.name.split('.').pop()?.toLowerCase() ?? '';
   if (['mp4', 'webm'].includes(ext)) return '🎬';
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico'].includes(ext)) return '🖼️';
+  if (kindOf(entry.name) === 'image') return '🖼️';
   if (['html', 'htm'].includes(ext)) return '🌐';
   return '📄';
 }
@@ -68,8 +71,14 @@ export function listingPage(title: string, crumbs: Crumb[], entries: ListEntry[]
     .map((e) => {
       const href = `./${encodeURIComponent(e.name)}${e.isDir ? '/' : ''}`;
       const date = new Date(e.mtime).toISOString().slice(0, 10);
+      const link = `<a class="dl" href="${href}?download=1">Download</a>`;
+      const download = !e.isDir && kindOf(e.name) === 'image'
+        ? `<details class="formats"><summary>Download</summary>${['JPG', 'PNG', 'WebP', 'Current', 'GIF', 'TIFF'].map((label) =>
+            label === 'Current' ? `<a href="${href}?download=1">Current · ${extOf(e.name).toUpperCase()}</a>` :
+            `<a href="${href}?download=1&amp;format=${label.toLowerCase()}">${label === 'JPG' ? 'JPG · High quality' : label}</a>`).join('')}</details>`
+        : link;
       return `<div class="row"><span class="icon">${iconFor(e)}</span><a class="name" href="${href}">${esc(e.name)}</a><span class="meta date">${date}</span>${
-        e.isDir ? '<span class="meta"></span>' : `<span class="meta">${fmtSize(e.size)} · <a class="dl" href="${href}?download=1">Download</a></span>`
+        e.isDir ? '<span class="meta"></span>' : `<div class="meta">${fmtSize(e.size)} · ${download}</div>`
       }</div>`;
     })
     .join('');

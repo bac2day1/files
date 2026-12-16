@@ -26,7 +26,7 @@ const WEB_TYPES: Record<string, string> = {
 };
 
 const ADMIN_CSP =
-  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 export function redactUrl(url: string): string {
   return url.replace(/^\/(s|u)\/[^/?]+/, '/$1/[token]');
@@ -110,10 +110,16 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
     // Anything that changes files may change what search should find, and open tabs should hear about it.
     admin.addHook('onResponse', async (req, reply) => {
       // Upload chunks only fill a temporary file; the change is announced when the upload completes.
+      if (req.routeOptions.url?.startsWith('/api/photos') && !req.routeOptions.url.endsWith('/save') && req.routeOptions.url !== '/api/photos/tags') return;
       const chunk = req.headers['content-type'] === 'application/octet-stream';
       if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) {
         req.tenant?.search.markDirty();
-        if (!chunk) req.tenant?.live.ping();
+        if (!chunk) {
+          req.tenant?.live.ping();
+          if (/^\/api\/(files|delete|rename|move|uploads\/(batch|:id\/complete)|incoming\/approve|trash\/:id\/restore|photos\/:id\/save|versions\/restore)$/.test(req.routeOptions.url ?? '')) {
+            req.tenant?.people.schedule();
+          }
+        }
       }
     });
     registerAdminApi(admin, { config: here, store, auth, uploads, library, search, geo, onChange: () => search.markDirty() });
@@ -143,11 +149,14 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
 
   app.addHook('onClose', async () => {
     clearInterval(prune);
+    await tenants.metadata.close();
     geo.close();
     for (const t of tenants.all()) {
       t.live.close();
+      await t.people.close();
       await t.stats.close();
     }
+    await tenants.detector.stop();
     uploads.close();
   });
   return app;

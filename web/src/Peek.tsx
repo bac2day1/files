@@ -4,6 +4,8 @@ import { matches, NO_HOVER } from './device';
 import { extOf, isRasterName, isSvgName, isVideoName, typeOf } from './fileTypes';
 import { HistoryModal } from './HistoryModal';
 import { FileTile, I } from './Icons';
+import { ImageDetails, ZoomFrame } from './ImageDetails';
+import { PhotoPeople } from './People';
 import { Modal } from './Modals';
 import { StatsModal } from './StatsView';
 import { TextDoc, type TextDocApi } from './TextDoc';
@@ -138,7 +140,7 @@ function PeekCard({ target }: { target: Target }) {
       {peek?.kind === 'text' && !isPage && peek.text !== undefined && <pre className="peek-text">{peek.text.split('\n').slice(0, 14).join('\n')}</pre>}
       {peek?.kind === 'image' && isRasterName(target.name) && (
         <>
-          <img className={`peek-img${isSvgName(target.name) ? ' svg' : ''}`} alt="" src={`/api/image?path=${encodeURIComponent(target.path)}`} />
+          <img className={`peek-img${isSvgName(target.name) ? ' svg' : ''}`} alt="" src={`/api/image?path=${encodeURIComponent(target.path)}&v=${Math.round(peek.mtime)}`} />
           <PicTags peek={peek} svg={isSvgName(target.name)} />
         </>
       )}
@@ -198,8 +200,14 @@ function LookPicture({ item, peek, src, onOpenTab }: { item: LookItem; peek: Pee
   }
   return (
     <div className={`look-pic${peek.animated || peek.converted || svg ? ' tagged' : ''}`}>
-      <img className={`look-img${svg ? ' svg' : ''}`} alt={item.name} src={src} onError={onError} />
+      <ZoomFrame className="look-zoom">
+        <img className={`look-img${svg ? ' svg' : ''}`} alt={item.name} src={src} onError={onError} />
+      </ZoomFrame>
       <PicTags peek={peek} svg={svg} />
+      <div className="look-details">
+        <ImageDetails path={item.path} />
+        {!svg && <PhotoPeople path={item.path} />}
+      </div>
     </div>
   );
 }
@@ -237,6 +245,7 @@ export function QuickLook({
   onClose,
   onOpenTab,
   onDownload,
+  onPhoto,
   onDelete,
   onRename,
   onFavorite,
@@ -250,6 +259,7 @@ export function QuickLook({
   onClose: () => void;
   onOpenTab: (item: LookItem) => void;
   onDownload: (item: LookItem) => void;
+  onPhoto?: (item: LookItem) => void;
   onDelete?: (item: LookItem) => void;
   onRename?: (item: LookItem) => void;
   onFavorite?: (item: LookItem) => void;
@@ -335,6 +345,7 @@ export function QuickLook({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
+      if (t.closest('.photo-map') && e.key !== 'Escape') return;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable) return;
       if (document.querySelector('.backdrop:not(.look) [role="dialog"]')) return;
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
@@ -391,6 +402,11 @@ export function QuickLook({
                 {svg && peek?.kind === 'image' && (
                   <button className="ghost icon-text" aria-label={code ? 'Show the drawing' : 'Edit the code'} onClick={() => leave(() => setCode((c) => !c))}>
                     <I.eye size={18} /> <span className="lbl">{code ? 'Drawing' : 'Code'}</span>
+                  </button>
+                )}
+                {onPhoto && !editing && isRasterName(item.name) && (
+                  <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => onPhoto(item)}>
+                    <I.magic size={18} /> <span className="lbl">Enhance</span>
                   </button>
                 )}
                 <button className="ghost icon-text" aria-label="Stats: who opened this through share links" title="Who opened this through share links" onClick={() => setStats(true)}>
@@ -454,7 +470,7 @@ export function QuickLook({
             />
           )}
           {peek?.kind === 'image' && isRasterName(item.name) && !showCode && (
-            <LookPicture key={`${item.path}:${svgRev}`} item={item} peek={peek} src={`/api/image?path=${q}${svgRev ? `&v=${svgRev}` : ''}`} onOpenTab={onOpenTab} />
+            <LookPicture key={`${item.path}:${svgRev}`} item={item} peek={peek} src={`/api/image?path=${q}&v=${svgRev || Math.round(peek.mtime)}`} onOpenTab={onOpenTab} />
           )}
           {watching && <VideoPlayer key={item.path} src={`/api/media?path=${q}`} theater={theater} onTheater={toggleTheater} onDownload={() => onDownload(item)} />}
           {peek?.kind === 'folder' && (

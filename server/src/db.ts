@@ -10,6 +10,8 @@ export interface Share {
   expiresAt: number | null;
   /** When set, the link is an informal folder holding only these items from `path`. */
   names?: string[];
+  /** Previously shared filenames of this same photo before a format change. */
+  photoAliases?: string[];
 }
 
 export interface Pass {
@@ -83,7 +85,10 @@ export interface VersionRecord {
   replacedAt: number;
   size: number;
   /** What replaced it: an edit in the editor, an upload, or restoring another version. */
-  reason?: 'edit' | 'upload' | 'restore';
+  reason?: 'edit' | 'upload' | 'restore' | 'photo';
+  photoExt?: string;
+  photoNote?: string;
+  nextPhoto?: { rev: string; note: string };
 }
 
 export interface ActivityItem {
@@ -118,7 +123,16 @@ export interface UserRecord {
   invite?: { hash: string; expiresAt: number; replace: boolean };
 }
 
+export interface EnhancementProfile {
+  id: string;
+  name: string;
+  extras: string[];
+  background: 'keep' | 'after' | 'only';
+  upscale?: 1 | 2 | 4;
+}
+
 export interface DbData {
+  enhancementProfiles: EnhancementProfile[];
   /** Everyone besides the owner. Only the owner's database holds this list. */
   users: UserRecord[];
   auth: AuthData | null;
@@ -137,6 +151,7 @@ export interface DbData {
 const MAX_ACTIVITY = 2000;
 
 const defaults = (): DbData => ({
+  enhancementProfiles: [],
   users: [],
   auth: null,
   shares: [],
@@ -159,6 +174,7 @@ export class Store {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DbData>;
       const base = defaults();
       this.data = {
+        enhancementProfiles: parsed.enhancementProfiles ?? [],
         users: parsed.users ?? base.users,
         auth: parsed.auth ?? null,
         shares: parsed.shares ?? base.shares,

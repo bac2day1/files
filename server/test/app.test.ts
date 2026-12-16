@@ -4,7 +4,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ExifTool } from 'exiftool-vendored';
+import sharp from 'sharp';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { docToDocx } from '../src/docx.js';
@@ -122,6 +124,467 @@ describe('admin access', () => {
     cookie = '';
     expect((await admin('POST', '/api/login', { code: code!.toLowerCase() })).statusCode).toBe(200);
     expect((await admin('POST', '/api/login', { code })).statusCode).toBe(401);
+  });
+});
+
+describe('photo tools', () => {
+  const scene = Buffer.from('<svg width="240" height="300" xmlns="http://www.w3.org/2000/svg"><rect width="240" height="300" fill="white"/><circle cx="120" cy="150" r="76" fill="#b42815"/></svg>');
+  const edit = { path: 'scene.jpg', action: 'fix', service: 'local', model: 'auto' };
+
+  it('writes searchable portable tags to a photo and its active preview without losing the original or stale-write protection', async () => {
+    await enroll();
+    const original = await sharp(scene).jpeg().toBuffer();
+    await uploadAdmin('', edit.path, original);
+    const url = '/api/photos/tags';
+    const query = `${url}?path=${edit.path}`;
+    const draft = (await admin('POST', '/api/photos', edit)).json().id;
+    const { rev } = (await admin('GET', query)).json();
+    const tags = ['Lake day', 'Evergreens'];
+    const body = { path: edit.path, tags, rev, draft };
+    expect((await admin('PUT', url, { ...body, tags: [false] })).statusCode).toBe(400);
+    const updated = await admin('PUT', url, body);
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect((await admin('PUT', url, body)).statusCode).toBe(409);
+    expect((await admin('GET', query)).json().tags).toEqual(tags);
+    expect((await admin('GET', '/api/search?q=Evergreens')).json().hits[0].path).toBe(edit.path);
+    const archive = (await admin('GET', `/api/versions?path=${edit.path}`)).json().versions[0];
+    expect((await admin('GET', `/api/image?path=${edit.path}&version=${archive.id}`)).rawPayload).toEqual(original);
+    expect((await admin('POST', `/api/photos/${draft}/save`)).statusCode).toBe(200);
+    const png = await admin('GET', '/api/download?path=scene.jpg&format=png');
+    await uploadAdmin('', 'copy.png', png.rawPayload);
+    const copy = (await admin('GET', `${url}?path=copy.png`)).json();
+    expect(copy.tags).toEqual(tags);
+    expect((await admin('GET', '/api/search?q=Evergreens')).json().hits).toHaveLength(2);
+    expect((await admin('PUT', url, { path: 'copy.png', tags: [], rev: copy.rev })).statusCode).toBe(200);
+    expect((await admin('GET', '/api/search?q=Evergreens')).json().hits).toHaveLength(1);
+    const gif = await admin('GET', '/api/download?path=scene.jpg&format=gif');
+    await uploadAdmin('', 'export.gif', gif.rawPayload);
+    expect((await admin('GET', `${url}?path=export.gif`)).json().tags).toEqual(tags);
+  }, 20000);
+
+  it('quick renames using the local capture date, nearest offline city and under seven words, retaining an open draft', async () => {
+    await enroll();
+    const file = path.join(dataDir, 'files', edit.path);
+    await sharp(scene).jpeg().toFile(file);
+    const tool = new ExifTool();
+    try {
+      await tool.write(file, { DateTimeOriginal: '2011:08:07 23:35:01', GPSLatitude: 47.60621, GPSLongitude: -122.33207,
+        Description: 'Skyline: across / the lake at dusk over the mountains' }, { writeArgs: ['-overwrite_original'] });
+    } finally {
+      await tool.end();
+    }
+    const draft = (await admin('POST', '/api/photos', edit)).json().id;
+    const rename = await admin('POST', '/api/rename', { path: edit.path, quickPhoto: true, draft });
+    const expected = '2011.08.07 - Seattle - Skyline across the lake at dusk.jpg';
+    expect(rename.json()).toMatchObject({ path: expected });
+    expect((await admin('POST', `/api/photos/${draft}/save`)).json().path).toBe(expected);
+    expect((await admin('GET', `/api/versions?path=${encodeURIComponent(expected)}`)).json().versions).toHaveLength(1);
+  }, 20000);
+
+  it('quick rename skips missing fields and never overwrites matching dates', async () => {
+    await enroll();
+    const file = path.join(dataDir, 'files', edit.path);
+    await sharp(scene).jpeg().toFile(file);
+    fs.utimesSync(file, new Date('2024-05-06T12:00Z'), new Date('2024-05-06T12:00Z'));
+    const clash = path.join(dataDir, 'files', '2024.05.06.jpg');
+    fs.writeFileSync(clash, 'keep');
+    expect((await admin('POST', '/api/rename', { path: edit.path, quickPhoto: true })).json().path).toBe('2024.05.06 (1).jpg');
+    expect((await admin('POST', '/api/rename', { path: '2024.05.06 (1).jpg', quickPhoto: true })).json().path).toBe('2024.05.06 (1).jpg');
+    expect(fs.readFileSync(clash, 'utf8')).toBe('keep');
+  });
+
+  it('retains capture details and GPS through rotation, editing, download and history without exposing server paths', async () => {
+    await enroll();
+    const file = path.join(dataDir, 'files', edit.path);
+    await sharp(scene).withMetadata({ orientation: 6 }).jpeg().toFile(file);
+    const tool = new ExifTool();
+    try {
+      await tool.write(file, { Make: 'Pocket', Model: 'Camera', DateTimeOriginal: '2011:08:07 23:35:01', OffsetTimeOriginal: '-07:00',
+        GPSLatitude: 12.345, GPSLongitude: -56.78, Description: 'Original note' }, { writeArgs: ['-overwrite_original'] });
+    } finally {
+      await tool.end();
+    }
+    const url = '/api/photos/metadata?path=scene.jpg';
+    const expected = { Device: 'Pocket Camera', Taken: '2011-08-07 23:35:01 -07:00', GPS: '12.345000, -56.780000', Description: 'Original note' };
+    expect((await admin('GET', url, undefined, { cookie: '' })).statusCode).toBe(401);
+    const original = await admin('GET', url);
+    expect(original.json()).toMatchObject(expected);
+    expect(original.json()).not.toHaveProperty('SourceFile');
+    const preview = (await admin('POST', '/api/photos', edit)).json();
+    expect(preview.warnings).toEqual([]);
+    expect((await admin('GET', `${url}&draft=${preview.id}`)).json()).toMatchObject(expected);
+    const saved = (await admin('POST', `/api/photos/${preview.id}/save`)).json();
+    expect((await admin('GET', url)).json()).toMatchObject({ ...expected, Pixels: '300 × 240' });
+    expect((await admin('GET', `${url}&version=${saved.previous}`)).json()).toMatchObject({ ...expected, Pixels: '240 × 300' });
+    const png = await admin('GET', '/api/download?path=scene.jpg&format=png');
+    await uploadAdmin('', 'converted.png', png.rawPayload);
+    expect((await admin('GET', '/api/photos/metadata?path=converted.png')).json()).toMatchObject(expected);
+    expect((await sharp(png.rawPayload).metadata()).orientation ?? 1).toBe(1);
+  }, 20000);
+
+  it('embeds a caption from the newest enabled Luna with no tools and keeps the edited preview if captioning fails', async () => {
+    await app.close();
+    await start({ photoKeys: { copilot: 'test-only' } });
+    await enroll();
+    await uploadAdmin('', edit.path, await sharp(scene).withExif({ IFD0: { ImageDescription: 'Existing caption' } }).jpeg().toBuffer());
+    const sendAndWait = vi.fn().mockResolvedValueOnce({ data: { content: 'A red circle on white.' } }).mockRejectedValueOnce(new Error('offline'));
+    const session = vi.fn().mockImplementation(() => ({
+      sendAndWait,
+      rpc: { tools: { initializeAndValidate: vi.fn(), execute: async () => ({
+        resultType: 'success', contents: [{ type: 'image', mimeType: 'image/png', data: (await sharp(scene).png().toBuffer()).toString('base64') }],
+      }) } },
+    }));
+    vi.doMock('@microsoft/copilot-sdk', () => ({
+      RuntimeConnection: { forSpawnedStdio: vi.fn() },
+      CopilotClient: class {
+        start = vi.fn();
+        stop = vi.fn();
+        rpc = { models: { list: async () => ({ imageModels: [{ id: 'editor', name: 'Editor', isDefault: true, availability: 'available', supportedOperations: ['edit'] }] }) } };
+        listModels = async () => ['gpt-5.6-luna', 'gpt-6-sol', 'gpt-6-luna', 'gpt-10-luna', 'gpt-11-luna'].map((id) => ({
+          id, name: id, capabilities: { supports: { vision: !id.startsWith('gpt-11') } }, policy: { state: id.startsWith('gpt-10') ? 'disabled' : 'enabled' },
+        }));
+        createSession = session;
+      },
+    }));
+    try {
+      const body = { ...edit, action: 'restore', service: 'copilot', model: 'editor', describe: true };
+      const draft = (await admin('POST', '/api/photos', body)).json();
+      expect(draft).toMatchObject({ captionModel: 'gpt-6-luna', warnings: [] });
+      expect(session.mock.calls[1]![0]).toMatchObject({ model: 'gpt-6-luna', tools: { availableTools: [] } });
+      expect((await admin('GET', `/api/photos/metadata?path=scene.jpg&draft=${draft.id}`)).json().Description).toContain('A red circle on white.');
+      expect((await admin('GET', '/api/photos/metadata?path=scene.jpg')).json().Description).toBe('Existing caption');
+      const failed = (await admin('POST', '/api/photos', body)).json();
+      expect(failed.warnings).toHaveLength(1);
+      expect((await admin('GET', `/api/photos/${failed.id}`)).statusCode).toBe(200);
+      expect(sendAndWait).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.doUnmock('@microsoft/copilot-sdk');
+    }
+  }, 20000);
+
+  it('converts full-size images, caches by revision and offers the same formats on shared folder downloads', async () => {
+    await enroll();
+    await admin('POST', '/api/folders', { path: '', name: 'Photos' });
+    await uploadAdmin('Photos', 'scene.svg', scene);
+    const url = '/api/download?path=Photos/scene.svg&format=';
+    for (const format of ['jpg', 'png', 'webp', 'gif', 'tiff']) {
+      const res = await admin('GET', url + format);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-disposition']).toContain(`scene.${format}`);
+      expect(await sharp(res.rawPayload).metadata()).toMatchObject({ format: format === 'jpg' ? 'jpeg' : format, width: 240, height: 300 });
+    }
+    const cache = path.join(dataDir, 'previews');
+    const files = fs.readdirSync(cache);
+    const original = await admin('GET', url + 'jpg');
+    expect(fs.readdirSync(cache)).toEqual(files);
+    expect((await admin('GET', url + 'exe')).statusCode).toBe(400);
+    const link = (await admin('POST', '/api/shares', { path: 'Photos', expiresInSeconds: null })).json();
+    const base = new URL(link.url).pathname;
+    expect((await content(base)).body).toContain('format=tiff');
+    expect((await content(`${base}scene.svg?download=1&format=jpg`)).rawPayload).toEqual(original.rawPayload);
+    fs.writeFileSync(path.join(dataDir, 'files', 'Photos', 'scene.svg'), scene.toString().replace('#b42815', '#1534b4'));
+    expect((await admin('GET', url + 'jpg')).rawPayload.equals(original.rawPayload)).toBe(false);
+  });
+
+  it('keeps alpha in PNG, flattens it to white for JPG and carries print density into TIFF', async () => {
+    await enroll();
+    const data = await sharp({ create: { width: 20, height: 10, channels: 4, background: '#0000' } }).withMetadata({ density: 300 }).webp().toBuffer();
+    await uploadAdmin('', 'clear.webp', data);
+    const download = async (format: string) => sharp((await admin('GET', `/api/download?path=clear.webp&format=${format}`)).rawPayload);
+    expect((await (await download('png')).raw().toBuffer())[3]).toBe(0);
+    expect([...(await (await download('jpg')).raw().toBuffer()).subarray(0, 3)]).toEqual([255, 255, 255]);
+    expect((await (await download('tiff')).metadata()).density).toBe(300);
+  });
+
+  it('uses an actual cutout mask, saves only on request and restores the old file format, history and share', async () => {
+    await enroll();
+    const bytes = await sharp(scene).jpeg().toBuffer();
+    await uploadAdmin('', edit.path, bytes);
+    const link = new URL((await admin('POST', '/api/shares', { path: edit.path, expiresInSeconds: null })).json().url).pathname;
+    const draft = await admin('POST', '/api/photos', { ...edit, action: 'transparent', model: 'u2netp' });
+    expect(draft.statusCode, draft.body).toBe(200);
+    const url = `/api/photos/${draft.json().id}`;
+    const preview = await admin('GET', url);
+    const raw = await sharp(preview.rawPayload).raw().toBuffer();
+    expect(raw[3]).toBe(0);
+    expect(raw[(150 * 240 + 120) * 4 + 3]).toBeGreaterThan(240);
+    expect((await content(link)).rawPayload).toEqual(bytes);
+    const clash = path.join(dataDir, 'files', 'scene.png');
+    fs.writeFileSync(clash, 'unrelated file');
+    expect((await admin('POST', `${url}/save`)).statusCode).toBe(409);
+    expect(fs.readFileSync(clash, 'utf8')).toBe('unrelated file');
+    fs.unlinkSync(clash);
+    const saved = (await admin('POST', `${url}/save`)).json();
+    expect(saved.path).toBe('scene.png');
+    expect((await content(link)).rawPayload).toEqual(preview.rawPayload);
+    expect(fs.readdirSync(path.join(dataDir, 'files'))).toEqual(['scene.png']);
+    const history = (await admin('GET', '/api/versions?path=scene.png')).json();
+    expect(saved.previous).toBe(history.versions[0].id);
+    expect(history.current.photoNote).toContain('AI');
+    expect(history.versions[0].photoExt).toBe('jpg');
+    const archived = await admin('GET', `/api/image?path=scene.png&version=${history.versions[0].id}`);
+    expect(archived.headers['content-type']).toBe('image/jpeg');
+    expect(archived.rawPayload).toEqual(bytes);
+    expect((await admin('GET', '/api/image?path=scene.png')).rawPayload).toEqual(preview.rawPayload);
+    expect((await admin('GET', '/api/image?path=scene.png&version=missing')).statusCode).toBe(404);
+    const restore = await admin('POST', '/api/versions/restore', { path: 'scene.png', id: history.versions[0].id });
+    expect(restore.json().path).toBe('scene.jpg');
+    expect((await content(link)).rawPayload).toEqual(bytes);
+    const previous = (await admin('GET', '/api/versions?path=scene.jpg')).json().versions[0];
+    expect(previous.photoNote).toContain('AI');
+    expect((await admin('GET', `/api/image?path=scene.jpg&version=${previous.id}`)).rawPayload).toEqual(preview.rawPayload);
+  });
+
+  it('uses small queue thumbnails and can cut out a corrected photo without modifying its original', async () => {
+    await enroll();
+    const source = await sharp(scene).jpeg().toBuffer();
+    await uploadAdmin('', edit.path, source);
+    const thumb = await admin('GET', '/api/image?path=scene.jpg&thumb=1');
+    expect(thumb.headers['content-type']).toBe('image/webp');
+    expect(await sharp(thumb.rawPayload).metadata()).toMatchObject({ width: 102, height: 128 });
+    const preview = await admin('POST', '/api/photos', { ...edit, extras: ['wow'], cutout: true });
+    expect(preview.statusCode, preview.body).toBe(200);
+    expect(preview.json().name).toBe('scene.png');
+    const result = await admin('GET', `/api/photos/${preview.json().id}`);
+    const pixels = await sharp(result.rawPayload).raw().toBuffer();
+    const original = await sharp(source).ensureAlpha().raw().toBuffer();
+    const center = (150 * 240 + 120) * 4;
+    expect(pixels[3]).toBe(0);
+    expect(pixels[center + 3]).toBeGreaterThan(240);
+    expect(pixels.subarray(center, center + 3)).not.toEqual(original.subarray(center, center + 3));
+    expect((await admin('GET', '/api/image?path=scene.jpg')).rawPayload).toEqual(source);
+  });
+
+  it('rejects invalid photo instructions and contradictory background options before any model call', async () => {
+    await enroll();
+    for (const invalid of [{ instructions: 123 }, { instructions: 'x'.repeat(1201) }, { cutout: 'true' }, { describe: 'true' },
+      { upscale: 8 }, { upscale: '2' }, { upscale: 2, extras: ['print'] }, { upscale: 4, action: 'transparent' },
+      { action: 'transparent', cutout: true }, { action: 'transparent', extras: ['noise'] }, { extras: ['invalid'] }]) {
+      expect((await admin('POST', '/api/photos', { ...edit, service: 'openai', ...invalid })).statusCode).toBe(400);
+    }
+  });
+
+  it('restricts archived drawings to their file and keeps the locked-down SVG preview policy', async () => {
+    await enroll();
+    await uploadAdmin('', 'scene.svg', scene);
+    await uploadAdmin('', 'other.svg', scene);
+    const { rev } = (await admin('GET', '/api/text?path=scene.svg')).json();
+    await admin('PUT', '/api/text', { path: 'scene.svg', text: '<svg/>', rev });
+    const { id } = (await admin('GET', '/api/versions?path=scene.svg')).json().versions[0];
+    const earlier = await admin('GET', `/api/image?path=scene.svg&version=${id}`);
+    expect(earlier.rawPayload).toEqual(scene);
+    expect(earlier.headers['content-security-policy']).toContain('sandbox');
+    expect((await admin('GET', `/api/image?path=other.svg&version=${id}`)).statusCode).toBe(404);
+    expect((await admin('GET', `/api/image?path=scene.svg&version=${id}`, undefined, { cookie: '' })).statusCode).toBe(401);
+  });
+
+  it('lists general Copilot models only when they can analyze photo previews', async () => {
+    await app.close();
+    await start({ photoKeys: { copilot: 'test-only' } });
+    await enroll();
+    const capabilities = { supports: { vision: true } };
+    vi.doMock('@microsoft/copilot-sdk', () => ({
+      RuntimeConnection: { forSpawnedStdio: vi.fn() },
+      CopilotClient: class {
+        start = vi.fn();
+        stop = vi.fn();
+        listModels = async () => [
+          { id: 'general', name: 'General', capabilities },
+          { id: 'text', name: 'Text', capabilities: { supports: { vision: false } } },
+          { id: 'unknown', name: 'Unknown', capabilities: {} },
+          { id: 'disabled', name: 'Disabled', capabilities, policy: { state: 'disabled' } },
+          { id: 'png', name: 'PNG only', capabilities: { ...capabilities, limits: { vision: { supported_media_types: ['image/png'] } } } },
+        ];
+      },
+    }));
+    try {
+      const result = await admin('GET', '/api/photos/models?service=copilot&action=fix');
+      expect(result.json()).toEqual({ models: [{ id: 'general', name: 'General' }] });
+    } finally {
+      vi.doUnmock('@microsoft/copilot-sdk');
+    }
+  });
+
+  it('uses the authorized Copilot image editor directly for restoration, never a vision chat or local fallback', async () => {
+    await app.close();
+    await start({ photoKeys: { copilot: 'test-only' } });
+    await enroll();
+    await uploadAdmin('', edit.path, await sharp(scene).jpeg().toBuffer());
+    const png = await sharp(scene).resize(640, 800).png().toBuffer();
+    const editor = { id: 'image-editor', name: 'Image Editor' };
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ resultType: 'success', contents: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] })
+      .mockResolvedValueOnce({ resultType: 'success', textResultForLlm: 'No picture' });
+    vi.doMock('@microsoft/copilot-sdk', () => ({
+      RuntimeConnection: { forSpawnedStdio: vi.fn() },
+      CopilotClient: class {
+        start = vi.fn();
+        stop = vi.fn();
+        rpc = { models: { list: async () => ({
+          models: [{ id: 'chat', capabilities: { supports: { vision: true } } }],
+          imageModels: [{ ...editor, isDefault: true, supportedOperations: ['edit'], availability: 'available' }],
+        }) } };
+        createSession = async () => ({ rpc: { tools: { initializeAndValidate: vi.fn(), execute } } });
+      },
+    }));
+    try {
+      const list = await admin('GET', '/api/photos/models?service=copilot&action=restore');
+      expect(list.json().models).toEqual([editor]);
+      const body = { ...edit, service: 'copilot', action: 'restore', model: editor.id };
+      const draft = await admin('POST', '/api/photos', body);
+      expect(draft.json()).toMatchObject({ width: 640, height: 800, original: { width: 240, height: 300 } });
+      const call = execute.mock.calls[0]![0];
+      expect(call.name).toBe('image_generation');
+      expect(call.arguments.prompt).toContain('Intelligently upscale');
+      expect(call.arguments.input_images).toHaveLength(1);
+      expect(fs.existsSync(call.arguments.input_images[0].path)).toBe(false);
+      expect((await admin('POST', '/api/photos', body)).statusCode).toBe(422);
+      expect(execute).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.doUnmock('@microsoft/copilot-sdk');
+    }
+  });
+
+  it('applies Claude guidance locally, rejecting invalid adjustments without saving', async () => {
+    await app.close();
+    await start({ photoKeys: { claude: 'test-only' } });
+    await enroll();
+    const source = await sharp(scene).jpeg().toBuffer();
+    await uploadAdmin('', edit.path, source);
+    const body = { ...edit, service: 'claude', model: 'claude-vision' };
+    const plan = { brightness: 1.2, saturation: 1.1, contrast: 1, warmth: 0.05, sharpen: 1, shadows: 0.1 };
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: body.model }] }))
+      .mockResolvedValueOnce(Response.json({ content: [{ type: 'text', text: JSON.stringify(plan) }] }))
+      .mockResolvedValueOnce(Response.json({ content: [{ type: 'text', text: JSON.stringify({ ...plan, brightness: 20 }) }] }));
+    try {
+      const draft = await admin('POST', '/api/photos', body);
+      expect(draft.statusCode, draft.body).toBe(200);
+      const result = (await admin('GET', `/api/photos/${draft.json().id}`)).rawPayload;
+      expect(await sharp(result).metadata()).toMatchObject({ width: 240, height: 300, format: 'jpeg' });
+      expect(result.equals(source)).toBe(false);
+      expect((await admin('POST', '/api/photos', body)).statusCode).toBe(422);
+      expect((await admin('GET', '/api/download?path=scene.jpg')).rawPayload).toEqual(source);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
+  it('refuses an unlisted model and a stale save, and produces a full 16x20 print preview', async () => {
+    await enroll();
+    await uploadAdmin('', edit.path, await sharp(scene).jpeg().toBuffer());
+    expect((await admin('POST', '/api/photos', { ...edit, model: 'unknown' })).statusCode).toBe(400);
+    const draft = await admin('POST', '/api/photos', { ...edit, extras: ['family', 'print'] });
+    expect(draft.statusCode, draft.body).toBe(200);
+    const url = `/api/photos/${draft.json().id}`;
+    expect(await sharp((await admin('GET', url)).rawPayload).metadata()).toMatchObject({ width: 4800, height: 6000, density: 300 });
+    fs.writeFileSync(path.join(dataDir, 'files', edit.path), 'a more recent upload');
+    expect((await admin('POST', `${url}/save`)).statusCode).toBe(409);
+    expect((await admin('DELETE', url)).statusCode).toBe(200);
+    expect((await admin('GET', url)).statusCode).toBe(404);
+  });
+
+  it('upscales a smaller editor result from the original dimensions and refuses oversized requests before editing', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    const model = 'gpt-image-1.5';
+    const body = { ...edit, service: 'openai', action: 'restore', model };
+    await uploadAdmin('', edit.path, await sharp(scene).resize(132, 235).jpeg().toBuffer());
+    await uploadAdmin('', 'large.jpg', await sharp(scene).resize(2100, 2000).jpeg().toBuffer());
+    const smaller = await sharp(scene).resize(94, 167).png().toBuffer();
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: model }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: smaller.toString('base64') }] }));
+    try {
+      expect((await admin('POST', '/api/photos', { ...body, path: 'large.jpg', upscale: 4 })).statusCode).toBe(413);
+      const draft = await admin('POST', '/api/photos', body);
+      expect(draft.json()).toMatchObject({ original: { width: 132, height: 235 }, width: 264, height: 470 });
+      const result = await admin('GET', `/api/photos/${draft.json().id}`);
+      expect(await sharp(result.rawPayload).metadata()).toMatchObject({ width: 264, height: 470 });
+      expect(transport).toHaveBeenCalledTimes(2);
+    } finally {
+      transport.mockRestore();
+    }
+  }, 15000);
+
+  it('uses local 4× upscaling across tile boundaries and preserves transparency after saving', async () => {
+    await enroll();
+    const subject = await sharp(scene).resize(173, 201).png().toBuffer();
+    await uploadAdmin('', 'subject.png', subject);
+    const draft = await admin('POST', '/api/photos', { ...edit, path: 'subject.png', upscale: 4, cutout: true });
+    expect(draft.statusCode, draft.body).toBe(200);
+    expect(draft.json()).toMatchObject({ width: 692, height: 804 });
+    expect((await admin('POST', `/api/photos/${draft.json().id}/save`)).statusCode).toBe(200);
+    const saved = (await admin('GET', '/api/image?path=subject.png')).rawPayload;
+    const { data, info } = await sharp(saved).raw().toBuffer({ resolveWithObject: true });
+    expect(info).toMatchObject({ width: 692, height: 804, channels: 4 });
+    expect(data[3]).toBe(0);
+    expect(data[(402 * 692 + 346) * 4 + 3]).toBeGreaterThan(240);
+  }, 15000);
+
+  it('requests a maximum-quality Sunburst edit at the photo aspect ratio without any optional enhancements', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    const source = await sharp(scene).resize(640, 360).jpeg().toBuffer();
+    await uploadAdmin('', edit.path, source);
+    const model = 'gpt-image-2.6-sunburst';
+    const output = await sharp(scene).resize(3840, 2160).png().toBuffer();
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'gpt-image-2.6-flare' }, { id: model }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: output.toString('base64') }] }));
+    try {
+      expect((await admin('POST', '/api/photos', { ...edit, action: 'restore' })).statusCode).toBe(422);
+      const draft = await admin('POST', '/api/photos', { ...edit, action: 'restore', service: 'openai', model, extras: [] });
+      expect(draft.json()).toMatchObject({ width: 3840, height: 2160, original: { width: 640, height: 360 } });
+      const form = transport.mock.calls[1]![1]!.body as FormData;
+      expect(form.get('model')).toBe(model);
+      expect(form.get('quality')).toBe('max');
+      expect(form.get('size')).toBe('3840x2160');
+      expect(form.get('prompt')).toContain('Professionally restore');
+      expect(form.get('prompt')).toContain('Intelligently upscale');
+      expect(form.get('prompt')).toContain('Perform a final quality-control review');
+      expect(form.get('prompt')).not.toContain('premium travel');
+      expect((await admin('GET', '/api/download?path=scene.jpg')).rawPayload).toEqual(source);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
+  it('limits OpenAI to eligible models and sends each photo only its own enhancements and instructions', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    await uploadAdmin('', edit.path, await sharp(scene).jpeg().toBuffer());
+    const png = await sharp(scene).png().toBuffer();
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'text-only' }, { id: 'gpt-image-1.5' }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: png.toString('base64') }] }));
+    try {
+      const list = await admin('GET', '/api/photos/models?service=openai&action=restore');
+      expect(list.json().models.map((m: { id: string }) => m.id)).toEqual(['gpt-image-1.5']);
+      const extras = ['family', 'night', 'damage', 'noise', 'glare', 'lettering', 'cleanup', 'backlight', 'straighten'];
+      const draft = await admin('POST', '/api/photos', { ...edit, action: 'restore', service: 'openai', model: 'gpt-image-1.5', extras, instructions: 'Keep the porch lights warm.' });
+      expect(draft.statusCode, draft.body).toBe(200);
+      const form = transport.mock.calls[1]![1]!.body as FormData;
+      expect(form.getAll('image')).toHaveLength(1);
+      expect(form.get('prompt')).toContain('absolute facial identity');
+      expect(form.get('prompt')).toContain('nighttime atmosphere');
+      expect(form.get('prompt')).toContain('Preserve all existing lettering');
+      expect(form.get('prompt')).toContain('Keep the porch lights warm.');
+      expect(form.get('prompt')).not.toContain('premium travel');
+      transport.mockResolvedValueOnce(Response.json({ data: [{ b64_json: png.toString('base64') }] }));
+      await uploadAdmin('', 'second.jpg', await sharp(scene).jpeg().toBuffer());
+      const second = await admin('POST', '/api/photos', { path: 'second.jpg', action: 'restore', service: 'openai', model: 'gpt-image-1.5', instructions: 'Keep blue tones.' });
+      expect(second.statusCode).toBe(200);
+      const secondForm = transport.mock.calls[2]![1]!.body as FormData;
+      expect(secondForm.get('prompt')).toContain('Keep blue tones.');
+      expect(secondForm.get('prompt')).not.toContain('porch lights');
+      expect(secondForm.get('prompt')).not.toContain('Preserve all existing lettering');
+    } finally {
+      transport.mockRestore();
+    }
   });
 });
 
@@ -766,7 +1229,10 @@ describe('looking inside and getting things out', () => {
     await uploadAdmin('Docs', 'pic.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
     await uploadAdmin('Docs', 'pic.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
-    const text = (await admin('GET', '/api/peek?path=Docs/a.txt')).json();
+    const peek = await admin('GET', '/api/peek?path=Docs/a.txt');
+    expect(peek.headers['referrer-policy']).toBe('no-referrer');
+    expect(peek.headers['content-security-policy']).toContain("img-src 'self' data: https://tile.openstreetmap.org;");
+    const text = peek.json();
     expect(text.kind).toBe('text');
     expect(text.text).toBe('hello there world');
     const folder = (await admin('GET', '/api/peek?path=Docs')).json();
@@ -776,6 +1242,7 @@ describe('looking inside and getting things out', () => {
     const png = await admin('GET', '/api/image?path=Docs/pic.png');
     expect(png.statusCode).toBe(200);
     expect(String(png.headers['content-security-policy'])).toContain('sandbox');
+    expect(String(png.headers['content-security-policy'])).not.toContain('tile.openstreetmap.org');
     const svg = await admin('GET', '/api/image?path=Docs/pic.svg');
     expect(svg.statusCode).toBe(200);
     expect(String(svg.headers['content-type'])).toContain('image/svg+xml');
@@ -1157,6 +1624,118 @@ describe('more than one person', () => {
     const { options, cid } = asked.json();
     return admin('POST', '/api/passkeys/login/verify', { cid, response: key.login(options) }, { cookie: '' });
   }
+
+  it('persists just the selected profile options per login and allows deleting them', async () => {
+    await enroll();
+    const member = cookieOf((await redeem((await invite('Sam')).token)).done);
+    const url = '/api/photos/profiles';
+    const profile = { name: 'Lake trips', background: 'after', extras: ['family', 'vacation'], upscale: 4 };
+    const result = (await admin('POST', url, { ...profile, service: 'openai', instructions: 'private' })).json();
+    expect(result.profiles).toEqual([{ ...profile, id: result.id }]);
+    expect((await admin('POST', url, profile)).statusCode).toBe(409);
+    expect((await admin('POST', url, { ...profile, name: 'Other', extras: ['unknown'] })).statusCode).toBe(400);
+    expect((await as(member, 'GET', url)).json().profiles).toEqual([]);
+    expect((await as(member, 'DELETE', `${url}/${result.id}`)).statusCode).toBe(404);
+    await app.close();
+    await start();
+    expect((await admin('GET', url)).json().profiles).toEqual(result.profiles);
+    expect((await admin('DELETE', `${url}/${result.id}`)).json().profiles).toEqual([]);
+  });
+
+  it('recovers the two missed faces in a tall group photo without duplicating the two clear faces', async () => {
+    await enroll();
+    const sample = path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample4.jpg');
+    const square = await sharp(sample).resize(720, 720, { fit: 'contain', background: '#aaa' }).png().toBuffer();
+    const portrait = await sharp(square).extend({ bottom: 560, background: '#aaa' }).png().toBuffer();
+    await uploadAdmin('', 'group.png', portrait);
+    const url = '/api/photos/people';
+    expect((await admin('POST', url, { action: 'scan', path: 'group.png' })).statusCode).toBe(200);
+    await vi.waitFor(async () => {
+      const result = (await admin('GET', `${url}?path=group.png`)).json();
+      expect(result.scanning).toBe(false);
+      expect(result.faces).toHaveLength(4);
+    }, { timeout: 12000, interval: 200 });
+  }, 15000);
+
+  it('scans existing and new photos locally, suggests but never assigns, and isolates people by login', async () => {
+    await enroll();
+    const member = cookieOf((await redeem((await invite('Sam')).token)).done);
+    const url = '/api/photos/people';
+    const sample = fs.readFileSync(path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample1.jpg'));
+    await app.close();
+    fs.writeFileSync(path.join(dataDir, 'files', 'first.jpg'), sample);
+    await start();
+    const list = async (query = '') => (await admin('GET', url + query)).json();
+    const scan = async () => vi.waitFor(async () => {
+      const result = await list();
+      expect(result.scanning).toBe(false);
+      expect(result.failed).toBe(0);
+    }, { timeout: 12000, interval: 200 });
+    await scan();
+    const first = (await list()).faces[0];
+    expect(first.path).toBe('first.jpg');
+    expect(first).not.toHaveProperty('descriptor');
+    expect((await admin('GET', `${url}/${first.id}`)).headers['content-type']).toBe('image/webp');
+    expect((await admin('POST', url, { action: 'create', face: first.id, name: 'Evergreen' })).statusCode).toBe(200);
+    const person = (await list()).people[0];
+    expect((await as(member, 'GET', url)).json().people).toEqual([]);
+    expect((await as(member, 'GET', `${url}/${first.id}`)).statusCode).toBe(404);
+    expect((await as(member, 'POST', url, { action: 'ignore', face: first.id })).statusCode).toBe(404);
+    expect((await admin('GET', url, undefined, { cookie: '' })).statusCode).toBe(401);
+    await uploadAdmin('', 'second.jpg', sample);
+    await scan();
+    const suggested = (await list('?path=second.jpg')).faces.find((f: { suggested?: string }) => f.suggested === person.id);
+    expect(suggested.person).toBeNull();
+    const face = suggested.id;
+    await admin('POST', url, { action: 'ignore', face });
+    expect((await list('?filter=ignored')).faces[0].id).toBe(face);
+    const unknown = (await list()).faces;
+    expect((await admin('POST', url, { action: 'scan', path: '../first.jpg' })).statusCode).toBe(400);
+    expect((await admin('POST', url, { action: 'scan', path: 'second.jpg' })).statusCode).toBe(200);
+    await scan();
+    const refreshed = (await list()).faces;
+    expect(refreshed).toHaveLength(unknown.length);
+    for (const old of unknown) expect(refreshed.some((f: { id: string }) => f.id === old.id)).toBe(old.path === 'first.jpg');
+    expect((await admin('POST', url, { action: 'scan' })).statusCode).toBe(200);
+    await scan();
+    expect((await list('?filter=ignored')).faces[0].id).toBe(face);
+    expect((await list(`?filter=${person.id}`)).faces[0].id).toBe(first.id);
+    await admin('POST', url, { action: 'reset', face });
+    await admin('POST', url, { action: 'assign', face, person: person.id });
+    expect((await list()).people[0].photos).toBe(2);
+    await admin('POST', url, { action: 'rename', person: person.id, name: 'Thistle' });
+    expect((await admin('GET', '/api/search?q=Thistle')).json().hits).toHaveLength(2);
+    const draft = (await admin('POST', '/api/photos', { path: 'first.jpg', service: 'local', action: 'fix', model: 'auto' })).json();
+    expect((await admin('POST', `/api/photos/${draft.id}/save`)).statusCode).toBe(200);
+    await app.close();
+    await start();
+    await scan();
+    expect((await list()).people[0]).toMatchObject({ name: 'Thistle', photos: 2 });
+    await admin('POST', url, { action: 'forget', person: person.id });
+    expect((await list()).people).toEqual([]);
+    expect((await admin('GET', '/api/search?q=Thistle')).json().hits).toHaveLength(0);
+  }, 35000);
+
+  it('lets members edit their own pictures but keeps preview and save rights private', async () => {
+    await enroll();
+    const member = cookieOf((await redeem((await invite('Sam')).token)).done);
+    const original = cookie;
+    cookie = member;
+    await uploadAdmin('', 'photo.png', await sharp({ create: { width: 8, height: 8, channels: 3, background: '#234' } }).png().toBuffer());
+    cookie = original;
+    const draft = await as(member, 'POST', '/api/photos', { path: 'photo.png', service: 'local', action: 'fix', model: 'auto' });
+    expect(draft.statusCode, draft.body).toBe(200);
+    const url = `/api/photos/${draft.json().id}`;
+    expect((await admin('GET', url)).statusCode).toBe(404);
+    expect((await admin('POST', `${url}/save`)).statusCode).toBe(404);
+    expect((await as(member, 'POST', `${url}/save`)).json().path).toBe('photo.png');
+    const { versions } = (await as(member, 'GET', '/api/versions?path=photo.png')).json();
+    expect(versions).toHaveLength(1);
+    const archived = `/api/image?path=photo.png&version=${versions[0].id}`;
+    expect((await as(member, 'GET', archived)).statusCode).toBe(200);
+    await uploadAdmin('', 'photo.png', await sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).png().toBuffer());
+    expect((await admin('GET', archived)).statusCode).toBe(404);
+  });
 
   it('gives each person a private space and keeps owner-only tools to the owner', async () => {
     await enroll();

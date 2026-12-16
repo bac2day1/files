@@ -9,7 +9,8 @@ import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
 import { PassModal, ShareModal } from './Modals';
 import { QuickLook, forgetPeeks } from './Peek';
-import { typeOf } from './fileTypes';
+import { isRasterName, pictureTitle, typeOf } from './fileTypes';
+import { PhotoTools, PictureDownload } from './PhotoTools';
 
 const TYPES = [
   { id: 'all', label: 'Everything' },
@@ -45,6 +46,7 @@ function Strength({ hit, compact }: { hit: SearchHit; compact?: boolean }) {
 }
 
 type Dialog =
+  | { kind: 'photos' | 'download'; path: string }
   | { kind: 'share'; path: string; isDir: boolean }
   | { kind: 'pass'; path: string }
   | { kind: 'rename'; path: string; isDir: boolean }
@@ -157,6 +159,7 @@ export function SearchView({
     setTreeVersion((n) => n + 1);
   });
 
+  const download = (file: string) => isRasterName(file) ? setDialog({ kind: 'download', path: file }) : downloadFile(file);
   const fail = (err: unknown) => {
     if (err instanceof ApiError && err.status === 401) return onExpired();
     push((err as Error).message, { tone: 'error' });
@@ -253,8 +256,8 @@ export function SearchView({
               <FileTile name={h.name} isDir={isDir} size={44} />
               <div className="hit-main">
                 <span className="hit-title">
-                  <button className="hit-name" onClick={() => openHit(h)}>
-                    {h.name}
+                  <button className="hit-name" title={h.name} onClick={() => openHit(h)}>
+                    {isDir ? h.name : pictureTitle(h.name)}
                   </button>
                   {h.favorite && (
                     <span className="fav-dot" title="Favorite">
@@ -276,7 +279,7 @@ export function SearchView({
               <Strength hit={h} />
               <span className="row-actions">
                 {!isDir && (
-                  <button className="act" aria-label={`Download ${h.name}`} title="Download" onClick={() => downloadFile(h.path)}>
+                  <button className="act" aria-label={`Download ${h.name}`} title="Download" onClick={() => download(h.path)}>
                     <I.download />
                   </button>
                 )}
@@ -345,7 +348,10 @@ export function SearchView({
                 <button role="menuitem" onClick={run(() => setDialog({ kind: 'share', path: m.path, isDir }))}>
                   <I.link size={20} /> Share link
                 </button>
-                <button role="menuitem" onClick={run(() => (isDir ? downloadZip([m.path]) : downloadFile(m.path)))}>
+                {!isDir && isRasterName(m.name) && <button className="photo-action" role="menuitem" onClick={run(() => setDialog({ kind: 'photos', path: m.path }))}>
+                  <I.magic /> Enhance
+                </button>}
+                <button role="menuitem" onClick={run(() => (isDir ? downloadZip([m.path]) : download(m.path)))}>
                   <I.download size={20} /> {isDir ? 'Download as ZIP' : 'Download'}
                 </button>
                 <button role="menuitem" onClick={run(() => setDialog({ kind: 'rename', path: m.path, isDir }))}>
@@ -385,7 +391,8 @@ export function SearchView({
           onIndex={setLook}
           onClose={() => setLook(null)}
           onOpenTab={(it) => void openPublic(it.path).catch((e: Error) => onError(e.message))}
-          onDownload={(it) => downloadFile(it.path)}
+          onDownload={(it) => download(it.path)}
+          onPhoto={(it) => setDialog({ kind: 'photos', path: it.path })}
           onDelete={(it) => setDialog({ kind: 'delete', path: it.path, closeLook: true })}
           onRename={(it) => {
             setLook(null);
@@ -399,6 +406,8 @@ export function SearchView({
         />
       )}
 
+      {dialog?.kind === 'download' && <PictureDownload path={dialog.path} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'photos' && <PhotoTools paths={[dialog.path]} onClose={() => setDialog(null)} onChanged={() => { setLook(null); changed(); }} />}
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'rename' && (

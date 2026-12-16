@@ -44,6 +44,9 @@ h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em
 .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 .row .meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .row .dl { font-size: 13px; }
+.formats { display: inline-block; vertical-align: top; }
+.formats summary { cursor: pointer; color: var(--accent); }
+.formats a { display: block; padding: 6px 0; }
 .icon { font-size: 18px; text-align: center; }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
 .msg { max-width: 420px; margin: 18vh auto 0; text-align: center; padding: 0 20px; }

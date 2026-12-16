@@ -4,8 +4,9 @@ import type { FastifyInstance } from 'fastify';
 import QRCode from 'qrcode';
 import { isAnimatedFile } from './animated.js';
 import type { Config } from './config.js';
-import { convertedPicture, isConvertible } from './convert.js';
+import { convertedPicture, isConvertible, thumbnail } from './convert.js';
 import { isRaster, isSvg, isVideo, kindOf } from './kinds.js';
+import { withExtension, type Library } from './library.js';
 import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
 import type { SearchIndex } from './search.js';
 import { sendFile } from './sendFile.js';
@@ -30,7 +31,7 @@ async function readHead(abs: string, bytes: number, size: number) {
 }
 
 /** Read-only helpers for looking at things without downloading them: previews, pictures, video, ZIP and QR codes. */
-export function registerAdminExtras(api: FastifyInstance, deps: { config: Config; search: SearchIndex; favorites: () => string[] }) {
+export function registerAdminExtras(api: FastifyInstance, deps: { config: Config; library: Library; search: SearchIndex; favorites: () => string[] }) {
   const { config, search } = deps;
   const root = () => config.filesDir;
 
@@ -74,21 +75,31 @@ export function registerAdminExtras(api: FastifyInstance, deps: { config: Config
   // Pictures are served when they are plain raster formats, SVG, or something converted below.
   // SVG can hold script, so it only goes out with a locked-down policy (no scripts, no network) and is shown through an <img>.
   // HEIC and Paint.NET files are converted to an ordinary picture first (the original is still what gets downloaded).
-  api.get<{ Querystring: { path?: string; v?: string } }>('/api/image', async (req, reply) => {
+  api.get<{ Querystring: { path?: string; v?: string; version?: string; thumb?: string } }>('/api/image', async (req, reply) => {
     const target = await resolveSafe(root, req.query.path);
-    const name = target.segments.at(-1) ?? '';
+    if (!target.stat?.isFile()) throw new HttpError(404, 'Picture not found');
+    let name = target.segments.at(-1)!;
+    let { abs, stat } = target;
+    if (req.query.version !== undefined) {
+      const archived = await deps.library.versionPath(target.segments.join('/'), req.query.version);
+      abs = archived.abs;
+      stat = await fs.promises.stat(abs);
+      if (archived.record.photoExt) name = withExtension(name, archived.record.photoExt);
+    }
     // A version stamp (the file's modified time) makes the picture safe to keep for a day, so list thumbnails load once.
-    const headers = { 'Cache-Control': req.query.v ? 'private, max-age=86400' : 'private, max-age=60', 'Content-Security-Policy': SANDBOX };
-    if (target.stat?.isFile() && isConvertible(name)) {
-      const done = await convertedPicture(path.join(config.dataDir, 'previews'), target.abs, target.stat, name);
+    const cache = req.query.version !== undefined ? 'private, no-store' : req.query.v ? 'private, max-age=86400' : 'private, max-age=60';
+    const headers = { 'Cache-Control': cache, 'Content-Security-Policy': SANDBOX };
+    if (isSvg(name) && stat.size > SVG_PREVIEW_BYTES) throw new HttpError(413, 'This drawing is too big to preview');
+    if (req.query.thumb === '1' || isConvertible(name)) {
+      const convert = req.query.thumb === '1' ? thumbnail : convertedPicture;
+      const done = await convert(path.join(config.dataDir, 'previews'), abs, stat, name);
       return sendFile(req, reply, done.file, done.stat, { mime: done.mime, fileName: name, headers });
     }
-    if (target.stat?.isFile() && isSvg(name)) {
-      if (target.stat.size > SVG_PREVIEW_BYTES) throw new HttpError(413, 'This drawing is too big to preview');
-      return sendFile(req, reply, target.abs, target.stat, { mime: 'image/svg+xml', fileName: name, headers: { ...headers, 'Content-Security-Policy': SVG_CSP } });
+    if (isSvg(name)) {
+      return sendFile(req, reply, abs, stat, { mime: 'image/svg+xml', fileName: name, headers: { ...headers, 'Content-Security-Policy': SVG_CSP } });
     }
-    if (!target.stat?.isFile() || !isRaster(name)) throw new HttpError(404, 'Picture not found');
-    return sendFile(req, reply, target.abs, target.stat, { mime: mimeFor(name) ?? 'application/octet-stream', fileName: name, headers });
+    if (!isRaster(name)) throw new HttpError(404, 'Picture not found');
+    return sendFile(req, reply, abs, stat, { mime: mimeFor(name) ?? 'application/octet-stream', fileName: name, headers });
   });
 
   // A rendered look at an HTML page for the hover card. The page runs in a locked box: no network, no cookies, no access to this site.

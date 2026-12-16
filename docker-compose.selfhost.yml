@@ -18,6 +18,9 @@ services:
     environment:
       ADMIN_ORIGIN: ${ADMIN_ORIGIN:-http://admin.localhost:8080}
       CONTENT_ORIGIN: ${CONTENT_ORIGIN:-http://content.localhost:8080}
+      PHOTO_COPILOT_TOKEN: ${PHOTO_COPILOT_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       # Your files, the login secret and the link list live here. Back this volume up.
       - files-data:/data

@@ -15,6 +15,9 @@ services:
     environment:
       ADMIN_ORIGIN: https://files.teacherandgeek.com
       CONTENT_ORIGIN: https://drive.teacherandgeek.com
+      PHOTO_COPILOT_TOKEN: ${PHOTO_COPILOT_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # Optional tuning (these are the defaults):
       # MAX_PASS_FILE_GB: 2
       # MAX_FOLDER_GB: 20

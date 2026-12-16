@@ -6,6 +6,8 @@ import type { Config } from './config.js';
 import { Store, type PasskeyRecord, type UserRecord } from './db.js';
 import { Library } from './library.js';
 import { LiveHub } from './live.js';
+import { PhotoMetadata } from './photoMetadata.js';
+import { FaceDetector, People } from './people.js';
 import { SearchIndex } from './search.js';
 import { StatsStore } from './stats.js';
 
@@ -20,6 +22,8 @@ export interface Tenant {
   library: Library;
   search: SearchIndex;
   live: LiveHub;
+  metadata: PhotoMetadata;
+  people: People;
   /** Visits to this person's share and file-request links. */
   stats: StatsStore;
 }
@@ -62,6 +66,8 @@ export function scoped<T extends object>(pick: (t: Tenant) => T): T {
 export const INVITE_DAYS = 7;
 
 export class Tenants {
+  readonly metadata = new PhotoMetadata();
+  readonly detector = new FaceDetector();
   readonly owner: Tenant;
   private members = new Map<string, Tenant>();
 
@@ -89,7 +95,8 @@ export class Tenants {
 
   private build(user: UserRecord, config: Config, store: Store): Tenant {
     for (const dir of [config.filesDir, config.trashDir, config.versionsDir, config.incomingDir]) fs.mkdirSync(dir, { recursive: true });
-    const search = new SearchIndex(config);
+    const search: SearchIndex = new SearchIndex(config, () => people.labels(), this.metadata);
+    const people: People = new People(config, this.detector, () => search.markDirty());
     return {
       id: user.id,
       user,
@@ -97,7 +104,9 @@ export class Tenants {
       store,
       library: new Library(config, store),
       search,
-      live: new LiveHub(config.filesDir, () => search.markDirty()),
+      metadata: this.metadata,
+      people,
+      live: new LiveHub(config.filesDir, () => { search.markDirty(); people.schedule(); }),
       stats: new StatsStore(path.dirname(config.dbPath)),
     };
   }
@@ -145,6 +154,7 @@ export class Tenants {
     if (!tenant) return;
     this.members.delete(id);
     tenant.live.close();
+    await tenant.people.close();
     await tenant.stats.close();
     this.owner.store.data.users = this.owner.store.data.users.filter((u) => u.id !== id);
     await this.owner.store.save();

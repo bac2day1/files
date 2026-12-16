@@ -1,0 +1,179 @@
+import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import sharp, { type Sharp } from 'sharp';
+import type { Config } from './config.js';
+import { HttpError } from './paths.js';
+import { generate, guidance, type Settings } from './photoProviders.js';
+
+type Plan = Awaited<ReturnType<typeof guidance>> | undefined;
+
+async function loadCutout() {
+  const ort = await import('onnxruntime-web');
+  ort.env.wasm.numThreads = 1;
+  const weights = await fs.readFile(fileURLToPath(import.meta.resolve('@rmbg/model-u2netp/u2netp.onnx')));
+  const session = await ort.InferenceSession.create(weights);
+  return { session, Tensor: ort.Tensor };
+}
+
+let cutout: Awaited<ReturnType<typeof loadCutout>> | undefined;
+
+async function removeBackground(image: Sharp, plan: Plan) {
+  const { session, Tensor } = cutout ??= await loadCutout();
+  const side = 320;
+  const area = side * side;
+  const rgb = await image.clone().resize(side, side, { fit: 'fill' }).removeAlpha().toColourspace('srgb').raw().toBuffer();
+  const tensor = new Float32Array(area * 3);
+  // U²-Net expects planar RGB, normalized per channel using ImageNet statistics.
+  const mean = [0.485, 0.456, 0.406];
+  const std = [0.229, 0.224, 0.225];
+  for (let c = 0; c < 3; c++) {
+    for (let i = 0; i < area; i++) tensor[c * area + i] = (rgb[3 * i + c]! / 255 - mean[c]!) / std[c]!;
+  }
+  const output = session.outputNames[0]!;
+  const result = await session.run({ [session.inputNames[0]!]: new Tensor('float32', tensor, [1, 3, side, side]) }, [output]);
+  const scores = result[output]!.data;
+  if (!(scores instanceof Float32Array)) throw new HttpError(422, 'Could not identify the subject.');
+  const threshold = plan?.('threshold', 0.2, 0.8) ?? 0.5;
+  const softness = plan?.('softness', 0.05, 0.35) ?? 0.32;
+  const mask = Buffer.alloc(area);
+  for (let i = 0; i < area; i++) {
+    const t = Math.max(0, Math.min(1, (scores[i]! - threshold) / (2 * softness) + 0.5));
+    mask[i] = Math.round(255 * t * t * (3 - 2 * t));
+  }
+  if (!mask.some((v) => v > 128) || !mask.some((v) => v < 16)) throw new HttpError(422, 'No clear subject or background found. Try another model.');
+  const { data, info } = await image.ensureAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const alpha = await sharp(mask, { raw: { width: side, height: side, channels: 1 } })
+    .resize(info.width, info.height, { fit: 'fill' }).greyscale().raw().toBuffer();
+  for (let i = 0; i < alpha.length; i++) data[i * 4 + 3] = Math.round(data[i * 4 + 3]! * alpha[i]! / 255);
+  return sharp(data, { raw: info });
+}
+
+async function correct(image: Sharp, plan: Plan, { extras }: Settings) {
+  const { data, info } = await image.toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const night = extras.includes('night');
+  const portrait = extras.includes('headshot');
+  const family = extras.includes('family');
+  const wow = extras.includes('wow');
+  const vacation = extras.includes('vacation');
+  let light = 0, count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue;
+    light += 0.213 * data[i]! + 0.715 * data[i + 1]! + 0.072 * data[i + 2]!;
+    count++;
+  }
+  if (!count) throw new HttpError(422, 'No visible pixels to correct.');
+  const brightness = plan?.('brightness', 0.7, 1.5) ?? Math.max(0.92, Math.min(1.2, 1 + ((night ? 82 : 128) - light / count) / 430));
+  const saturation = plan?.('saturation', 0.7, 1.4) ?? (family ? 1.02 : vacation ? 1.13 : wow ? 1.09 : 1.045);
+  const contrast = plan?.('contrast', 0.85, 1.25) ?? (wow ? 1.12 : portrait ? 1.02 : 1.05);
+  const warmth = plan?.('warmth', -0.1, 0.1) ?? (portrait ? 0.025 : vacation ? 0.01 : 0);
+  const shadows = plan?.('shadows', -0.15, 0.35) ?? (night ? 0.24 : portrait ? 0.12 : 0.06);
+  const sharpen = plan?.('sharpen', 0, 2) ?? (extras.includes('blurry') ? 1.45 : family ? 0.5 : 0.8);
+  // Anchor black and white. Lift shadows without washing out highlights or changing alpha.
+  const curve = Float32Array.from({ length: 256 }, (_, i) => {
+    const x = i / 255;
+    return 255 * (x ** (1 / brightness) - x + x * (1 - x) * ((contrast - 1) * (2 * x - 1) * 2 + shadows * (1 - x) * 2));
+  });
+  const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const y = Math.round(0.213 * pixels[i]! + 0.715 * pixels[i + 1]! + 0.072 * pixels[i + 2]!);
+    const bias = curve[y]! + y * (1 - saturation);
+    pixels[i] = pixels[i]! * saturation + bias + y * warmth;
+    pixels[i + 1] = pixels[i + 1]! * saturation + bias;
+    pixels[i + 2] = pixels[i + 2]! * saturation + bias - y * warmth;
+  }
+  const adjusted = sharp(data, { raw: info });
+  if (sharpen >= 0.3) adjusted.sharpen({ sigma: sharpen, m1: 0.35, m2: family ? 0.6 : 1.2 });
+  return adjusted;
+}
+
+const maxPixels = 64_000_000;
+type Dimensions = { width: number; height: number };
+let upscaleQueue = Promise.resolve();
+
+async function superResolve(image: Sharp, width: number, height: number, scale: 2 | 4) {
+  const rgb = await image.clone().toColourspace('srgb').removeAlpha().raw().toBuffer();
+  const worker = new Worker(new URL(import.meta.url.endsWith('.ts') ? './upscaleWorker.ts' : './upscaleWorker.js', import.meta.url), {
+    execArgv: [], workerData: { rgb, width, height, scale },
+  });
+  try {
+    const pixels = await new Promise<ArrayBuffer>((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', () => reject(new Error('Local upscaler stopped without returning pixels')));
+    });
+    const raw = { width: width * scale, height: height * scale, channels: 3 as const };
+    return sharp(Buffer.from(pixels), { raw });
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean) {
+  const { width, height, hasAlpha } = await image.metadata();
+  const ratio = Math.max(target.width / width, target.height / height);
+  if (ratio <= 1 && keepLarger) return { image };
+  // Allow for the editor's rounded pixel grid without stretching a different composition.
+  if (Math.abs((width * target.height) / (height * target.width) - 1) > 0.01) {
+    target = { width: Math.round(width * ratio), height: Math.round(height * ratio) };
+    if (target.width * target.height > maxPixels) throw new HttpError(422, 'The editor changed the framing. This result exceeds 64 megapixels.');
+  }
+  const resize = { ...target, fit: 'fill' as const, kernel: 'lanczos3' as const };
+  if (ratio <= 1) return { image: image.resize(resize) };
+  const scale = ratio > 2.01 && width * height * 16 <= maxPixels ? 4 : 2;
+  if (width * height * scale ** 2 > maxPixels) throw new HttpError(422, 'The edited photo is too large for the local upscaler.');
+  // Bound memory across logins and keep inference off the web server's event loop.
+  const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
+  upscaleQueue = job.then(() => {}, () => {});
+  const enlarged = (await job).resize(resize);
+  if (hasAlpha) {
+    const alpha = await image.clone().extractChannel('alpha').resize(resize).raw().toBuffer();
+    enlarged.joinChannel(alpha, { raw: { ...target, channels: 1 } });
+  }
+  return { image: enlarged, localScale: scale };
+}
+
+export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string) {
+  const transparent = settings.action === 'transparent';
+  const print = settings.extras.includes('print');
+  const original = (await image.metadata()).autoOrient;
+  const scale = settings.upscale ?? (settings.action === 'restore' && !print ? 2 : 1);
+  const target = { width: original.width * scale, height: original.height * scale };
+  if (target.width * target.height > maxPixels) {
+    throw new HttpError(413, `This would exceed 64 megapixels. ${scale === 4 && original.width * original.height <= maxPixels / 4 ? 'Choose 2× instead.' : 'Turn off upscaling.'}`);
+  }
+  let edited: Sharp;
+  let localScale: number | undefined;
+  if (settings.action === 'restore' || settings.service === 'openai') {
+    const { data, info } = await image.png().toBuffer({ resolveWithObject: true });
+    const bytes = await generate(config, settings, data, info.width, info.height);
+    edited = sharp(bytes, { limitInputPixels: maxPixels });
+    if (transparent) {
+      const stats = await edited.stats();
+      if (stats.isOpaque || !stats.channels.at(-1)?.max) throw new HttpError(422, 'No usable transparency was returned. Try the local cutout.');
+    }
+  } else {
+    const plan = settings.service === 'local' ? undefined :
+      await guidance(config, settings, await image.clone().resize(1536, 1536, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer());
+    edited = transparent ? await removeBackground(image, plan) : await correct(image, plan, settings);
+  }
+  if (settings.cutout) edited = await removeBackground(edited, undefined);
+  if (print) {
+    const { width, height } = await edited.metadata();
+    const landscape = width > height;
+    edited.resize(landscape ? 6000 : 4800, landscape ? 4800 : 6000, { fit: 'inside', kernel: 'lanczos3' }).withMetadata({ density: 300 });
+  } else if (!transparent && (settings.action === 'restore' || scale > 1)) {
+    const result = await sizePhoto(edited, target, !settings.upscale || scale === 1);
+    edited = result.image;
+    localScale = result.localScale;
+  }
+  if (!transparent && !settings.cutout && (ext === 'jpg' || ext === 'jpeg')) edited.jpeg({ quality: 98, chromaSubsampling: '4:4:4' });
+  else if (ext === 'webp') edited.webp({ lossless: true });
+  else if (ext === 'avif') edited.avif({ quality: 95 });
+  else {
+    ext = 'png';
+    edited.png();
+  }
+  const { data, info } = await edited.toBuffer({ resolveWithObject: true });
+  return { data, ext, width: info.width, height: info.height, original, localScale };
+}

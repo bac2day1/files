@@ -1,0 +1,301 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import sharp from 'sharp';
+import { picture } from './convert.js';
+import type { EnhancementProfile } from './db.js';
+import { kindOf } from './kinds.js';
+import { revOf, withExtension } from './library.js';
+import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
+import { editPhoto } from './photoEdit.js';
+import { canTag } from './photoMetadata.js';
+import { describePhoto, enhancements, models, type Action, type Service, type Settings } from './photoProviders.js';
+import { sendFile } from './sendFile.js';
+import { currentTenant } from './tenants.js';
+import { baseOf } from './tree.js';
+
+type Draft = { owner: string; file: string; rel: string; rev: string; ext: string; note: string; saving: boolean; expires: number };
+
+function validExtras(extras: unknown): extras is string[] {
+  return Array.isArray(extras) && extras.length <= Object.keys(enhancements).length && new Set(extras).size === extras.length &&
+    extras.every((key) => typeof key === 'string' && Object.hasOwn(enhancements, key));
+}
+
+function checkUpscale(scale: unknown, extras: string[], only: boolean) {
+  if (scale === undefined) return;
+  if ((scale !== 1 && scale !== 2 && scale !== 4) || (scale !== 1 && (only || extras.includes('print')))) {
+    throw new HttpError(400, 'Choose 2× or 4× upscaling, or turn it off.');
+  }
+}
+
+function selection({ service, action }: Partial<Settings>) {
+  if (service !== 'local' && service !== 'openai' && service !== 'copilot' && service !== 'claude') throw new HttpError(400, 'Choose a photo service');
+  if (action !== 'restore' && action !== 'fix' && action !== 'transparent') throw new HttpError(400, 'Choose a photo tool');
+  return { service, action };
+}
+
+export function registerPhotoRoutes(api: FastifyInstance) {
+  const drafts = new Map<string, Draft>();
+  const busy = new Set<string>();
+  const lists = new Map<string, { until: number; items: Awaited<ReturnType<typeof models>> }>();
+  async function available(service: Service, action: Action) {
+    const key = `${service}:${action}`;
+    const cached = lists.get(key);
+    if (cached && cached.until > Date.now()) return cached.items;
+    const items = await models(currentTenant().config, service, action);
+    lists.set(key, { until: Date.now() + 300_000, items });
+    return items;
+  }
+
+  async function drop(id: string, draft: Draft) {
+    await fs.rm(draft.file, { force: true });
+    drafts.delete(id);
+  }
+  const timer = setInterval(() => {
+    for (const [id, draft] of drafts) {
+      if (!draft.saving && draft.expires < Date.now()) void drop(id, draft).catch((err) => api.log.error(err));
+    }
+  }, 60_000);
+  timer.unref();
+  api.addHook('onClose', async () => {
+    clearInterval(timer);
+    await Promise.all([...drafts].map(([id, draft]) => drop(id, draft)));
+  });
+  function get(id: string) {
+    const draft = drafts.get(id);
+    if (!draft || draft.owner !== currentTenant().id || draft.expires < Date.now()) throw new HttpError(404, 'This preview expired. Make a new preview.');
+    if (draft.saving) throw new HttpError(409, 'Already saving this photo');
+    return draft;
+  }
+
+  function matchingDraft(id: string, rel: string, rev: string) {
+    const draft = get(id);
+    if (draft.rel !== rel || draft.rev !== rev) throw new HttpError(409, 'The original has changed. Reopen the photo.');
+    return draft;
+  }
+
+  api.get('/api/photos/profiles', async (_req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { profiles: currentTenant().store.data.enhancementProfiles };
+  });
+  api.post<{ Body: Partial<EnhancementProfile> }>('/api/photos/profiles', async (req) => {
+    const { store } = currentTenant();
+    const profiles = store.data.enhancementProfiles;
+    const { name, extras, background, upscale } = req.body ?? {};
+    if (typeof name !== 'string' || !name.trim() || name.length > 60 || /[\x00-\x1f]/.test(name)) throw new HttpError(400, 'Use a profile name of 1 to 60 characters.');
+    if (!validExtras(extras) || !background || !['keep', 'after', 'only'].includes(background) || (background === 'only' && extras.length)) {
+      throw new HttpError(400, 'Invalid enhancement profile.');
+    }
+    if (profiles.some((p) => p.name.toLowerCase() === name.trim().toLowerCase())) throw new HttpError(409, 'That profile name is already in use.');
+    checkUpscale(upscale, extras, background === 'only');
+    const profile = { id: crypto.randomUUID(), name: name.trim(), extras, background, upscale };
+    profiles.push(profile);
+    await store.save();
+    return { profiles, id: profile.id };
+  });
+  api.delete<{ Params: { id: string } }>('/api/photos/profiles/:id', async (req) => {
+    const { store } = currentTenant();
+    const profiles = store.data.enhancementProfiles;
+    const index = profiles.findIndex((p) => p.id === req.params.id);
+    if (index < 0) throw new HttpError(404, 'Profile not found.');
+    profiles.splice(index, 1);
+    await store.save();
+    return { profiles };
+  });
+
+  async function tagTarget(name?: string) {
+    const target = await resolveSafe(currentTenant().config.filesDir, name);
+    const rel = target.segments.join('/');
+    if (!target.stat?.isFile()) throw new HttpError(404, 'Picture not found.');
+    if (!canTag(rel)) throw new HttpError(415, 'This format does not support embedded tags.');
+    return { rel, abs: target.abs, rev: revOf(target.stat), size: target.stat.size };
+  }
+  api.get<{ Querystring: { path?: string } }>('/api/photos/tags', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { abs, rev } = await tagTarget(req.query.path);
+    return { tags: await currentTenant().metadata.tags(abs), rev };
+  });
+  api.put<{ Body: { path?: string; tags?: string[]; rev?: string; draft?: string } }>('/api/photos/tags', async (req) => {
+    const { id, metadata, people, config, library } = currentTenant();
+    const { tags, draft: draftId } = req.body ?? {};
+    if (!Array.isArray(tags) || tags.length > 100 || tags.some((s) => typeof s !== 'string' || !s.trim() || s.length > 80 || /[\x00-\x1f]/.test(s))) {
+      throw new HttpError(400, 'Use up to 100 tags, each 1 to 80 characters.');
+    }
+    const clean = [...new Set(tags.map((s) => s.trim()))];
+    const { abs, rel, rev, size } = await tagTarget(req.body.path);
+    if (rev !== req.body.rev) throw new HttpError(409, 'The image changed. Reopen its details before editing tags.');
+    if (busy.has(id)) throw new HttpError(409, 'Finish the current photo first.');
+    const draft = draftId ? matchingDraft(draftId, rel, rev) : undefined;
+    const tmp = path.join(config.tmpDir, `${crypto.randomUUID()}.${extOf(rel)}`);
+    const staged = draft && path.join(config.tmpDir, `${crypto.randomUUID()}.${draft.ext}`);
+    busy.add(id);
+    if (draft) draft.saving = true;
+    try {
+      const space = await fs.statfs(config.tmpDir);
+      const draftSize = draft ? (await fs.stat(draft.file)).size : 0;
+      if (space.bavail * space.bsize < config.minFreeBytes + 2 * (size + draftSize)) throw new HttpError(413, 'Not enough free space to save tags.');
+      await fs.copyFile(abs, tmp, fs.constants.COPYFILE_EXCL);
+      await metadata.writeTags(tmp, clean);
+      if (draft && staged) {
+        await fs.copyFile(draft.file, staged, fs.constants.COPYFILE_EXCL);
+        await metadata.writeTags(staged, clean);
+      }
+      const saved = await library.savePhoto(rel, tmp, rev, extOf(rel), 'Updated image tags');
+      const next = saved.rev!;
+      people.followEnhancement(rel, rev, rel, next);
+      if (draft && staged) {
+        const old = draft.file;
+        draft.file = staged;
+        draft.rev = next;
+        await fs.rm(old, { force: true });
+      }
+      return { tags: clean, rev: next };
+    } finally {
+      busy.delete(id);
+      if (draft) draft.saving = false;
+      await fs.rm(tmp, { force: true });
+      if (staged && draft?.file !== staged) await fs.rm(staged, { force: true });
+    }
+  });
+
+  api.get<{ Querystring: Partial<Settings> }>('/api/photos/models', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { service, action } = selection(req.query);
+    return { models: await available(service, action) };
+  });
+
+  api.get<{ Querystring: { path?: string; version?: string; draft?: string } }>('/api/photos/metadata', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { config, metadata, library } = currentTenant();
+    const target = await resolveSafe(config.filesDir, req.query.path);
+    const rel = target.segments.join('/');
+    if (!target.stat?.isFile() || kindOf(rel) !== 'image') throw new HttpError(404, 'Picture not found');
+    let file = target.abs, name = rel;
+    if (req.query.version) {
+      const archived = await library.versionPath(rel, req.query.version);
+      file = archived.abs;
+      if (archived.record.photoExt) name = withExtension(rel, archived.record.photoExt);
+    } else if (req.query.draft) {
+      const draft = get(req.query.draft);
+      if (draft.rel !== rel) throw new HttpError(404, 'Preview not found');
+      file = name = draft.file;
+    }
+    try {
+      return await metadata.read(file, name);
+    } catch (err) {
+      req.log.error(err);
+      throw new HttpError(422, 'Unable to read image details.');
+    }
+  });
+
+  api.post<{ Body: Partial<Settings> & { path?: string; describe?: boolean } }>('/api/photos', async (req) => {
+    const { id: owner, config, metadata } = currentTenant();
+    const { service, action } = selection(req.body ?? {});
+    const { model, extras = [], instructions = '', cutout = false, describe = false, upscale } = req.body;
+    if (typeof describe !== 'boolean' || (describe && service === 'local')) throw new HttpError(400, 'Choose a cloud service for descriptions.');
+    if (!validExtras(extras) || typeof cutout !== 'boolean' ||
+      (action === 'transparent' && (extras.length || cutout))) throw new HttpError(400, 'Invalid photo options');
+    checkUpscale(upscale, extras, action === 'transparent');
+    if (typeof instructions !== 'string' || instructions.length > 1200) throw new HttpError(400, 'Use up to 1,200 characters for photo instructions.');
+    if (service === 'local' && instructions.trim()) throw new HttpError(400, 'Choose a model to use written instructions.');
+    const target = await resolveSafe(config.filesDir, req.body.path);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'Picture not found');
+    const rel = target.segments.join('/');
+    if (busy.has(owner)) throw new HttpError(409, 'Finish the current photo first.');
+    busy.add(owner);
+    try {
+      if (!model || !(await available(service, action)).some((m) => m.id === model)) throw new HttpError(400, 'Choose an available model');
+      const rev = revOf(target.stat);
+      let result;
+      try {
+        const source = await picture(target.abs, target.stat, rel);
+        result = await editPhoto(config, source, { service, action, model, extras, instructions: instructions.trim(), cutout, upscale }, extOf(rel));
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        req.log.error(error);
+        throw new HttpError(422, 'Unable to process this image. Check its size and format or try another model.');
+      }
+      const { data, ext, width, height } = result;
+      const space = await fs.statfs(config.tmpDir);
+      if (space.bavail * space.bsize < config.minFreeBytes + data.length * 3) throw new HttpError(413, 'Not enough free space for this edit');
+      const id = crypto.randomUUID();
+      const file = path.join(config.tmpDir, `${id}.${ext}`);
+      const ai = service !== 'local' || action === 'transparent' || cutout;
+      const tool = action === 'transparent' ? 'Make transparent' : action === 'restore' || service === 'openai' ? 'Image Enhancement' : 'Quick adjustments';
+      const note = `${ai || result.localScale ? 'AI · ' : ''}${tool}${cutout ? ' + transparent' : ''} · ${service} / ${model}${result.localScale ? ' · Local AI upscale' : ''} · ${width} × ${height}`;
+      await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
+      const warnings: string[] = [];
+      let caption;
+      if (describe) {
+        try {
+          const jpeg = await sharp(data).resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg().toBuffer();
+          caption = await describePhoto(config, jpeg);
+        } catch (err) {
+          req.log.error(err);
+          warnings.push(err instanceof HttpError ? err.message : 'No GPT Luna description was added.');
+        }
+      }
+      try {
+        const now = await resolveSafe(config.filesDir, rel);
+        if (!now.stat?.isFile() || revOf(now.stat) !== rev) throw new HttpError(409, 'Original changed during processing.');
+        await metadata.copy(now.abs, file, caption?.description);
+      } catch (err) {
+        req.log.error(err);
+        warnings.push('Some original details or the description may be missing. Check image details before saving.');
+      }
+      drafts.set(id, { owner, file, rel, rev, ext, note, saving: false, expires: Date.now() + 3600_000 });
+      return { id, width, height, original: result.original, localScale: result.localScale, warnings, captionModel: caption?.model, name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
+    } finally {
+      busy.delete(owner);
+    }
+  });
+
+  api.get<{ Params: { id: string }; Querystring: { download?: string } }>('/api/photos/:id', async (req, reply) => {
+    const { file, rel, ext } = get(req.params.id);
+    return sendFile(req, reply, file, await fs.stat(file), {
+      fileName: withExtension(baseOf(rel), ext), mime: mimeFor(file)!, download: req.query.download !== undefined,
+      headers: { 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'none'; sandbox" },
+    });
+  });
+
+  api.post<{ Params: { id: string } }>('/api/photos/:id/save', async (req) => {
+    const { library, stats, people } = currentTenant();
+    const draft = get(req.params.id);
+    if (busy.has(draft.owner)) throw new HttpError(409, 'Finish the current photo first.');
+    busy.add(draft.owner);
+    draft.saving = true;
+    try {
+      const saved = await library.savePhoto(draft.rel, draft.file, draft.rev, draft.ext, draft.note);
+      if (saved.rev) people.followEnhancement(draft.rel, draft.rev, saved.path, saved.rev);
+      if (saved.path !== draft.rel) stats.followMove(draft.rel, saved.path);
+      await drop(req.params.id, draft);
+      return { path: saved.path, previous: saved.previous };
+    } finally {
+      draft.saving = false;
+      busy.delete(draft.owner);
+    }
+  });
+
+  api.delete<{ Params: { id: string } }>('/api/photos/:id', async (req) => {
+    await drop(req.params.id, get(req.params.id));
+    return { ok: true };
+  });
+
+  return {
+    async quickName(rel: string, file: string, stat: import('node:fs').Stats, draftId?: string) {
+      const { id, metadata } = currentTenant();
+      if (busy.has(id)) throw new HttpError(409, 'Finish the current photo first.');
+      if (kindOf(rel) !== 'image') throw new HttpError(415, 'Choose a picture.');
+      const draft = draftId ? matchingDraft(draftId, rel, revOf(stat)) : undefined;
+      return metadata.quickName(file, stat.mtime, draft?.file);
+    },
+    renamed(from: string, to: string, rev: string) {
+      const { id, people } = currentTenant();
+      people.followEnhancement(from, rev, to, rev);
+      for (const draft of drafts.values()) {
+        if (draft.owner === id && draft.rel === from && draft.rev === rev) draft.rel = to;
+      }
+    },
+  };
+}

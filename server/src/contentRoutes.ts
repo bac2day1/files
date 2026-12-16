@@ -5,6 +5,7 @@ import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { FailureLimiter, clientIp } from './auth.js';
 import type { Config } from './config.js';
+import { downloadPicture } from './convert.js';
 import type { Pass, PassUpload, Share, Store } from './db.js';
 import type { Geo } from './geo.js';
 import { isArchive } from './kinds.js';
@@ -139,7 +140,7 @@ export function registerContentRoutes(
 
     if (shareRoot.stat.isFile()) {
       if (rest === '') return reply.redirect(`${urlPath.replace(/\/?$/, '/')}${encodeURIComponent(shareName)}${suffix}`, 302);
-      if (rest !== shareName) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
+      if (rest !== shareName && !share.photoAliases?.includes(rest)) return sendPage(reply, 404, messagePage('Not found', 'This item is no longer available.'));
       return serveFile(req, reply, shareRoot.abs, shareRoot.stat, shareName, { link: share, p: share.path });
     }
 
@@ -199,7 +200,7 @@ export function registerContentRoutes(
   }
 
   function serveFile(
-    req: FastifyRequest<{ Querystring: { raw?: string; download?: string } }>,
+    req: FastifyRequest<{ Querystring: { raw?: string; download?: string; format?: string } }>,
     reply: FastifyReply,
     abs: string,
     stat: fs.Stats,
@@ -210,6 +211,9 @@ export function registerContentRoutes(
     const mime = mimeFor(name);
     const download = req.query.download !== undefined || isArchive(name);
     count(req, reply, seen.link, seen.p, { download: download || !mime, folder: seen.folder });
+    if (req.query.download !== undefined && req.query.format !== undefined) {
+      return downloadPicture(req, reply, config.dataDir, abs, stat, name, req.query.format);
+    }
     if (!mime) {
       return sendFile(req, reply, abs, stat, { mime: 'application/octet-stream', download: true, fileName: name });
     }
@@ -389,7 +393,10 @@ export function registerContentRoutes(
       }
       store.log('pass-upload', pass.approval ? `${pass.path || 'Home'} (waiting for OK)` : [pass.path, out.name].filter(Boolean).join('/'), pass.label || undefined);
       await store.save();
-      if (!pass.approval) search.markDirty();
+      if (!pass.approval) {
+        search.markDirty();
+        req.tenant?.people.schedule();
+      }
       return { name: out.name };
     });
 
@@ -430,7 +437,10 @@ export function registerContentRoutes(
       else await (req.tenant ?? tenants.owner).library.trash(joinRel(pass.path, rec.stored)).catch(() => undefined);
       pass.uploads = pass.uploads?.filter((u) => u !== rec);
       await store.save();
-      if (rec.state === 'live') search.markDirty();
+      if (rec.state === 'live') {
+        search.markDirty();
+        req.tenant?.people.schedule();
+      }
       return { ok: true };
     });
   });

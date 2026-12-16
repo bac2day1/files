@@ -6,6 +6,7 @@ export type SettingsTab = 'activity' | 'links' | 'security' | 'users';
 export type Route =
   | { page: 'files'; path: string; view?: string }
   | { page: 'trash' }
+  | { page: 'people' }
   | { page: 'settings'; tab: SettingsTab }
   | { page: 'search'; q: string; type?: string; folder?: string; here?: boolean };
 
@@ -32,6 +33,7 @@ export function parseRoute(pathname: string, search: string, hash = ''): Route {
     return { page: 'files', path: clean(parts.slice(1).join('/')), ...(view ? { view: clean(view) } : {}) };
   }
   if (parts[0] === 'trash' && parts.length === 1) return { page: 'trash' };
+  if (parts[0] === 'people' && parts.length === 1) return { page: 'people' };
   if (parts[0] === 'settings') return { page: 'settings', tab: SLUG_TABS[parts[1] ?? ''] ?? 'activity' };
   if (parts[0] === 'search') {
     const type = q.get('type');
@@ -49,6 +51,7 @@ export function parseRoute(pathname: string, search: string, hash = ''): Route {
 
 export function routeHref(r: Route): string {
   if (r.page === 'trash') return '/trash';
+  if (r.page === 'people') return '/people';
   if (r.page === 'settings') return `/settings/${SETTINGS_SLUGS[r.tab]}`;
   if (r.page === 'search') {
     const q = new URLSearchParams({ q: r.q });

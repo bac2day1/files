@@ -123,7 +123,7 @@ function HitCard({ target, query }: { target: Target; query: string }) {
         </pre>
       )}
       {peek?.kind === 'image' && (
-        <img className={`peek-img hit-img${isSvgName(hit.name) ? ' svg' : ''}`} alt="" src={`/api/image?path=${encodeURIComponent(hit.path)}`} />
+        <img className={`peek-img hit-img${isSvgName(hit.name) ? ' svg' : ''}`} alt="" src={`/api/image?path=${encodeURIComponent(hit.path)}&v=${Math.round(peek.mtime)}`} />
       )}
     </div>
   );

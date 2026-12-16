@@ -1,7 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, startTransition, useCallback, useEffect, useMemo, useState, ViewTransition } from 'react';
 import { ApiError, api, baseOf, formatAgo, formatSize, formatWhen } from './api';
 import { changeCounts, collapse, sideBySide, type Piece } from './diff';
 import { I } from './Icons';
+import { ImageDetails, ZoomFrame } from './ImageDetails';
+import { isRasterName } from './fileTypes';
 import { useOnLive } from './live';
 import { Modal } from './Modals';
 import { ConfirmModal } from './Dialogs';
@@ -11,21 +13,36 @@ interface Version {
   savedAt: number;
   replacedAt: number;
   size: number;
-  reason?: 'edit' | 'upload' | 'restore';
+  reason?: 'edit' | 'upload' | 'restore' | 'photo';
+  photoNote?: string;
+  photoExt?: string;
 }
 
 interface History {
   versions: Version[];
-  current: { size: number; mtime: number };
+  current: { size: number; mtime: number; photoNote?: string };
   textual: boolean;
 }
 
 const CURRENT = 'current';
 
+function VersionPicture({ src, alt }: { src: string; alt: string }) {
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  return (
+    <ZoomFrame className="hist-picture checker">
+      {status === 'loading' && <span role="status">Loading picture…</span>}
+      {status === 'failed' ? <span role="alert">This version couldn’t be previewed.</span> : (
+        <img src={src} alt={alt} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />
+      )}
+    </ZoomFrame>
+  );
+}
+
 const REASONS: Record<string, string> = {
   edit: 'Edited',
   upload: 'Replaced by an upload',
   restore: 'Replaced by a restore',
+  photo: 'Before photo edit',
 };
 
 function Pieces({ pieces, text }: { pieces?: Piece[]; text: string }) {
@@ -108,7 +125,12 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
   }, [load]);
   useOnLive(load);
 
-  const textual = data?.textual === true;
+  const versions = data?.versions ?? [];
+  const chosen = versions.find((v) => v.id === picked);
+  const picture = isRasterName(chosen?.photoExt ? `photo.${chosen.photoExt}` : path);
+  const textual = data?.textual === true && (!chosen?.photoExt || chosen.photoExt.toLowerCase() === 'svg');
+  const imageSrc = `/api/image?path=${q}&${chosen ? `version=${encodeURIComponent(chosen.id)}` : `v=${data?.current.mtime}`}`;
+  const select = (id: string) => startTransition(() => setPicked(id));
 
   useEffect(() => {
     setBefore(null);
@@ -132,15 +154,14 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
     };
   }, [picked, textual, q, data?.current.mtime]);
 
-  const versions = data?.versions ?? [];
-  const chosen = versions.find((v) => v.id === picked);
   const oldestId = versions.at(-1)?.id;
 
   const restore = async (v: Version) => {
     setBusy(true);
     try {
-      await api('POST', '/api/versions/restore', { path, id: v.id });
+      const result = await api<{ path: string }>('POST', '/api/versions/restore', { path, id: v.id });
       onChanged();
+      if (result.path !== path) return onClose();
       setPicked(CURRENT);
       await load();
     } catch (err) {
@@ -160,7 +181,7 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
     }
   };
 
-  const label = (v: Version) => (v.id === oldestId && textual ? 'Original' : v.reason ? REASONS[v.reason] ?? 'Earlier copy' : 'Earlier copy');
+  const label = (v: Version) => v.photoNote ?? (v.id === oldestId && (textual || v.photoExt) ? 'Original' : v.reason ? REASONS[v.reason] ?? 'Earlier copy' : 'Earlier copy');
   // Oldest copy is v1 and the current file is the newest number, matching the chip in the file list.
   const numberOf = (v: Version) => versions.length - versions.indexOf(v);
 
@@ -171,30 +192,31 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
       {data && (
         <div className="hist">
           <div className="hist-list" role="listbox" aria-label="Versions">
-            <button className={`hist-item${picked === CURRENT ? ' on' : ''}`} role="option" aria-selected={picked === CURRENT} onClick={() => setPicked(CURRENT)}>
+            <button className={`hist-item${picked === CURRENT ? ' on' : ''}`} role="option" aria-selected={picked === CURRENT} onClick={() => select(CURRENT)}>
               <span className="hist-no">v{versions.length + 1}</span>
               <span className="hist-text">
                 <strong>Current</strong>
+                {data.current.photoNote && <small>{data.current.photoNote}</small>}
                 <small className="muted">
                   {formatSize(data.current.size)} · {formatAgo(data.current.mtime)}
                 </small>
               </span>
             </button>
             {versions.map((v) => (
-              <button key={v.id} className={`hist-item${picked === v.id ? ' on' : ''}`} role="option" aria-selected={picked === v.id} onClick={() => setPicked(v.id)}>
+              <button key={v.id} className={`hist-item${picked === v.id ? ' on' : ''}`} role="option" aria-selected={picked === v.id} onClick={() => select(v.id)}>
                 <span className="hist-no">v{numberOf(v)}</span>
                 <span className="hist-text">
                   <strong>{label(v)}</strong>
                   <small className="muted">
-                    {formatSize(v.size)} · {formatWhen(v.savedAt)}
+                    {v.photoExt && `${v.photoExt.toUpperCase()} · `}{formatSize(v.size)} · {formatWhen(v.savedAt)}
                   </small>
                 </span>
               </button>
             ))}
             {versions.length === 0 && <p className="muted tiny pad">No earlier copies yet. Every edit you save, and every file you replace by uploading, is kept here.</p>}
           </div>
-          <div className="hist-main">
-            {picked === CURRENT && (
+          <div className={`hist-main${picture ? ' with-picture' : ''}`}>
+            {picked === CURRENT && !picture && (
               <p className="muted">
                 {versions.length === 0
                   ? 'This is the only copy so far.'
@@ -222,12 +244,18 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
                     </button>
                   </span>
                 </div>
-                {textual && before !== null && after !== null && <DiffView before={before} after={after} />}
-                {textual && before === null && !diffNote && <p className="muted">Comparing…</p>}
-                {diffNote && <p className="muted">{diffNote}</p>}
-                {!textual && <p className="muted">Pictures, videos and other files can’t be compared line by line, but you can download this copy or bring it back.</p>}
+                {!textual && !picture && <p className="muted">You can download this copy or bring it back.</p>}
               </>
             )}
+            {picture && (
+              <ViewTransition default="none" update="auto">
+                <VersionPicture key={imageSrc} src={imageSrc} alt={`${baseOf(path)} · version ${chosen ? numberOf(chosen) : versions.length + 1}`} />
+              </ViewTransition>
+            )}
+            {picture && <ImageDetails path={path} version={chosen?.id} />}
+            {chosen && textual && before !== null && after !== null && <DiffView before={before} after={after} />}
+            {chosen && textual && before === null && !diffNote && <p className="muted">Comparing…</p>}
+            {chosen && textual && diffNote && <p className="muted">{diffNote}</p>}
             <p className="tiny muted">Text files keep their original plus the last 50 saves. Other files keep the last 10 copies.</p>
           </div>
         </div>

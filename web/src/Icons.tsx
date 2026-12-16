@@ -22,6 +22,7 @@ const base = (children: ReactNode, { size = 20, className }: P) => (
 );
 
 export const I = {
+  magic: (p: P) => base(<><path d="m3 18 11-11 3 3-11 11H3zM11 10l3 3M6 3v5M3.5 5.5h5M19 2v4M17 4h4M19 14v6M16 17h6" /></>, p),
   eye: (p: P) => base(<><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>, p),
   link: (p: P) => base(<><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" /><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" /></>, p),
   upload: (p: P) => base(<><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></>, p),
@@ -30,6 +31,7 @@ export const I = {
   download: (p: P) => base(<><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1" /></>, p),
   trash: (p: P) => base(<><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="m6 7 1 13h10l1-13" /><path d="M10 11v5M14 11v5" /></>, p),
   edit: (p: P) => base(<><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></>, p),
+  sparkleEdit: (p: P) => base(<><path d="m3 17 10-10 4 4L7 21l-5 1zM11 9l4 4" /><path d="M18 1c.5 3 1 3.5 4 4-3 .5-3.5 1-4 4-.5-3-1-3.5-4-4 3-.5 3.5-1 4-4ZM5 3v5M2.5 5.5h5M19 15v6M16 18h6" /></>, p),
   star: (p: P) => base(<path d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9 6.6 19.8l1.1-6.1L3.2 9.4l6.1-.8L12 3Z" />, p),
   move: (p: P) => base(<><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z" /><path d="M9 14h6M13 11l3 3-3 3" /></>, p),
   qr: (p: P) => base(<><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3M21 14v.01M14 21h3M21 17v4h-1" /></>, p),

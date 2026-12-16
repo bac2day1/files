@@ -3,6 +3,7 @@ import type { Config } from './config.js';
 import { docxText } from './docx.js';
 import { kindOf, type Kind } from './kinds.js';
 import { extOf } from './paths.js';
+import { canTag, type PhotoMetadata } from './photoMetadata.js';
 import { walkFiles } from './tree.js';
 
 /*
@@ -127,6 +128,8 @@ interface Doc {
   mtime: number;
   nameWords: string[];
   nameLower: string;
+  people?: string;
+  tags?: string;
   text?: string;
   textLower?: string;
   tf?: Map<string, number>;
@@ -188,7 +191,7 @@ export class SearchIndex {
   private skippedText = 0;
   private lastBuilt = 0;
 
-  constructor(private config: Config) {
+  constructor(private config: Config, private photoLabels?: () => Map<string, string>, private metadata?: PhotoMetadata) {
     SYNONYM_GROUPS.forEach((g, i) => {
       const members = [...new Set(g.split(' ').map(stem))];
       this.groupMembers[i] = members;
@@ -230,6 +233,7 @@ export class SearchIndex {
 
   private async build() {
     const files = await walkFiles(this.config.filesDir, { maxFiles: 200_000 }).catch(() => []);
+    const labels = this.photoLabels?.();
     const seen = new Set<string>();
     const folders = new Set<string>();
     let totalText = 0;
@@ -241,7 +245,9 @@ export class SearchIndex {
       const parts = f.rel.split('/');
       for (let i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join('/'));
       const existing = this.docs.get(f.rel);
-      if (existing && existing.size === f.size && existing.mtime === f.mtime) continue;
+      const names = labels?.get(f.rel);
+      const sameFile = existing && existing.size === f.size && existing.mtime === f.mtime;
+      if (sameFile && existing.people === names) continue;
       if (existing?.text) totalText -= existing.text.length;
       const name = parts.at(-1)!;
       const ext = extOf(name);
@@ -256,6 +262,23 @@ export class SearchIndex {
         nameLower: normalise(name),
         len: 0,
       };
+      if (doc.kind === 'image' && ext !== 'svg') {
+        doc.people = names;
+        if (sameFile) doc.tags = existing.tags;
+        else if (this.metadata && canTag(name)) {
+          try {
+            doc.tags = (await this.metadata.tags(f.abs)).join(' ').slice(0, 8192);
+          } catch (error) {
+            console.error('Cannot index image tags', error);
+          }
+        }
+        const text = [names, doc.tags].filter(Boolean).join(' ');
+        if (text) {
+          doc.text = text;
+          doc.textLower = normalise(text);
+          totalText += text.length;
+        }
+      }
       if (TEXT_EXTS.has(ext)) {
         if (f.size > MAX_FILE_TEXT || totalText + f.size > MAX_TOTAL_TEXT) {
           this.skippedText++;

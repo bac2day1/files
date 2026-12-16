@@ -20,7 +20,7 @@ Drop files in, organize them, edit documents right in the browser, and hand out 
 - **It stays current.** Lists, search, Trash, links and Activity update live when anything changes, with no reload (a small server-sent-events stream; folder watching covers files dropped in on disk).
 - **It edits things.** Text, code, Markdown and Word documents open in a friendly editor with undo, history and one-click restore.
 - **Sharing is safe and simple.** One link, QR code, expiry and file-type limit in one panel. Other people can upload to you with a pass, and you approve each file. Every link shows who visited, with charts.
-- **You stay in control.** Your files sit in plain folders on your own disk. No account with anyone else. The only thing the server ever fetches is a free country lookup file for link stats, once a month (switch it off with `GEO_LOOKUP=off`).
+- **You stay in control.** Files sit in plain folders on your own disk. No outside account needed. Photo processing works locally unless you configure and select a cloud service. Opening GPS details loads street maps from OpenStreetMap. Turn off the monthly country lookup for link stats with `GEO_LOOKUP=off`.
 
 ## Run it yourself
 
@@ -234,6 +234,32 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Each person's files, links and history are walled off from everyone else's on the server
 - Admin and content hosts are separate origins; shared HTML is sandboxed
 
+## Image Enhancement
+
+- **Download** in Files, Search, Quick Look or a shared folder: high-quality **JPG** by default, then **PNG**, **WebP**, **Current file**, **GIF** and lossless **TIFF**. JPG fills transparency with white. Choose Current file for untouched bytes, layers or animation. ZIP downloads keep the stored files.
+- **Set up:** select pictures → **Enhance**. Select any thumbnail, choose a service, model and enhancements, then **Apply to all** to copy those settings to unsaved pictures. Fine-tune each separately. Written instructions stay with that picture only and are never copied or added to History.
+- **Profiles:** use **+** beside Enhancements to save the checked options, upscale size and background removal mode for your login. Select a profile to reuse it, or use the trash button to delete it. Service, model, description preference and written instructions stay separate.
+- **Tags:** expand **Image details** in Quick Look or Image Enhancement. Add comma-separated tags or remove one with ×. Each change saves a version, updates an open enhancement preview and makes tags searchable. Tags are embedded in the file and visible to recipients.
+- **Quick rename:** the sparkle pencil beside the name immediately uses `YYYY.MM.DD - City - Up to six words` from the capture date, city and available caption or title. Falls back to the file date and nearest town from GPS, skips missing parts and numbers duplicates. No AI call. Offline city data: [GeoNames](https://www.geonames.org/) via [cities.json](https://www.npmjs.com/package/cities.json), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Zoom:** scroll over the detail you want to magnify or use − / + in Quick Look, History or Image Enhancement. Drag to pan; click the percentage to fit. Before and after stay aligned.
+- **Photo map:** open **Image details** on a geotagged photo to see its pin. Drag, pinch or scroll the map; **Recenter** returns to the pin without changing zoom. The pin is drawn locally. [OpenStreetMap](https://www.openstreetmap.org/copyright) serves street tiles and can infer the viewed area, but receives no photo, filename or exact GPS pin.
+- **Image details:** expand to check capture time, location, camera and descriptions when present. Edits and supported conversions copy EXIF, IPTC and XMP where possible, excluding obsolete rotation, dimensions and previews. Converting to GIF carries over tags only. **Anyone who receives the file may see its GPS coordinates.**
+- **AI descriptions:** cloud edits default to sending a smaller, metadata-free preview to the latest enabled GPT Luna vision model via the Copilot SDK. This is an extra shared-credit request; turn off **Add a photo description** to skip it. No captions are requested by local edits or library scans. Check the embedded description before saving.
+- **Default restoration:** image editors receive the whole photo and restoration prompt, even with no boxes checked. OpenAI defaults to GPT Image 2.6 Sunburst when available, requesting maximum quality and up to 4K. Copilot offers its own account-authorized image editor. Both can change faces and details; check results before saving.
+- **Upscale:** **2×** (default) doubles the original width and height; **4×** quadruples both. Check the pixel dimensions before processing. Outputs are limited to 64 megapixels. If an editor returns too few pixels, local AI ([ESRGAN Slim](https://www.npmjs.com/package/@upscalerjs/esrgan-slim)) enhances detail before final sizing, without extra cloud calls. This takes time and cannot guarantee recovery of missing detail.
+- **Options:** reduce blur, repair scratches, brighten faces or protect text. **Remove background** cuts out the subject after editing, or choose **Remove only** to skip restoration and upscaling.
+- **Basic services:** **Built in** corrects color, tone and sharpness or cuts out the subject locally for free, without written instructions. Copilot and Claude can guide basic adjustments using a smaller JPEG. OpenAI can also remove backgrounds directly.
+- **Preview and compare:** choose **Enhance image** for one picture or preview all pending pictures. Watch the active thumbnail and batch counts, or inspect finished photos while the rest process. Drag the divider or use the arrow keys to compare before and after. Changing settings requires a fresh preview before saving that picture.
+- **Save:** previews last one hour. Download without saving, save individually or save all ready results. Saving updates the same file and its shares. Select a version in **History** to see it before restoring. Edits are stills; unsupported output formats and transparent JPGs switch to PNG.
+- **Optional cloud services:** set only the keys you want in the server environment (or `.env` for Compose), then recreate the container. All signed-in users share the configured credits. Public visitors cannot run edits. The browser remembers your service and model. Each cloud preview can incur a charge, even if not saved.
+
+## Known people
+
+- Open **Known people** in the header or expand **People in this photo** in Quick Look or Image Enhancement. Use **Identify** to create a person or choose an existing name. Confirm suggestions, ignore individual faces or revisit them under **Ignored**.
+- **Scan for people** checks just that photo. **Rescan library** checks your entire library. Both keep confirmed names and ignored faces. The scanner takes a closer look at uncertain faces locally, without using cloud credits. Rescan older photos to pick up missed faces.
+- Select a person to browse linked photos, rename them or forget them. Search finds confirmed names. Forgetting removes the name and returns linked faces to review without deleting photos.
+- Existing and newly added photos are scanned locally in the background. The detector can miss faces or suggest the wrong name. Face crops, numerical matching data and names stay in each login's private `people.sqlite`, outside shared folders. Protect this file in backups. The app never writes these labels into pictures or sends the matching data to cloud services.
+
 ## Settings (environment variables)
 
 | Variable | Default | Meaning |
@@ -249,10 +275,13 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 | `SESSION_DAYS` | `7` | How long you stay signed in |
 | `UNLOCK_CODES` | unset | Set to `1` for one start to re-open authenticator-code sign-in if it was switched off and you can't use a passkey. Remove it afterwards |
 | `GEO_LOOKUP` | on | Set to `off` to stop the monthly download of the free DB-IP country file (link stats then show countries as Unknown) |
+| `PHOTO_COPILOT_TOKEN` | unset | GitHub token authorized for Copilot requests. Image Enhancement needs editing access for full restoration and a GPT Luna vision model for AI descriptions. |
+| `OPENAI_API_KEY` | unset | OpenAI API project with GPT Image editing access |
+| `ANTHROPIC_API_KEY` | unset | Anthropic API account with access to Claude vision models |
 
 ## Run it without Docker
 
-Requires Node 22 or newer.
+Requires Node 22.13 or newer and Perl on Linux/macOS for metadata (included in the Docker image). For TypeScript development use Node 22.18 or newer.
 
 ```sh
 npm ci
@@ -280,7 +309,7 @@ For local work, use two `*.localhost` names, for example `ADMIN_ORIGIN=http://ad
 - **Server**: Fastify 5 (TypeScript). A JSON file database, plain folders on disk for your files, chunked resumable uploads, range requests for media, streaming ZIPs.
 - **Web**: React 19 + Vite. Editors use TipTap (rich text) and CodeMirror 6 (code); Prettier powers Tidy up.
 - **Documents**: `mammoth` reads Word files and `docx` writes them back.
-- **Pictures**: `heic-decode` and `jpeg-js` convert HEIC; a built-in reader flattens Paint.NET layers. Converted copies are cached (400 MB cap) and originals are never touched.
+- **Pictures**: `sharp`, `decode-ico`, `heic-decode` and the built-in Paint.NET reader convert full-size sources. Previews and downloads share a 400 MB cache keyed by source revision and format. Local cutouts use [U²-Netp](https://github.com/xuebinqin/U-2-Net) (Apache-2.0) via ONNX Runtime. The Copilot SDK uses the `@microsoft/copilot-sdk` package, with tools disabled.
 - **Login**: WebAuthn passkeys via `@simplewebauthn` as the main sign-in; TOTP (RFC 6238) and backup codes as the guarded fallback (see `server/src/codeGuard.ts`).
 - **Tests**: Vitest, covering the API end to end plus the diff, Markdown-safety, theme, upload-tray and image code.
 
@@ -294,8 +323,7 @@ docs         Interactive tour, sizzle page (generated from the tour), screenshot
 
 ## Good to know
 
-- Previews of HEIC and Paint.NET files are converted copies; downloads return the original file.
-- Public share pages serve HEIC/PDN originals as-is (they are not converted there).
+- HEIC and Paint.NET previews are smaller converted copies. Direct file links still serve the stored file. Conversions and photo edits accept sources up to 80 MB; decoded size limits also apply.
 - HTML hover previews run in an isolated box: no network, no cookies, no external assets.
 - Text editing is limited to files of 1 MB or less; the original upload plus the 50 most recent versions are kept per text file. Word files keep their original plus the 10 most recent versions.
 - Approval alerts check for new uploads every few seconds. **Deny** deletes the file for good.

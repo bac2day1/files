@@ -15,6 +15,7 @@ describe('page addresses', () => {
       { page: 'files', path: 'Odd #1/50% off?/café', view: 'Odd #1/50% off?/café/notes & plans.md' },
       { page: 'files', path: 'Trips', view: 'Recipes/Garlic noodles.md' },
       { page: 'trash' },
+      { page: 'people' },
       { page: 'settings', tab: 'links' },
       { page: 'settings', tab: 'users' },
       { page: 'search', q: 'zanzibar beach' },

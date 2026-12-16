@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { Config } from './config.js';
 import type { Store, TrashItem, VersionRecord } from './db.js';
 import { docToDocx, docxToHtml, type DocNode, type WordPage } from './docx.js';
-import { isDocx, isTextual } from './kinds.js';
-import { HttpError, cleanSegments, dirSize, resolveSafe } from './paths.js';
+import { isDocx, isTextual, kindOf } from './kinds.js';
+import { HttpError, cleanSegments, dirSize, extOf, resolveSafe, type Resolved } from './paths.js';
 import { baseOf, exists, isInside, moveAcross, parentOf, rebase, uniqueName } from './tree.js';
 
 const MAX_VERSIONS_PER_FILE = 10;
@@ -13,7 +13,9 @@ const MAX_TEXT_VERSIONS = 51; // the original upload plus the 50 most recent
 export const MAX_EDIT_BYTES = 1024 * 1024;
 const MAX_DOCX_BYTES = 10 * 1024 * 1024;
 const newId = () => crypto.randomBytes(6).toString('hex');
-const revOf = (st: fs.Stats) => `${Math.round(st.mtimeMs)}-${st.size}`;
+// Same-sized replacements can share a timestamp, but the newly installed file has its own identity.
+export const revOf = (st: Pick<fs.Stats, 'ino' | 'mtimeMs' | 'size'>) => `${st.ino}-${st.mtimeMs}-${st.size}`;
+export const withExtension = (rel: string, ext: string) => `${rel.slice(0, rel.lastIndexOf('.'))}.${ext}`;
 
 /** Swaps a finished temp file into place. Windows can briefly refuse a rename, so retry and then overwrite directly. */
 async function replaceFile(tmp: string, dest: string, bytes: Buffer) {
@@ -183,6 +185,10 @@ export class Library {
     await fs.promises.mkdir(this.config.versionsDir, { recursive: true });
     await fs.promises.link(abs, this.versionFile(id)).catch(() => fs.promises.copyFile(abs, this.versionFile(id)));
     const record: VersionRecord = { id, path: rel, savedAt: st.mtimeMs, replacedAt: Date.now(), size: st.size, reason };
+    if (kindOf(rel) === 'image') {
+      record.photoExt = rel.slice(rel.lastIndexOf('.') + 1);
+      record.photoNote = this.photoNote(rel, st);
+    }
     const d = this.store.data;
     d.versions.push(record);
     const mine = d.versions.filter((v) => v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
@@ -294,22 +300,67 @@ export class Library {
     return { abs: this.versionFile(id), record };
   }
 
-  async restoreVersion(rel: string, id: string): Promise<void> {
+  photoNote(rel: string, stat: fs.Stats) {
+    const photo = this.versionsFor(rel)[0]?.nextPhoto;
+    return photo?.rev === revOf(stat) ? photo.note : undefined;
+  }
+
+  async savePhoto(rel: string, draft: string, rev: string, ext: string, note: string) {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile() || revOf(target.stat) !== rev) throw new HttpError(409, 'The photo changed. Preview the new version before saving.');
+    return this.installVersion(target, rel, draft, 'photo', ext, note);
+  }
+
+  async restoreVersion(rel: string, id: string) {
     const target = await resolveSafe(this.root, rel);
     if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
-    const { abs } = await this.versionPath(rel, id);
+    const { abs, record } = await this.versionPath(rel, id);
+    return (await this.installVersion(target, rel, abs, 'restore', record.photoExt, record.photoNote)).path;
+  }
+
+  private async installVersion(target: Resolved, rel: string, source: string, reason: 'photo' | 'restore', ext?: string, note?: string) {
+    const to = ext && extOf(rel) !== ext.toLowerCase() ? withExtension(rel, ext) : rel;
+    const dest = await resolveSafe(this.root, to);
+    if (to !== rel && (dest.stat || this.versionsFor(to).length)) {
+      throw new HttpError(409, `The name ${baseOf(to)} is already in use. Rename the photo first.`);
+    }
     // Copy first: archiving the current file may push the oldest version out, which could be this one.
     const tmp = path.join(path.dirname(target.abs), `.restore-${newId()}`);
-    await fs.promises.copyFile(abs, tmp);
+    await fs.promises.copyFile(source, tmp);
+    let previous: VersionRecord;
     try {
-      await this.archiveVersion(rel, target.abs, 'restore');
-      await fs.promises.rename(tmp, target.abs);
-    } catch (err) {
+      const current = await resolveSafe(this.root, rel);
+      if (!current.stat?.isFile() || !target.stat || revOf(current.stat) !== revOf(target.stat)) {
+        throw new HttpError(409, 'This file changed. Open it again to continue.');
+      }
+      previous = await this.archiveVersion(rel, target.abs, reason);
+      try {
+        if (to === rel) await fs.promises.rename(tmp, target.abs);
+        else {
+          await fs.promises.copyFile(tmp, dest.abs, fs.constants.COPYFILE_EXCL);
+          try {
+            await fs.promises.unlink(target.abs);
+          } catch (error) {
+            await fs.promises.unlink(dest.abs);
+            throw error;
+          }
+          for (const share of this.store.data.shares) {
+            if (share.path === rel) share.photoAliases = [...new Set([...(share.photoAliases ?? []), baseOf(rel)])];
+          }
+          for (const v of this.versionsFor(rel)) v.photoExt ??= extOf(rel);
+          this.followMove(rel, to);
+        }
+      } catch (error) {
+        await this.deleteVersion(rel, previous.id);
+        throw error;
+      }
+      if (note) previous.nextPhoto = { rev: revOf(await fs.promises.stat(dest.abs)), note };
+    } finally {
       await fs.promises.rm(tmp, { force: true });
-      throw err;
     }
-    this.store.log('restore-version', rel);
+    this.store.log(reason === 'photo' ? 'edit' : 'restore-version', to, note);
     await this.store.save();
+    return { path: to, previous: previous.id, rev: previous.nextPhoto?.rev };
   }
 
   async deleteVersion(rel: string, id: string): Promise<void> {

@@ -31,6 +31,7 @@ export interface Config {
   unlockCodes: boolean;
   /** Fetch the free DB-IP country file monthly so link stats can show countries. GEO_LOOKUP=off turns it off. */
   geoLookup: boolean;
+  photoKeys: { copilot?: string; openai?: string; claude?: string };
 }
 
 const GB = 1024 ** 3;
@@ -93,6 +94,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     passGraceMs: 15 * 60 * 1000,
     unlockCodes: env.UNLOCK_CODES === '1' || env.UNLOCK_CODES === 'true',
     geoLookup: env.GEO_LOOKUP !== 'off',
+    photoKeys: { copilot: env.PHOTO_COPILOT_TOKEN, openai: env.OPENAI_API_KEY, claude: env.ANTHROPIC_API_KEY },
     ...overrides,
   };
 }

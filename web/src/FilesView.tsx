@@ -6,7 +6,8 @@ import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, Toast
 import { HistoryModal } from './HistoryModal';
 import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
-import { extOf, sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
+import { extOf, isRasterName, pictureTitle, sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
+import { PhotoTools, PictureDownload } from './PhotoTools';
 import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
 import { EntryTile } from './EntryTile';
@@ -19,6 +20,8 @@ import { readDrop, readInput, topOf, type PickResult, type Picked } from './pick
 import { goTo, navigate } from './route';
 
 type Dialog =
+  | { kind: 'photos'; paths: string[] }
+  | { kind: 'download'; path: string }
   | { kind: 'share'; path: string; isDir: boolean }
   | { kind: 'pass'; path: string }
   | { kind: 'folder' }
@@ -442,6 +445,9 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   const share = (e: Entry) => setDialog({ kind: 'share', path: join(path, e.name), isDir: e.type === 'dir' });
 
   const selectedPaths = [...selected].map((n) => join(path, n));
+  const pictures = (names: string[]) => names.filter((n) => entryOf(n)?.type === 'file' && isRasterName(n)).map((n) => join(path, n));
+  const selectedPictures = pictures([...selected]);
+  const download = (file: string) => isRasterName(file) ? setDialog({ kind: 'download', path: file }) : downloadFile(file);
   const allFav = selectedPaths.length > 0 && [...selected].every((n) => entryOf(n)?.favorite);
   const lastSel = useRef({ count: 0, allFav: false });
   if (selected.size > 0) lastSel.current = { count: selected.size, allFav };
@@ -624,15 +630,26 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
 
         <div className={`selbar${selected.size > 0 ? '' : ' idle'}`} role="toolbar" aria-label="Selected items" inert={selected.size === 0} aria-hidden={selected.size === 0}>
           <strong>{selected.size || lastSel.current.count} selected</strong>
+          {selectedPictures.length > 0 && (
+            <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => setDialog({ kind: 'photos', paths: selectedPictures })}>
+              <I.magic /> <span className="lbl">Enhance</span>
+            </button>
+          )}
           <button className="ghost icon-text" aria-label="Move" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
             <I.move size={20} /> <span className="lbl">Move</span>
           </button>
           <button className="ghost icon-text" aria-label="Share" onClick={() => setDialog({ kind: 'share-selection', paths: selectedPaths })}>
             <I.link size={20} /> <span className="lbl">Share</span>
           </button>
-          <button className="ghost icon-text" aria-label="Download ZIP" onClick={() => downloadZip(selectedPaths)}>
-            <I.zip size={20} /> <span className="lbl">Download ZIP</span>
-          </button>
+          {selected.size === 1 && selectedPictures.length === 1 ? (
+            <button className="ghost icon-text" aria-label="Download picture" onClick={() => download(selectedPictures[0]!)}>
+              <I.download size={20} /> <span className="lbl">Download</span>
+            </button>
+          ) : (
+            <button className="ghost icon-text" aria-label="Download ZIP" onClick={() => downloadZip(selectedPaths)}>
+              <I.zip size={20} /> <span className="lbl">Download ZIP</span>
+            </button>
+          )}
           <button className="ghost icon-text" aria-label="Star or unstar" onClick={() => void toggleFavorite(selectedPaths, !allFav)}>
             <I.star size={20} /> <span className="lbl">{(selected.size ? allFav : lastSel.current.allFav) ? 'Unstar' : 'Star'}</span>
           </button>
@@ -736,8 +753,8 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                       {e.name}
                     </button>
                   ) : (
-                    <span className="file-name" onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)} onMouseLeave={peek.cancel}>
-                      {e.name}
+                    <span className="file-name" title={e.name} onMouseEnter={(ev) => peek.show(ev, full, e.name, isDir)} onMouseLeave={peek.cancel}>
+                      {pictureTitle(e.name)}
                     </span>
                   )}
                   {e.versions && (
@@ -793,7 +810,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                   <button className="act" aria-label={`Share ${e.name}`} title="Share link" onClick={() => share(e)}>
                     <I.link size={22} />
                   </button>
-                  <button className="act" aria-label={isDir ? `Download ${e.name} as ZIP` : `Download ${e.name}`} title={isDir ? 'Download as ZIP' : 'Download'} onClick={() => (isDir ? downloadZip([full]) : downloadFile(full))}>
+                  <button className="act" aria-label={isDir ? `Download ${e.name} as ZIP` : `Download ${e.name}`} title={isDir ? 'Download as ZIP' : 'Download'} onClick={() => (isDir ? downloadZip([full]) : download(full))}>
                     <I.download size={22} />
                   </button>
                   <button
@@ -844,6 +861,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
             };
             if (menu.names && menu.names.length > 1) {
               const paths = menu.names.map((n) => join(path, n));
+              const photos = pictures(menu.names);
               const everyFav = menu.names.every((n) => entryOf(n)?.favorite);
               return (
                 <>
@@ -853,6 +871,9 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                       <strong>{paths.length} items selected</strong>
                     </span>
                   </div>
+                  {photos.length > 0 && <button className="photo-action" role="menuitem" onClick={run(() => setDialog({ kind: 'photos', paths: photos }))}>
+                    <I.magic /> Enhance ({photos.length})
+                  </button>}
                   <button role="menuitem" onClick={run(() => setDialog({ kind: 'move', paths }))}>
                     <I.move size={20} /> Move to…
                   </button>
@@ -893,7 +914,10 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                 <button role="menuitem" className="m-only" onClick={run(() => share(m))}>
                   <I.link size={20} /> Share link
                 </button>
-                <button role="menuitem" onClick={run(() => (isDir ? downloadZip([full]) : downloadFile(full)))}>
+                {!isDir && isRasterName(m.name) && <button className="photo-action" role="menuitem" onClick={run(() => setDialog({ kind: 'photos', paths: [full] }))}>
+                  <I.magic /> Enhance
+                </button>}
+                <button role="menuitem" onClick={run(() => (isDir ? downloadZip([full]) : download(full)))}>
                   <I.download size={20} /> {isDir ? 'Download as ZIP' : 'Download'}
                 </button>
                 <button role="menuitem" onClick={run(() => setDialog({ kind: 'rename', path: full, isDir }))}>
@@ -958,7 +982,8 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
           }}
           onClose={hideLook}
           onOpenTab={(it) => void openPublic(it.path).catch(fail)}
-          onDownload={(it) => (it.isDir ? downloadZip([it.path]) : downloadFile(it.path))}
+          onDownload={(it) => (it.isDir ? downloadZip([it.path]) : download(it.path))}
+          onPhoto={(it) => setDialog({ kind: 'photos', paths: [it.path] })}
           onDelete={(it) => askDelete([it.path], true)}
           onRename={(it) => {
             hideLook();
@@ -971,6 +996,8 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
 
       {conflict && <ConflictModal names={conflict.names} total={conflict.total} hasFolders={conflict.hasFolders} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
 
+      {dialog?.kind === 'download' && <PictureDownload path={dialog.path} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'photos' && <PhotoTools paths={dialog.paths} onClose={() => setDialog(null)} onChanged={() => { if (look) hideLook(); changed(); }} />}
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share-selection' && <ShareSelectionModal paths={dialog.paths} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}

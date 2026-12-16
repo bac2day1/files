@@ -7,6 +7,7 @@ RUN npm run build
 
 FROM node:22-alpine
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080
+RUN apk add --no-cache perl
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

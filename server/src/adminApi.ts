@@ -4,10 +4,13 @@ import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { registerAdminExtras } from './adminExtras.js';
+import { downloadPicture } from './convert.js';
+import { registerPhotoRoutes } from './photoRoutes.js';
+import { registerPeople } from './people.js';
 import type { Auth } from './auth.js';
 import type { Config } from './config.js';
 import type { Pass, Share, Store } from './db.js';
-import type { Library } from './library.js';
+import { revOf, withExtension, type Library } from './library.js';
 import { isTextual } from './kinds.js';
 import type { DocNode } from './docx.js';
 import { HttpError, allowedExtensions, cleanName, cleanSegments, isAllowedUpload, resolveSafe } from './paths.js';
@@ -16,7 +19,7 @@ import type { SearchIndex } from './search.js';
 import type { Geo } from './geo.js';
 import { RANGES, type RangeKey } from './stats.js';
 import { currentTenant } from './tenants.js';
-import { isInside, moveAcross, parentOf, uniqueName } from './tree.js';
+import { baseOf, isInside, moveAcross, parentOf, uniqueName } from './tree.js';
 import { CHUNK_BODY_LIMIT, type Conflict, type UploadManager } from './uploads.js';
 
 const MAX_SHARE_SECONDS = 365 * 24 * 3600;
@@ -86,7 +89,9 @@ export function registerAdminApi(
   app.register(async (api) => {
     api.addHook('onRequest', auth.requireLogin);
     api.addHook('preValidation', auth.rejoin);
-    registerAdminExtras(api, { config, search: deps.search, favorites: () => store.data.favorites });
+    registerAdminExtras(api, { config, library, search: deps.search, favorites: () => store.data.favorites });
+    const photos = registerPhotoRoutes(api);
+    registerPeople(api);
 
     // Open tabs listen here and refresh themselves when anything in this person's drive changes.
     api.get('/api/events', async (req, reply) => {
@@ -171,9 +176,10 @@ export function registerAdminApi(
       return { folders };
     });
 
-    api.get<{ Querystring: { path?: string } }>('/api/download', async (req, reply) => {
+    api.get<{ Querystring: { path?: string; format?: string } }>('/api/download', async (req, reply) => {
       const target = await resolveSafe(root, req.query.path);
       if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
+      if (req.query.format !== undefined) return downloadPicture(req, reply, config.dataDir, target.abs, target.stat, target.segments.at(-1)!, req.query.format);
       return sendFile(req, reply, target.abs, target.stat, {
         mime: 'application/octet-stream',
         download: true,
@@ -199,14 +205,17 @@ export function registerAdminApi(
       currentTenant().stats.followMove(from, to);
     };
 
-    api.post<{ Body: { path?: string; name?: string } }>('/api/rename', async (req) => {
-      const name = cleanName(req.body?.name);
-      if (!name) throw new HttpError(400, 'That name cannot be used');
+    api.post<{ Body: { path?: string; name?: string; quickPhoto?: boolean; draft?: string } }>('/api/rename', async (req) => {
       const target = await resolveSafe(root, req.body?.path);
       if (target.segments.length === 0) throw new HttpError(400, 'Cannot rename the top folder');
       if (!target.stat) throw new HttpError(404, 'Not found');
-      if (target.stat.isFile() && !isAllowedUpload(name, 'admin')) throw new HttpError(415, 'That file type is not allowed here');
       const from = target.segments.join('/');
+      const quick = req.body?.quickPhoto === true;
+      if (quick && !target.stat.isFile()) throw new HttpError(400, 'Choose a picture.');
+      let name = cleanName(quick ? await photos.quickName(from, target.abs, target.stat, req.body.draft) : req.body?.name);
+      if (!name) throw new HttpError(400, 'That name cannot be used');
+      if (target.stat.isFile() && !isAllowedUpload(name, 'admin')) throw new HttpError(415, 'That file type is not allowed here');
+      if (quick) name = await uniqueName(path.dirname(target.abs), name, '', baseOf(from));
       const to = [...target.segments.slice(0, -1), name].join('/');
       if (from === to) return { ok: true, path: to };
       const dest = path.join(path.dirname(target.abs), name);
@@ -215,8 +224,13 @@ export function registerAdminApi(
       if (clash && !(clash.ino === target.stat.ino && clash.dev === target.stat.dev)) {
         throw new HttpError(409, 'Something with that name already exists');
       }
+      if (quick) {
+        const current = await resolveSafe(root, from);
+        if (!current.stat || revOf(current.stat) !== revOf(target.stat)) throw new HttpError(409, 'Picture changed. Reopen it to rename.');
+      }
       await fs.promises.rename(target.abs, dest);
       followMove(from, to);
+      if (target.stat.isFile()) photos.renamed(from, to, revOf(target.stat));
       store.log('rename', to, `from ${from}`);
       await store.save();
       changed();
@@ -339,8 +353,8 @@ export function registerAdminApi(
       const target = await resolveSafe(root, req.query.path);
       if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
       return {
-        versions: library.versionsFor(target.segments.join('/')).map(({ id, savedAt, replacedAt, size, reason }) => ({ id, savedAt, replacedAt, size, reason })),
-        current: { size: target.stat.size, mtime: target.stat.mtimeMs },
+        versions: library.versionsFor(target.segments.join('/')).map(({ id, savedAt, replacedAt, size, reason, photoNote, photoExt }) => ({ id, savedAt, replacedAt, size, reason, photoNote, photoExt })),
+        current: { size: target.stat.size, mtime: target.stat.mtimeMs, photoNote: library.photoNote(target.segments.join('/'), target.stat) },
         textual: isTextual(target.segments.at(-1)!),
       };
     });
@@ -385,21 +399,23 @@ export function registerAdminApi(
 
     api.get<{ Querystring: { path?: string; id?: string } }>('/api/versions/download', async (req, reply) => {
       const target = await resolveSafe(root, req.query.path);
-      const { abs } = await library.versionPath(target.segments.join('/'), String(req.query.id ?? ''));
+      const { abs, record } = await library.versionPath(target.segments.join('/'), String(req.query.id ?? ''));
       const stat = await fs.promises.stat(abs);
       return sendFile(req, reply, abs, stat, {
         mime: 'application/octet-stream',
         download: true,
-        fileName: target.segments.at(-1)!,
+        fileName: record.photoExt ? withExtension(target.segments.at(-1)!, record.photoExt) : target.segments.at(-1)!,
         headers: { 'Cache-Control': 'private, no-store' },
       });
     });
 
     api.post<{ Body: { path?: string; id?: string } }>('/api/versions/restore', async (req) => {
       const target = await resolveSafe(root, req.body?.path);
-      await library.restoreVersion(target.segments.join('/'), String(req.body?.id ?? ''));
+      const from = target.segments.join('/');
+      const restored = await library.restoreVersion(from, String(req.body?.id ?? ''));
+      if (restored !== from) currentTenant().stats.followMove(from, restored);
       changed();
-      return { ok: true };
+      return { ok: true, path: restored };
     });
 
     api.delete<{ Querystring: { path?: string; id?: string } }>('/api/versions', async (req) => {

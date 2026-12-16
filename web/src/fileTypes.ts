@@ -50,8 +50,9 @@ export function typeOf(name: string, isDir = false): TypeInfo {
 }
 
 /** Pictures the server can show as an ordinary image (HEIC and Paint.NET are converted on the way; SVG goes through a locked-down response). */
-export const RASTER = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'pdn', 'svg']);
+export const RASTER = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'pdn', 'svg', 'ico']);
 export const isRasterName = (name: string) => RASTER.has(extOf(name));
+export const pictureTitle = (name: string) => isRasterName(name) ? name.slice(0, name.lastIndexOf('.')) : name;
 export const isSvgName = (name: string) => extOf(name) === 'svg';
 export const isVideoName = (name: string) => ['mp4', 'webm'].includes(extOf(name));
 

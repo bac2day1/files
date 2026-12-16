@@ -20,12 +20,12 @@ export async function moveAcross(from: string, to: string): Promise<void> {
 export const exists = (p: string) => fs.promises.lstat(p).then(() => true, () => false);
 
 /** "name (1).ext", "name (2).ext", … until nothing is in the way. */
-export async function uniqueName(dir: string, name: string, suffix = ''): Promise<string> {
+export async function uniqueName(dir: string, name: string, suffix = '', currentName?: string): Promise<string> {
   const dot = name.lastIndexOf('.');
   const base = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : '';
   let candidate = name;
-  for (let i = 1; await exists(path.join(dir, candidate)); i++) {
+  for (let i = 1; candidate !== currentName && await exists(path.join(dir, candidate)); i++) {
     candidate = `${base}${suffix ? ` ${suffix}` : ''}${i > 1 || !suffix ? ` (${i})` : ''}${ext}`;
   }
   return candidate;
@@ -37,6 +37,7 @@ export interface WalkedFile {
   abs: string;
   size: number;
   mtime: number;
+  ino: number;
 }
 
 /** Lists every regular file below a folder. Hidden items and symlinks are skipped. */
@@ -51,7 +52,7 @@ export async function walkFiles(rootAbs: string, limits: { maxFiles: number } = 
       else if (d.isFile()) {
         if (out.length >= limits.maxFiles) throw new RangeError('Too many files');
         const st = await fs.promises.stat(childAbs);
-        out.push({ rel: childRel, abs: childAbs, size: st.size, mtime: st.mtimeMs });
+        out.push({ rel: childRel, abs: childAbs, size: st.size, mtime: st.mtimeMs, ino: st.ino });
       }
     }
   };
