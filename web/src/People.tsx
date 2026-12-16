@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useDeferredValue, useEffect, useState, ViewTransition, type CSSProperties } from 'react';
 import { api, baseOf, parentOf } from './api';
 import { pictureTitle } from './fileTypes';
 import { I } from './Icons';
@@ -6,7 +6,7 @@ import { useOnLive } from './live';
 import { Modal } from './Modals';
 import { navigate } from './route';
 
-type Person = { id: string; name: string; photos: number; cover: string | null };
+type Person = { id: string; name: string; photos: number; together?: number; cover: string | null };
 type Face = { id: string; path: string; person: string | null; suggested?: string; ignored: boolean };
 type Photo = {
   path: string; rev: string; people: string[];
@@ -172,8 +172,9 @@ function GalleryPhoto({ photo, names, colors, preview }: {
 type PeopleProps = { path: string; onPreview?: never } | { path?: never; onPreview: (paths: string[], index: number) => void };
 
 export function People({ path, onPreview }: PeopleProps) {
-  const [filter, setFilter] = useState(path ? 'unknown' : 'photos');
+  const [view, setView] = useState(path ? 'unknown' : 'photos');
   const [selected, setSelected] = useState<Selection[]>([]);
+  const filter = view === 'photos' && !selected.length ? 'overview' : view;
   const [circles, setCircles] = useState(() => !path && localStorage.getItem(circlesKey) !== '0');
   const [loading, setLoading] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -185,9 +186,9 @@ export function People({ path, onPreview }: PeopleProps) {
   const [manage, setManage] = useState<{ id: string; mode: Manage }>();
   useOnLive(() => setRevision((n) => n + 1));
   const select = (next: string, selection: Selection[] = []) => {
-    if (next === filter && !offset && !selection.length && !selected.length) return;
+    if (next === view && !offset && !selection.length && !selected.length) return;
     setLoading(true);
-    setFilter(next);
+    setView(next);
     setSelected(selection);
     setOffset(0);
     setManage(undefined);
@@ -239,6 +240,8 @@ export function People({ path, onPreview }: PeopleProps) {
   const chosen = data?.people.find((p) => p.id === manage?.id);
   const colors = new Map(selected.map((p) => [p.id, p.color]));
   const names = new Map(data?.people.map((p) => [p.id, p.name]));
+  const people = useDeferredValue(view === 'photos' ? data?.people : undefined);
+  const cards = people?.filter((p) => colors.has(p.id) || p.together !== 0) ?? [];
   const photos = data?.photos ?? [];
   return <section className="known">
     {!path && <div className="known-heading">
@@ -262,56 +265,63 @@ export function People({ path, onPreview }: PeopleProps) {
       </p>}
       {!path && <>
         <div className="people-tabs" role="group" aria-label="People views">
-          <button aria-pressed={filter === 'photos' && !selected.length} onClick={() => select('photos')}>All photos · {data.counts.photos}</button>
-          <button aria-pressed={filter === 'unknown'} onClick={() => select('unknown')}>Review · {data.counts.unknown}</button>
-          <button aria-pressed={filter === 'ignored'} onClick={() => select('ignored')}>Ignored · {data.counts.ignored}</button>
+          <button aria-pressed={filter === 'unknown'} onClick={() => select(filter === 'unknown' ? 'photos' : 'unknown')}>Review · {data.counts.unknown}</button>
+          <button aria-pressed={filter === 'ignored'} onClick={() => select(filter === 'ignored' ? 'photos' : 'ignored')}>Ignored · {data.counts.ignored}</button>
+          {filter !== 'overview' && <button className="ghost small" aria-label="Clear selection" onClick={() => select('photos')}>
+            <span>Clear<span className="lbl"> selection</span></span>
+          </button>}
         </div>
-        {!!data.people.length && <>
+        {!!cards.length && <>
           <div className="people-filter">
-            <span className="muted">Select one person or choose several to see them together.</span>
+            <span className="muted">{selected.length
+              ? 'Showing your selection and everyone who appears with them.'
+              : 'Select a person to see their photos and who appears with them.'}</span>
             <label><input type="checkbox" role="switch" checked={circles} onChange={(e) => {
               setCircles(e.target.checked);
               localStorage.setItem(circlesKey, e.target.checked ? '1' : '0');
             }} /> Circle selected faces</label>
           </div>
           <div className="people-cards">
-            {data.people.map((p) => {
+            {cards.map((p) => {
               const active = colors.has(p.id);
+              const count = selected.length ? p.together ?? p.photos : p.photos;
               const style: CSSProperties & { '--person-color'?: string } = { '--person-color': circles ? colors.get(p.id) : undefined };
-              return <article className="person-card" key={p.id} style={style}>
-                <button className="person-select" aria-pressed={active} onClick={() =>
-                  select('photos', active ? selected.filter(({ id }) => id !== p.id) : [...selected, { id: p.id, color: nextColor(selected) }])}>
-                  {p.cover ? <img loading="lazy" src={crop(p.cover)} alt="" /> : <I.users size={32} />}
-                  <span><strong>{p.name}</strong><small>{p.photos} {p.photos === 1 ? 'photo' : 'photos'}</small></span>
-                  {active && <I.check size={18} />}
-                </button>
-                <div className="person-controls">
-                  <button aria-label={`Edit ${p.name}`} onClick={() => { setError(''); setManage({ id: p.id, mode: 'rename' }); }}>Edit</button>
-                  {data.people.length > 1 && <button aria-label={`Merge ${p.name}`} onClick={() => { setError(''); setManage({ id: p.id, mode: 'merge' }); }}>Merge</button>}
-                  <button aria-label={`Remove ${p.name}`} onClick={() => { setError(''); setManage({ id: p.id, mode: 'forget' }); }}>Remove</button>
-                </div>
-              </article>;
+              return <ViewTransition key={p.id} enter="person-in" exit="person-out" update="person-move">
+                <article className="person-card" style={style}>
+                  <button className="person-select" aria-pressed={active} onClick={() =>
+                    select('photos', active ? selected.filter(({ id }) => id !== p.id) : [...selected, { id: p.id, color: nextColor(selected) }])}>
+                    {p.cover ? <img loading="lazy" src={crop(p.cover)} alt="" /> : <I.users size={32} />}
+                    <span><strong>{p.name}</strong><small>{count} {count === 1 ? 'photo' : 'photos'}</small></span>
+                    {active && <I.check size={18} />}
+                  </button>
+                  <div className="person-controls">
+                    <button aria-label={`Edit ${p.name}`} onClick={() => { setError(''); setManage({ id: p.id, mode: 'rename' }); }}>Edit</button>
+                    {data.people.length > 1 && <button aria-label={`Merge ${p.name}`} onClick={() => { setError(''); setManage({ id: p.id, mode: 'merge' }); }}>Merge</button>}
+                    <button aria-label={`Remove ${p.name}`} onClick={() => { setError(''); setManage({ id: p.id, mode: 'forget' }); }}>Remove</button>
+                  </div>
+                </article>
+              </ViewTransition>;
             })}
           </div>
         </>}
+        {filter === 'overview' && !data.people.length && !data.scanning && <p className="muted">Confirm a face in Review to start your gallery.</p>}
+        {filter === 'ignored' && data.counts.ignored > 25 && <p className="muted">Showing the 25 most recently ignored faces.</p>}
       </>}
-      {loading ? !error && <p role="status">Loading…</p> : filter === 'photos' && onPreview ? <>
+      {filter === 'overview' ? null : loading ? !error && <p role="status">Loading…</p> : filter === 'photos' && onPreview ? <>
         <div className="gallery-heading">
-          <h3>{selected.length ? selected.map(({ id, color }, i) => <span key={id}>
+          <h3>{selected.map(({ id, color }, i) => <span key={id}>
             {i > 0 && ' + '}{circles && <i className="person-dot" style={{ backgroundColor: color }} />}{names.get(id)}
-          </span>) : 'Photos with known people'} · {data.total}</h3>
-          {!!selected.length && <button className="ghost small" onClick={() => select('photos')}>Clear selection</button>}
+          </span>)} · {data.total}</h3>
         </div>
         <div className="people-gallery">
           {photos.map((photo, index) => <GalleryPhoto key={`${photo.path}:${photo.rev}`} photo={photo} colors={circles && colors.size ? colors : undefined}
             names={photo.people.map((id) => names.get(id)).join(', ')} preview={() => onPreview(photos.map((p) => p.path), index)} />)}
         </div>
-        {!photos.length && !data.scanning && <p className="muted">{selected.length > 1 ? 'No photos with everyone selected.'
-          : selected.length ? 'No linked photos yet.' : 'Confirm a face in Review to see the photo here.'}</p>}
+        {!photos.length && !data.scanning && <p className="muted">{selected.length > 1 ? 'No photos with everyone selected.' : 'No linked photos yet.'}</p>}
       </> : <div className="face-grid">
         {data.faces.map((face) => <FaceCard key={`${face.id}:${face.person}:${face.ignored}`} face={face} people={data.people} inline={!!path} update={update} />)}
       </div>}
-      {!loading && filter !== 'photos' && !data.faces.length && !data.scanning && !data.unreadable && <p className="muted">{path ? data.unsupported ? 'Face scanning isn’t available for this format.' : 'No faces detected.'
+      {!loading && view !== 'photos' && !data.faces.length && !data.scanning && !data.unreadable && <p className="muted">{path ? data.unsupported ? 'Face scanning isn’t available for this format.' : 'No faces detected.'
         : filter === 'ignored' ? 'No ignored faces.' : 'No faces waiting for review.'}</p>}
       {!loading && (offset > 0 || data.more) && <div className="face-actions people-pages">
         <button className="ghost" disabled={!offset} onClick={() => { setLoading(true); setOffset(offset - 60); }}>Previous</button>

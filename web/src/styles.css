@@ -501,6 +501,10 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .people-filter input::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0004; }
 .people-filter input:checked::before { transform: translateX(15px); }
 .people-cards, .people-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(214px, 100%), 1fr)); gap: 12px; align-items: start; }
+:root:has(.people-cards)::view-transition-group(root) { animation-duration: 0s; }
+::view-transition-group(.person-out) { animation-duration: 100ms; }
+::view-transition-group(.person-in) { animation-duration: 140ms; }
+::view-transition-group(.person-move) { animation-duration: 180ms; }
 .person-card, .people-photo { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; min-width: 0; }
 .person-card:has([aria-pressed="true"]) { --mark: var(--person-color, var(--accent)); border-color: var(--mark); box-shadow: inset 0 0 0 1px var(--mark); }
 .person-select { justify-content: start; width: 100%; padding: 12px; text-align: left; gap: 12px; }
@@ -612,6 +616,8 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
   .pf-list li:only-child { grid-column: 1 / -1; }
 }
 @media (max-width: 520px) {
+  .people-tabs button { padding-inline: 8px; font-size: 13px; }
+  .people-tabs .lbl { display: none; }
   .pf-name small { display: none; }
   .pf-profiles { grid-template-columns: minmax(0, 1fr) auto; }
   .pf-profiles strong { grid-column: 1 / -1; }

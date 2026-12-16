@@ -1746,6 +1746,68 @@ describe('more than one person', () => {
     expect((await admin('GET', '/api/image?path=pair.jpg')).rawPayload).toEqual(image);
   });
 
+  it('starts with people only and counts connections across the entire shared gallery', async () => {
+    await enroll();
+    const url = '/api/photos/people';
+    const list = async (filter: string) => (await admin('GET', `${url}?filter=${filter}`)).json();
+    const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: 'blue' } }).png().toBuffer();
+    const detector = vi.spyOn(FaceDetector.prototype, 'run').mockImplementation(async (_, rel) =>
+      Array.from({ length: rel === 'review.png' ? 1 : 2 }, () => ({
+        descriptor: new Float32Array(128), crop: image, x: 0.5, y: 0.5, radius: 0.1,
+      })));
+    try {
+      for (const name of ['ab.png', 'ac.png', 'review.png']) fs.writeFileSync(path.join(dataDir, 'files', name), image);
+      await admin('POST', url, { action: 'scan' });
+      await vi.waitFor(async () => expect((await list('unknown')).faces).toHaveLength(5));
+      const [one, two, other, three] = (await list('unknown')).faces;
+      for (const [face, name] of [[one, 'Ash'], [two, 'Birch'], [three, 'Cedar']]) {
+        expect((await admin('POST', url, { action: 'create', face: face.id, name })).statusCode).toBe(200);
+      }
+      const [ash, birch] = (await list('overview')).people;
+      expect((await admin('POST', url, { action: 'assign', face: other.id, person: ash.id })).statusCode).toBe(200);
+      const overview = await list('overview');
+      expect(overview).toMatchObject({ faces: [], more: false, counts: { unknown: 1 } });
+      expect(overview).not.toHaveProperty('photos');
+      const later = await list(`photos&people=${ash.id}&offset=1`);
+      expect(later.photos).toMatchObject([{ path: 'ac.png' }]);
+      expect(later.people).toMatchObject([{ together: 2 }, { together: 1 }, { together: 1 }]);
+      const pair = await list(`photos&people=${ash.id},${birch.id}`);
+      expect(pair.people).toMatchObject([{ together: 1 }, { together: 1 }, { together: 0 }]);
+    } finally {
+      detector.mockRestore();
+    }
+  });
+
+  it('shows only the last 25 ignored faces by decision order, including bulk removals and re-ignores', async () => {
+    await enroll();
+    const url = '/api/photos/people';
+    const list = async (filter: string) => (await admin('GET', `${url}?filter=${filter}`)).json();
+    const change = async (input: object) => expect((await admin('POST', url, input)).statusCode).toBe(200);
+    const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: 'green' } }).png().toBuffer();
+    const detector = vi.spyOn(FaceDetector.prototype, 'run').mockResolvedValue(Array.from({ length: 27 }, () => ({
+      descriptor: new Float32Array(128), crop: image, x: 0.5, y: 0.5, radius: 0.1,
+    })));
+    try {
+      await uploadAdmin('', 'crowd.png', image);
+      await change({ action: 'scan' });
+      await vi.waitFor(async () => expect((await list('unknown')).faces).toHaveLength(27));
+    } finally {
+      detector.mockRestore();
+    }
+    const ids = (await list('unknown')).faces.map((face: { id: string }) => face.id);
+    const last = ids.pop();
+    for (const face of ids) await change({ action: 'ignore', face });
+    await change({ action: 'create', face: last, name: 'Ash' });
+    await change({ action: 'forget', person: (await list('overview')).people[0].id, disposition: 'ignore' });
+    const ignored = await list('ignored');
+    expect(ignored).toMatchObject({ counts: { ignored: 27 }, more: false });
+    expect(ignored.faces.map((face: { id: string }) => face.id)).toEqual([last, ...ids.slice(-24).reverse()]);
+    await change({ action: 'reset', face: ids[0] });
+    await change({ action: 'ignore', face: ids[0] });
+    expect((await list('ignored')).faces[0].id).toBe(ids[0]);
+    expect((await admin('GET', `${url}?path=crowd.png`)).json().faces).toHaveLength(27);
+  });
+
   it('scans existing and new photos locally, suggests but never assigns, and isolates people by login', async () => {
     await enroll();
     const member = cookieOf((await redeem((await invite('Sam')).token)).done);

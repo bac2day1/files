@@ -269,7 +269,8 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 ## Known people
 
 - Open **Settings → Known people → Review**, or expand **People in this photo** in Quick Look or Image Enhancement. Use **Identify** to create a person or choose an existing name.
-- **All photos** shows every photo with a confirmed person once. Select a person to filter, or several to see only photos they appear in together. Open a picture for Quick Look, or expand **People in this photo** to change or unlink one face.
+- Start with just the people cards. Select someone to see their photos and the people who appear with them. Each additional selection narrows both lists to photos with everyone selected. **Clear selection** returns to the cards.
+- **Review** shows faces awaiting confirmation. **Ignored** shows up to 25 recently ignored faces, newest first. Open a photo’s **People in this photo** to restore older faces or correct a match.
 - **Circle selected faces** gives each selected person a color and circles their confirmed faces in the gallery. Switch it off without losing your filters. Your browser remembers the switch. The circles never change your photos or downloads.
 - **Edit** changes a name and cover face. **Merge** moves a duplicate’s faces to the person you keep. **Remove** sends the faces to Review or Ignored without deleting photos or affecting logins.
 - **Scan for people** checks just that photo. **Rescan library** checks your entire library. Both keep confirmed names and ignored faces. The scanner takes a closer look at uncertain faces locally, without using cloud credits. Rescan older photos to pick up missed faces.

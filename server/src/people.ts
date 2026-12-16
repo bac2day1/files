@@ -122,6 +122,13 @@ export class People {
         face TEXT PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
         x REAL, y REAL, radius REAL
       );
+      CREATE TABLE IF NOT EXISTS ignored_order(
+        sequence INTEGER PRIMARY KEY, face TEXT NOT NULL UNIQUE REFERENCES faces(id) ON DELETE CASCADE
+      );
+      CREATE TRIGGER IF NOT EXISTS track_ignored AFTER UPDATE OF ignored ON faces BEGIN
+        DELETE FROM ignored_order WHERE face=NEW.id;
+        INSERT INTO ignored_order(face) SELECT NEW.id WHERE NEW.ignored=1;
+      END;
     `);
     this.schedule();
   }
@@ -280,22 +287,26 @@ export class People {
   }
 
   list(rel: string | undefined, filter: string, offset: number, selected: string[]) {
+    // Use the full set of shared photos for both the cards and the paginated gallery.
+    const selection = JSON.stringify(selected);
+    const matching = !rel && filter === 'photos' && selected.length
+      ? `SELECT path FROM faces WHERE person IN (SELECT value FROM json_each(?)) GROUP BY path HAVING COUNT(DISTINCT person)=?`
+      : '';
+    const args = matching ? [selection, selected.length] : [];
     const people = this.db.prepare(`SELECT p.id, p.name, COUNT(DISTINCT f.path) AS photos,
+      ${matching ? `COUNT(DISTINCT f.path) FILTER (WHERE f.path IN (${matching})) AS together,` : ''}
       COALESCE(MAX(f.id) FILTER (WHERE f.id=c.face), MIN(f.id)) AS cover
       FROM people p LEFT JOIN faces f ON f.person=p.id LEFT JOIN covers c ON c.person=p.id
-      GROUP BY p.id ORDER BY p.name`).all();
+      GROUP BY p.id ORDER BY p.name`).all(...args);
     const counts = this.db.prepare(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE person IS NULL AND ignored=0) AS unknown,
       COUNT(*) FILTER (WHERE ignored=1) AS ignored, COUNT(DISTINCT path) FILTER (WHERE person IS NOT NULL) AS photos FROM faces`).get();
     const scanning = !!(this.running || this.timer);
     const failed = this.db.prepare('SELECT COUNT(*) AS count FROM images WHERE failed=1').get()!.count;
     const status = { people, counts, scanning, remaining: this.remaining, failed, error: this.error };
+    if (!rel && filter === 'overview') return { ...status, faces: [], more: false };
     if (!rel && filter === 'photos') {
-      // Filter groups, not individual faces: keep every confirmed name on a matching photo.
-      const together = selected.length ? `HAVING COUNT(DISTINCT person) FILTER (WHERE person IN (SELECT value FROM json_each(?)))=?` : '';
-      const selection = JSON.stringify(selected);
-      const args = selected.length ? [selection, selected.length] : [];
       const rows = this.db.prepare(`SELECT path, rev, group_concat(DISTINCT person) AS ids, COUNT(*) OVER () AS total
-        FROM faces JOIN images USING(path) WHERE person IS NOT NULL GROUP BY path ${together}
+        FROM faces JOIN images USING(path) WHERE person IS NOT NULL ${matching ? `AND path IN (${matching})` : ''} GROUP BY path
         ORDER BY path LIMIT 60 OFFSET ?`).all(...args, offset);
       const positions = this.db.prepare(`SELECT person,x,y,radius FROM faces JOIN face_positions ON face=faces.id
         WHERE path=? AND radius IS NOT NULL AND person IN (SELECT value FROM json_each(?))`);
@@ -306,9 +317,15 @@ export class People {
       const total = Number(rows[0]?.total ?? 0);
       return { ...status, photos, total, faces: [], more: offset + photos.length < total };
     }
-    const where = rel ? 'path=?' : filter === 'unknown' ? 'person IS NULL AND ignored=0' : filter === 'ignored' ? 'ignored=1' : 'person=?';
-    const args = rel ? [rel] : filter === 'unknown' || filter === 'ignored' ? [] : [filter];
-    const rows = this.db.prepare(`SELECT id,path,person,ignored,descriptor FROM faces WHERE ${where} ORDER BY path,id LIMIT 61 OFFSET ?`).all(...args, offset);
+    if (!rel && filter === 'ignored') {
+      // Older reviews only recorded the flag. Fall back to scan order for those faces.
+      const rows = this.db.prepare(`SELECT id,path,person FROM faces LEFT JOIN ignored_order ON face=faces.id
+        WHERE ignored=1 ORDER BY sequence DESC,faces.rowid DESC LIMIT 25`).all();
+      return { ...status, faces: rows.map((face) => ({ ...face, ignored: true })), more: false };
+    }
+    const where = rel ? 'path=?' : filter === 'unknown' ? 'person IS NULL AND ignored=0' : 'person=?';
+    const faceArgs = rel ? [rel] : filter === 'unknown' ? [] : [filter];
+    const rows = this.db.prepare(`SELECT id,path,person,ignored,descriptor FROM faces WHERE ${where} ORDER BY path,id LIMIT 61 OFFSET ?`).all(...faceArgs, offset);
     const samples = new Map<string, Float32Array[]>();
     if (rows.some((row) => !row.person && !row.ignored)) {
       const examples = this.db.prepare(`SELECT person,descriptor FROM (
