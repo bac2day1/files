@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest a way to make Files more useful.
+body:
+  - type: textarea
+    attributes:
+      label: What are you trying to do?
+      description: Use an example without personal information.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How should it work?
+      description: Describe the experience you want and any workaround you use today.
+    validations:
+      required: true

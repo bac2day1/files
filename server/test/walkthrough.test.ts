@@ -19,6 +19,15 @@ describe('the guide given to new people', () => {
     for (const code of scripts) expect(() => new Function(code)).not.toThrow();
   });
 
+  it.each([TARGET, SIZZLE])('embeds both sides of the photo comparison for offline use in %s', (file) => {
+    const page = fs.readFileSync(file, 'utf8');
+    const photos = Array.from(page.matchAll(/<img src="data:image\/jpeg;base64,([^"]+)"/g), (match) =>
+      Buffer.from(match[1]!, 'base64'));
+    expect(photos).toHaveLength(2);
+    expect(photos[0]!.equals(photos[1]!)).toBe(false);
+    expect(page).not.toContain('src="screenshots/');
+  });
+
   it('has a sizzle page cut from the current walkthrough', () => {
     const page = fs.readFileSync(SIZZLE, 'utf8');
     expect(page, 'run: node scripts/pack-walkthrough.mjs').toBe(sizzle(fs.readFileSync(SOURCE, 'utf8')));

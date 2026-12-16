@@ -4,7 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Files · The interactive tour</title>
-<meta name="description" content="A guided, hands-on tour of Files, a private cloud drive you run yourself.">
+<meta name="description" content="Explore Files, a self-hosted drive for files and photos. Try a real before-and-after photo edit, search documents and see how sharing works.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Files · Your drive. Your photos. Your rules.">
+<meta property="og:description" content="Self-hosted file sharing and photo editing with Docker. Try the interactive tour.">
+<meta property="og:image" content="https://bac2day1.github.io/files/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Files on a desktop with a mountain lake photo in front of the file browser">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 :root{--bg:#0d1117;--panel:#151b24;--panel2:#1c2430;--line:#263041;--text:#e8edf5;--muted:#8d99ab;--accent:#5aa2ff;--ok:#3fb97a;--warn:#f0b341;--bad:#ef6b73;--shield:#9b7bff;--bolt:#f5b83d}
 @media (prefers-color-scheme:light){:root{--bg:#f5f7fb;--panel:#fff;--panel2:#eef2f8;--line:#d9e0ec;--text:#18202c;--muted:#5d6b80;--accent:#1f6feb}}
@@ -100,6 +108,20 @@ footer{margin-top:60px;color:var(--muted);font-size:14px}
 .r-hero h2 span{display:block;background:linear-gradient(90deg,#5aa2ff,#9b7bff 50%,#ff8a5b);-webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:.06em}
 .r-sub{font-size:clamp(18px,2.2vw,23px);line-height:1.4;margin:0 auto 12px;max-width:38ch;font-weight:600}
 .r-explain{color:var(--muted);max-width:62ch;margin:0 auto 30px}
+.r-photos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px;text-align:left;margin:24px 0}
+.r-photos p{margin:0;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:16px;color:var(--muted);font-size:15px}
+.r-photos strong{display:block;color:var(--text);font-size:17px;margin-bottom:4px}
+.r-compare{position:absolute;inset:0;z-index:1;--split:50%;background:#122238;overflow:hidden}
+.r-compare img,.r-compare input{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;margin:0}
+.r-compare img+img{clip-path:inset(0 0 0 var(--split))}
+.r-compare b{position:absolute;top:5%;left:3%;font-size:clamp(11px,1.6vw,16px);background:#08111dd9;color:white;border-radius:40px;padding:4px 12px}
+.r-compare b+b{left:auto;right:3%}
+.r-compare i{position:absolute;top:0;bottom:0;left:var(--split);width:2px;background:white;box-shadow:0 0 8px #0008;transform:translateX(-50%)}
+.r-compare i:after{content:'‹  ›';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:pre;display:grid;place-items:center;width:clamp(28px,5vw,46px);aspect-ratio:1;border-radius:50%;background:white;box-shadow:0 3px 15px #0006;color:#162135;font:bold 20px system-ui}
+.r-compare input{opacity:0;cursor:ew-resize;touch-action:pan-y;appearance:none}
+.r-compare input::-webkit-slider-thumb{appearance:none;width:1px;height:1px}
+.r-compare input::-moz-range-thumb{width:1px;height:1px;border:0}
+.r-compare:focus-within{outline:3px solid #86d6ff;outline-offset:-4px;border-radius:14px}
 .r-reel{position:relative;isolation:isolate;overflow:hidden;text-align:left;border-radius:26px;padding:16px 16px 12px;background:radial-gradient(120% 90% at 50% 0%,#15233d 0%,#0a0f18 62%,#06090f 100%);border:1px solid #1e2a3d;box-shadow:0 40px 90px -40px rgba(30,80,170,.7)}
 .r-glow{position:absolute;inset:-35%;z-index:-1;background:conic-gradient(from 0deg,rgba(90,162,255,.26),rgba(155,123,255,.2),rgba(255,138,91,.18),rgba(63,185,122,.16),rgba(90,162,255,.26));filter:blur(70px);animation:r-spin 26s linear infinite}
 @keyframes r-spin{to{transform:rotate(1turn)}}
@@ -381,20 +403,34 @@ footer{margin-top:60px;color:var(--muted);font-size:14px}
 <main>
   <div class="r-hero">
     <h2>Your own cloud drive.<span>On your own hardware.</span></h2>
-    <p class="r-sub">Store, find, stream, edit and share everything you own, from a private drive that answers only to you.</p>
-    <p class="r-explain">Files turns a computer you own into your personal Google Drive. Sign in with a fingerprint, open almost anything right in the browser, and send links or upload passes you can switch off any time. Nothing leaves your machine unless you share it.</p>
+    <p class="r-sub">Find a document. Restore a photo. Share a folder.</p>
+    <p class="r-explain">Run Files in Docker. Edit in your browser, keep originals on your disk and decide which photos, if any, go to a cloud editor.</p>
     <div class="r-reel" id="reel" role="region" aria-label="Files in action: a short animated tour">
       <div class="r-glow" aria-hidden="true"></div>
-      <div class="r-box"><div class="r-stage" id="rStage" aria-hidden="true"></div></div>
+      <div class="r-box">
+        <div class="r-stage" id="rStage" aria-hidden="true"></div>
+        <div class="r-compare" id="rCompare" hidden>
+          <img src="screenshots/lake-before.jpg" alt="A dim sample photo of a boat on an alpine lake">
+          <img src="screenshots/lake-after.jpg" alt="The same scene after local 2× upscaling and light and color correction">
+          <b>Before</b><b>After · 2×</b><i aria-hidden="true"></i>
+          <input type="range" min="0" max="100" value="50" aria-label="Compare the sample photo before and after enhancement">
+        </div>
+      </div>
       <div class="r-foot">
         <div class="r-cap" id="rCap"><b class="r-verb" id="rVerb">Store it.</b><span class="r-line" id="rLine">Drag in photos, videos and documents. A live tray shows the speed and time left.</span></div>
         <div class="r-ctl"><div class="r-chips" id="rChips"></div><button class="r-play" id="rPlay" type="button" aria-label="Pause the tour"></button></div>
       </div>
     </div>
+    <div class="r-photos">
+      <p><strong>Edit a whole trip</strong>Apply a saved profile to the batch. Fine-tune each shot, remove backgrounds or upscale 2× or 4×.</p>
+      <p><strong>Find a familiar face</strong>Review local face suggestions. Search confirmed names and tags, or explore a photo’s GPS map.</p>
+      <p><strong>Keep the original</strong>Compare versions and restore an earlier edit. Download JPG, PNG, WebP, GIF, TIFF or the original file.</p>
+    </div>
+    <a class="btn primary" href="https://github.com/bac2day1/files#run-it-yourself">Get started with Docker</a>
   </div>
 
   <section class="area" id="tour">
-    <header><div class="badge-big">🎬</div><div><h3>The guided tour</h3><p>Nine stops. Click any screenshot to enlarge it.</p></div></header>
+    <header><div class="badge-big">🎬</div><div><h3>The guided tour</h3><p>Ten stops. Click any screenshot to enlarge it.</p></div></header>
 
     <article class="step" id="t1">
       <div class="txt"><div class="num">1</div>      <h4>Sign in with a touch</h4>
@@ -458,6 +494,12 @@ footer{margin-top:60px;color:var(--muted);font-size:14px}
         <p>In Settings → <b>People</b> (only you see it) type a name and Files gives you a one-time invite, as a link <i>and</i> a QR code, just like a share. The person opens it, creates their own passkey, and gets a completely separate drive with every feature you have.</p>
         <ul><li>You cannot see their files, links or history. You see only their name, how much space they use and when they last signed in.</li><li>They sign in with a passkey only: no authenticator code, no backup codes.</li><li>Lost or stolen device? Open <b>Passkeys</b> to remove that one key (they are signed out everywhere at once), then send a <b>New link</b>. You can only remove passkeys, never add them for someone.</li><li>You can also re-invite, switch someone off (nothing is deleted), or delete them by typing their name.</li></ul></div>
       <div class="vis"><div class="note"><b>Locked down on purpose.</b> Removing a passkey can only lock someone out, never let anyone in. Invite links work once, expire after 7 days, and are stored hashed, so a leaked database cannot be used to sign up.</div></div>
+    </article>
+    <article class="step" id="t10">
+      <div class="txt"><div class="num">10</div><h4>Enhance a photo without losing the original</h4>
+        <p>Select pictures → <b>Enhance</b>. Save a favorite recipe, apply it to the batch and adjust individual shots.</p>
+        <ul><li>Scroll over a detail to zoom. Drag the divider to compare and save a new version.</li><li>Use local tools for free or send a photo and instructions to a configured cloud editor.</li><li>The lake sample is AI-generated. Files brightened it and doubled its width and height locally.</li></ul></div>
+      <div class="vis"><img class="shot" src="screenshots/enhance.jpg" alt="Comparing the original lake photo with a 2× local edit" loading="lazy"></div>
     </article>
   </section>
 
@@ -796,7 +838,7 @@ b.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smooth'})
 })();
 </script>
 <script>
-/* Sizzle reel: a scripted, looping mock of the app. Everything is drawn here, so the guide stays a single file. */
+/* Sizzle reel: scripted scenes plus a real, locally enhanced sample. */
 (function(){
 var S=document.getElementById('rStage');if(!S)return;
 var box=S.parentNode,reel=document.getElementById('reel'),cap=document.getElementById('rCap'),verb=document.getElementById('rVerb'),line=document.getElementById('rLine'),chipsEl=document.getElementById('rChips'),playBtn=document.getElementById('rPlay');
@@ -888,6 +930,13 @@ function at(ms,fn){R.ev.push({t:ms,fn:fn})}
 function type(el,text,start,per){Array.from(text).forEach(function(c,i){at(start+i*per,function(){el.textContent+=c})})}
 function fire(upto){while(R.k<R.ev.length&&R.ev[R.k].t<=upto){var e=R.ev[R.k++];try{e.fn()}catch(err){}}}
 
+var comparison=document.getElementById('rCompare'),slider=comparison.querySelector('input');
+function split(value){
+  slider.value=value;
+  comparison.style.setProperty('--split',slider.value+'%');
+}
+slider.onpointerdown=slider.onfocus=function(){setPlay(false)};
+slider.oninput=function(){setPlay(false);split(slider.value)};
 var SC=[
 {n:'Store',v:'Store it.',l:'Drag in photos, videos and documents. A live tray shows the speed and time left.',c:'#5aa2ff',d:7000,f:function(){
   nav('Trips');crumb(['Home','Trips'],BT);list([TRIPS[3]]);
@@ -905,6 +954,9 @@ var SC=[
   at(3300,function(){q('.k-s').textContent='29 MB/s · 2 s left'});
   U.forEach(function(u,i){at(2150+u[1],function(){var it=qa('.r-up')[i],sp=it.querySelector('span');it.querySelector('.r-bar2').classList.add('ok');sp.className='ok';sp.textContent='Done';q('.k-h').textContent=i===2?'All 3 uploaded':(i+1)+' of 3 uploaded';if(i===2)q('.k-s').textContent='Finished';add(u[0])})});
   at(6300,function(){on('.r-tray','out')});
+}},
+{n:'Enhance',v:'See the difference.',l:'Drag the divider to compare a real local edit of a generated sample. 900 × 600 → 1800 × 1200.',c:'#74daed',d:8400,photo:true,f:function(){
+  comparison.hidden=false;split(50);
 }},
 {n:'Find',v:'Find it.',l:'Search reads inside your documents, not just their names, and shows the exact line.',c:'#f5b83d',d:6800,f:function(){
   nav('Home');crumb(['Home'],BH);list(HOME);place(700,440);
@@ -1023,7 +1075,7 @@ var chips=SC.map(function(s,j){var b=document.createElement('button');b.type='bu
 function fillEl(){return chips[R.i].querySelector('i>b')}
 function go(i,jump){
   R.i=(i+SC.length)%SC.length;R.t=0;R.k=0;R.ev=[];base();
-  var s=SC[R.i];s.f();R.ev.sort(function(a,b){return a.t-b.t});
+  var s=SC[R.i];comparison.hidden=true;S.hidden=!!s.photo;s.f();R.ev.sort(function(a,b){return a.t-b.t});
   reel.style.setProperty('--rc',s.c);verb.textContent=s.v;line.textContent=s.l;
   cap.classList.remove('in');void cap.offsetWidth;cap.classList.add('in');
   S.classList.remove('swap');void S.offsetWidth;S.classList.add('swap');
@@ -1038,7 +1090,11 @@ fit();if(window.ResizeObserver)new ResizeObserver(fit).observe(box);else window.
 if(window.IntersectionObserver)new IntersectionObserver(function(es){R.vis=es[0].isIntersecting},{threshold:.15}).observe(reel);
 function tick(now){
   var dt=R.last?Math.min(100,now-R.last):0;R.last=now;
-  if(R.play&&R.vis&&!document.hidden){var d=SC[R.i].d;R.t+=dt;fire(R.t);fillEl().style.width=Math.min(100,R.t/d*100)+'%';if(R.t>=d)go(R.i+1)}
+  if(R.play&&R.vis&&!document.hidden){
+    var d=SC[R.i].d;R.t+=dt;fire(R.t);
+    if(SC[R.i].photo)split(50+34*Math.sin(2*Math.PI*R.t/d));
+    fillEl().style.width=Math.min(100,R.t/d*100)+'%';if(R.t>=d)go(R.i+1)
+  }
   requestAnimationFrame(tick);
 }
 setPlay(!reduce);go(0);requestAnimationFrame(tick);

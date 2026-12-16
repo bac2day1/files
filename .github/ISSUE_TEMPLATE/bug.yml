@@ -1,0 +1,25 @@
+name: Bug report
+description: Something in Files isn't working as expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is **public**. Use fictional data. Remove keys, personal photos, locations, logs with private details and share links.
+        [Report security issues privately instead.](https://github.com/bac2day1/files/security/advisories/new)
+  - type: input
+    attributes:
+      label: Version and setup
+      description: Include the Files version or commit, installation method, device and browser.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce with sample files
+      description: Include file types and approximate sizes if relevant.
+    validations:
+      required: true

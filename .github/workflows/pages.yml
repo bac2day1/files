@@ -1,0 +1,41 @@
+name: Publish the tour
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/walkthrough.html
+      - docs/sizzle.html
+      - docs/screenshots/**
+      - docs/social-preview.png
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency: pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Assemble the public tour
+        run: |
+          mkdir _site
+          cp docs/walkthrough.html _site/index.html
+          cp docs/sizzle.html docs/social-preview.png _site/
+          cp -R docs/screenshots _site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v5

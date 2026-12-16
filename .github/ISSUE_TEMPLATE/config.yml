@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue privately
+    url: https://github.com/bac2day1/files/security/advisories/new
+    about: Please keep security reports out of public issues.
+  - name: Take the interactive tour
+    url: https://bac2day1.github.io/files/
+    about: Explore the features and find setup instructions.

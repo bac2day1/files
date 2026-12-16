@@ -10,8 +10,13 @@ export const TARGET = path.join(root, 'server', 'assets', 'walkthrough.html');
 
 const HIDE_EMPTY = '<style>.shots2:not(:has(img)){display:none}.vis:not(:has(img)):not(:has(.note)){display:none}</style>';
 
+function embedComparison(html) {
+  return html.replace(/src="(screenshots\/lake-(?:before|after)\.jpg)"/g, (_, file) =>
+    `src="data:image/jpeg;base64,${fs.readFileSync(path.join(root, 'docs', file)).toString('base64')}"`);
+}
+
 export function pack(html) {
-  return html.replace(/<img\b[^>]*\bclass="shot[^"]*"[^>]*>/g, '').replace('</head>', `${HIDE_EMPTY}\n</head>`);
+  return embedComparison(html.replace(/<img\b[^>]*\bclass="shot[^"]*"[^>]*>/g, '')).replace('</head>', `${HIDE_EMPTY}\n</head>`);
 }
 
 // docs/sizzle.html: just the hero reel and "Run it yourself", cut from the walkthrough so the two never drift.
@@ -32,7 +37,7 @@ navigator.clipboard.writeText(t).then(function(){b.textContent='Copied ✓';setT
 export function sizzle(html) {
   const head = cut(html, '<!doctype html>', '</head>')
     .replace(/<title>[^<]*<\/title>/, '<title>Files · Your own cloud drive</title>')
-    .replace(/(<meta name="description" content=")[^"]*/, '$1Files is a private cloud drive you run yourself: store, find, stream, edit and share everything you own.');
+    .replace(/(<meta name="description" content=")[^"]*/, '$1See Files in action: enhance photos, edit documents and share from a drive on your own hardware.');
   const hero = cut(html, '<div class="r-hero">', '<section class="area" id="tour">');
   const run = cut(html, '<section class="area" id="run">', '<h2 id="explorer"').replace(' (match the cards above)', '');
   const reel = html.match(/<script>\s*\/\* Sizzle reel[\s\S]*?<\/script>/);
@@ -42,7 +47,7 @@ export function sizzle(html) {
 </head>
 <body>
 <main class="sz">
-  ${hero}
+  ${embedComparison(hero)}
 
   ${run}
 

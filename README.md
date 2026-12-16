@@ -1,17 +1,30 @@
 <h1 align="center">Files</h1>
 
-<p align="center"><b>Your own private cloud drive. One small container, your hardware, your rules.</b><br>
-Drop files in, organize them, edit documents right in the browser, and hand out secure links, passes and QR codes, all behind an authenticator-app or passkey login.</p>
+<p align="center"><b>A self-hosted drive for your files and photos.</b><br>
+Search inside documents, enhance photos and share expiring links from your browser.<br>
+One Docker container. Plain folders on your own hardware.</p>
 
 <p align="center">
-<a href="docs/walkthrough.html"><b>Take the interactive tour</b></a> &nbsp;·&nbsp;
+<a href="https://bac2day1.github.io/files/"><b>Take the interactive tour</b></a> &nbsp;·&nbsp;
+<a href="https://bac2day1.github.io/files/sizzle.html">Watch the highlights</a> &nbsp;·&nbsp;
 <a href="#run-it-yourself">Run it yourself</a> &nbsp;·&nbsp;
-<a href="#on-your-phone">Put it on your phone</a>
+<a href="#image-enhancement">Photo tools</a>
 </p>
 
-![The home screen: favorites and folders on the left, sortable file list with hover actions](docs/screenshots/home.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home.png">
+  <img src="docs/screenshots/light-theme.png" alt="Files showing favorite documents, folders and sharing controls">
+</picture>
 
-*Every screenshot here uses made-up sample files.*
+## From a batch of photos to a finished print
+
+![Image Enhancement comparing a lake photo before and after local 2× upscaling with scenery and shadow corrections](docs/screenshots/enhance.jpg)
+
+*Sample files only. The lake scene is AI-generated. The comparison shows a real built-in edit, from 900 × 600 to 1800 × 1200.*
+
+- **Compare before saving.** Drag the divider, scroll to zoom into a detail and save a new version or download a copy.
+- **Work in batches.** Apply a saved profile to every picture, then tune each one. Upscale 2× or 4× locally, remove backgrounds or connect an optional cloud editor.
+- **Find photos again.** Search embedded tags and confirmed names. Review face suggestions locally, check the camera and date, or explore a pinned GPS map.
 
 ## Why you will like it
 
@@ -52,7 +65,7 @@ I want to run "Files", a private self-hosted file host, from https://github.com/
 7. Finish by telling me how to back up (the /data volume), how to update, and how to add Files to my phone's home screen.
 ```
 
-Your agent needs access to the repository. If it is private, sign in to GitHub first (`gh auth login`) or download the ZIP for it.
+Prefer to install it yourself? [Download the source ZIP](https://github.com/bac2day1/files/archive/refs/heads/main.zip) or use Git below.
 
 ### A. Try it on this computer (2 minutes)
 
@@ -329,3 +342,8 @@ docs         Interactive tour, sizzle page (generated from the tour), screenshot
 - Approval alerts check for new uploads every few seconds. **Deny** deletes the file for good.
 - Trashing an item permanently turns off its links and passes.
 - [docs/setup-guide.html](docs/setup-guide.html) is the maintainer's own ZimaOS/Portainer deployment; use it for ideas, not as a requirement.
+
+## Community and license
+
+- [Contribute](CONTRIBUTING.md) · [Report a bug or request a feature](https://github.com/bac2day1/files/issues/new/choose) · [Report a security issue privately](SECURITY.md)
+- Copyright © 2026 bac2day1. Files is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). If you modify Files and let people use that version over a network, offer those users its corresponding source code. Third-party components retain their own licenses.
