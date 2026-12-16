@@ -140,7 +140,7 @@ export function registerAdminApi(
       const opens = currentTenant().stats.opens();
       const dirents = await fs.promises.readdir(target.abs, { withFileTypes: true });
       const earlier = new Map<string, number>();
-      for (const v of store.data.versions) earlier.set(v.path, (earlier.get(v.path) ?? 0) + 1);
+      for (const v of store.data.versions) if (!v.trashId) earlier.set(v.path, (earlier.get(v.path) ?? 0) + 1);
       const entries = [];
       for (const d of dirents) {
         if (d.name.startsWith('.') || (!d.isDirectory() && !d.isFile())) continue;
@@ -317,15 +317,51 @@ export function registerAdminApi(
     api.get('/api/trash', async () => {
       const items = [...store.data.trash].sort((a, b) => b.deletedAt - a.deletedAt);
       const days = store.data.settings.trashDays;
+      const versionCounts = new Map<string, number>();
+      for (const v of store.data.versions) if (v.trashId) versionCounts.set(v.trashId, (versionCounts.get(v.trashId) ?? 0) + 1);
       return {
-        items: items.map((t) => ({ ...t, purgeAt: days ? t.deletedAt + days * 24 * 3600 * 1000 : null })),
+        items: items.map((t) => ({
+          ...t,
+          purgeAt: days ? t.deletedAt + days * 24 * 3600 * 1000 : null,
+          versions: versionCounts.get(t.id) ?? 0,
+        })),
         trashDays: days,
         totalBytes: items.reduce((n, t) => n + t.size, 0),
       };
     });
 
-    api.post<{ Params: { id: string } }>('/api/trash/:id/restore', async (req) => {
-      const out = await library.restore(req.params.id);
+    /** Scans the versions folder for copies whose file is gone. `dryRun` only reports what would be removed. */
+    api.post<{ Body: { dryRun?: boolean } | undefined }>('/api/versions/cleanup', async (req) => {
+      const report = await library.tidyVersions({ dryRun: req.body?.dryRun !== false, graceMs: 0 });
+      if (req.body?.dryRun === false) changed();
+      return report;
+    });
+
+    api.get<{ Params: { id: string } }>('/api/trash/:id/versions', async (req) => {
+      const item = store.data.trash.find((t) => t.id === req.params.id);
+      if (!item) throw new HttpError(404, 'That item is no longer in Trash');
+      return {
+        versions:
+          item.type === 'file'
+            ? library.trashVersions(item.id).map(({ id, savedAt, replacedAt, size, reason, photoNote, photoExt }) => ({ id, savedAt, replacedAt, size, reason, photoNote, photoExt }))
+            : [],
+      };
+    });
+
+    api.get<{ Params: { id: string }; Querystring: { version?: string } }>('/api/trash/:id/versions/download', async (req, reply) => {
+      const { abs, record, item } = await library.trashVersionPath(req.params.id, String(req.query.version ?? ''));
+      const stat = await fs.promises.stat(abs);
+      return sendFile(req, reply, abs, stat, {
+        mime: 'application/octet-stream',
+        download: true,
+        fileName: record.photoExt ? withExtension(item.name, record.photoExt) : item.name,
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    });
+
+    api.post<{ Params: { id: string }; Body: { version?: string } | undefined }>('/api/trash/:id/restore', async (req) => {
+      const version = typeof req.body?.version === 'string' ? req.body.version : undefined;
+      const out = await library.restore(req.params.id, version);
       changed();
       return out;
     });

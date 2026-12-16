@@ -527,6 +527,88 @@ describe('photo tools', () => {
     expect(data[(402 * 692 + 346) * 4 + 3]).toBeGreaterThan(240);
   }, 15000);
 
+  it('runs photo enhancements as polled async jobs, enforces per-user locking, and releases the lock after errors', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    await uploadAdmin('', edit.path, await sharp(scene).resize(120, 120).jpeg().toBuffer());
+    const edited = await sharp(scene).resize(240, 240).png().toBuffer();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'gpt-image-1.5' }] }))
+      .mockImplementationOnce(async () => {
+        await firstGate;
+        return Response.json({ data: [{ b64_json: edited.toString('base64') }] });
+      })
+      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+    try {
+      const started = await admin('POST', '/api/photos/jobs', { ...edit, service: 'openai', action: 'restore', model: 'gpt-image-1.5' });
+      expect(started.statusCode).toBe(202);
+      const { id } = started.json();
+      expect((await admin('POST', '/api/photos/jobs', { ...edit, service: 'openai', action: 'restore', model: 'gpt-image-1.5' })).statusCode).toBe(409);
+      expect((await admin('GET', `/api/photos/jobs/${id}`)).json().status).toBe('running');
+      releaseFirst();
+      let done: { status: string; result?: { id: string; width: number; height: number } } = { status: 'running' };
+      await vi.waitFor(async () => {
+        done = (await admin('GET', `/api/photos/jobs/${id}`)).json();
+        expect(done.status).toBe('done');
+      }, { timeout: 10000, interval: 50 });
+      expect(done.result).toMatchObject({ width: 240, height: 240 });
+      expect((await admin('GET', `/api/photos/jobs/${id}`)).statusCode).toBe(404);
+      expect((await admin('GET', `/api/photos/${done.result!.id}`)).statusCode).toBe(200);
+
+      // An erroring job reports its failure via polling and releases the lock for the next photo.
+      const failing = await admin('POST', '/api/photos/jobs', { ...edit, service: 'openai', action: 'restore', model: 'gpt-image-1.5' });
+      expect(failing.statusCode).toBe(202);
+      let failed: { status: string; statusCode?: number; error?: string } = { status: 'running' };
+      await vi.waitFor(async () => {
+        failed = (await admin('GET', `/api/photos/jobs/${failing.json().id}`)).json();
+        expect(failed.status).toBe('error');
+      }, { timeout: 10000, interval: 50 });
+      expect(failed.statusCode).toBe(422);
+      expect(failed.error).toContain('502');
+
+      const next = await admin('POST', '/api/photos/jobs', { ...edit, upscale: 1 });
+      expect(next.statusCode).toBe(202);
+      await vi.waitFor(async () => {
+        expect((await admin('GET', `/api/photos/jobs/${next.json().id}`)).json().status).toBe('done');
+      }, { timeout: 10000, interval: 50 });
+    } finally {
+      releaseFirst();
+      transport.mockRestore();
+    }
+  }, 15000);
+
+  it('upscales larger photos across parallel worker bands with exact dimensions and smooth boundaries', async () => {
+    await enroll();
+    const gradient = Buffer.alloc(520 * 520 * 3);
+    for (let y = 0; y < 520; y++) {
+      for (let x = 0; x < 520; x++) {
+        const i = (y * 520 + x) * 3;
+        gradient[i] = Math.round((x / 519) * 255);
+        gradient[i + 1] = Math.round((y / 519) * 255);
+        gradient[i + 2] = 128;
+      }
+    }
+    const source = await sharp(gradient, { raw: { width: 520, height: 520, channels: 3 } }).png().toBuffer();
+    await uploadAdmin('', 'gradient.png', source);
+    const draft = await admin('POST', '/api/photos', { ...edit, path: 'gradient.png', upscale: 2 });
+    expect(draft.statusCode, draft.body).toBe(200);
+    expect(draft.json()).toMatchObject({ width: 1040, height: 1040, localScale: 2 });
+    const result = await admin('GET', `/api/photos/${draft.json().id}`);
+    const { data, info } = await sharp(result.rawPayload).raw().toBuffer({ resolveWithObject: true });
+    expect(info).toMatchObject({ width: 1040, height: 1040, channels: 4 });
+    // Verify no seam across the midpoint band boundary (rows 519 and 520).
+    let maxDiff = 0;
+    for (let x = 20; x < 1020; x++) {
+      const a = (519 * 1040 + x) * 4;
+      const b = (520 * 1040 + x) * 4;
+      maxDiff = Math.max(maxDiff, Math.abs(data[a]! - data[b]!), Math.abs(data[a + 1]! - data[b + 1]!));
+    }
+    expect(maxDiff).toBeLessThan(8);
+  }, 30000);
+
   it('requests a maximum-quality Sunburst edit at the photo aspect ratio without any optional enhancements', async () => {
     await app.close();
     await start({ photoKeys: { openai: 'test-only' } });
@@ -1104,6 +1186,111 @@ describe('trash and versions', () => {
     expect(fs.readFileSync(path.join(dataDir, 'files', 'note.txt'), 'utf8')).toBe('one');
     expect((await admin('GET', '/api/versions?path=note.txt')).json().versions.length).toBeGreaterThanOrEqual(2);
     expect((await admin('DELETE', `/api/versions?path=note.txt&id=${one.id}`)).statusCode).toBe(200);
+  });
+
+  it('keeps earlier copies with a deleted file, so a new file with the same name starts fresh', async () => {
+    await enroll();
+    await putFile('', 'note.txt', 'one');
+    await putFile('', 'note.txt', 'two', 'replace');
+    await putFile('', 'note.txt', 'three', 'replace');
+    const versionFiles = () => fs.readdirSync(path.join(dataDir, 'versions'));
+    expect(versionFiles()).toHaveLength(2);
+
+    await admin('DELETE', '/api/files?path=note.txt');
+    const item = (await admin('GET', '/api/trash')).json().items[0];
+    expect(item.versions).toBe(2);
+
+    // A new file with the same name has no history, and its own copies stay separate.
+    await putFile('', 'note.txt', 'fresh');
+    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions).toHaveLength(0);
+    await putFile('', 'note.txt', 'fresher', 'replace');
+    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions).toHaveLength(1);
+    expect((await admin('GET', '/api/trash')).json().items[0].versions).toBe(2);
+
+    const listed = (await admin('GET', `/api/trash/${item.id}/versions`)).json().versions as { id: string }[];
+    expect(listed).toHaveLength(2);
+    expect((await admin('GET', `/api/trash/${item.id}/versions/download?version=${listed[0]!.id}`)).body).toBe('two');
+
+    // Putting it back lands under a new name; its history comes along.
+    const back = (await admin('POST', `/api/trash/${item.id}/restore`)).json().path as string;
+    expect(back).not.toBe('note.txt');
+    expect((await admin('GET', `/api/versions?path=${encodeURIComponent(back)}`)).json().versions).toHaveLength(2);
+    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions).toHaveLength(1);
+    expect(versionFiles()).toHaveLength(3);
+  });
+
+  it('puts back an older copy from Trash, and drops history only when the item is deleted forever', async () => {
+    await enroll();
+    await putFile('', 'note.txt', 'one');
+    await putFile('', 'note.txt', 'two', 'replace');
+    await putFile('', 'note.txt', 'three', 'replace');
+    await admin('DELETE', '/api/files?path=note.txt');
+    const item = (await admin('GET', '/api/trash')).json().items[0];
+    const copies = (await admin('GET', `/api/trash/${item.id}/versions`)).json().versions as { id: string }[];
+    const oldest = copies.at(-1)!;
+
+    expect((await admin('POST', `/api/trash/${item.id}/restore`, { version: 'nope' })).statusCode).toBe(404);
+    expect((await admin('GET', '/api/trash')).json().items).toHaveLength(1);
+    const back = (await admin('POST', `/api/trash/${item.id}/restore`, { version: oldest.id })).json().path as string;
+    expect(fs.readFileSync(path.join(dataDir, 'files', back), 'utf8')).toBe('one');
+    expect((await admin('GET', `/api/versions?path=${encodeURIComponent(back)}`)).json().versions).toHaveLength(3);
+
+    await admin('DELETE', `/api/files?path=${encodeURIComponent(back)}`);
+    await putFile('', 'note.txt', 'other');
+    const gone = (await admin('GET', '/api/trash')).json().items[0].id;
+    expect((await admin('DELETE', `/api/trash/${gone}`)).statusCode).toBe(200);
+    expect(fs.readdirSync(path.join(dataDir, 'versions'))).toEqual([]);
+  });
+
+  it('tidies the versions folder when the app starts', async () => {
+    await enroll();
+    await putFile('', 'note.txt', 'one');
+    await putFile('', 'note.txt', 'two', 'replace');
+    await admin('DELETE', '/api/files?path=note.txt');
+    await putFile('', 'keep.txt', 'a');
+    await putFile('', 'keep.txt', 'b', 'replace');
+    await app.close();
+
+    // Older installs kept history by name only, and bytes can go missing.
+    const dbFile = path.join(dataDir, 'db.json');
+    const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
+    for (const v of db.versions) delete v.trashId;
+    fs.writeFileSync(dbFile, JSON.stringify(db));
+    const keep = db.versions.find((v: { path: string }) => v.path === 'keep.txt');
+    fs.rmSync(path.join(dataDir, 'versions', keep.id));
+    await start();
+
+    await vi.waitFor(async () => {
+      const trash = (await admin('GET', '/api/trash')).json();
+      expect(trash.items[0].versions).toBe(1);
+      expect((await admin('GET', '/api/files')).json().entries.find((e: { name: string }) => e.name === 'keep.txt').versions).toBeUndefined();
+    });
+  });
+
+  it('scans the versions folder on request and removes copies whose file is gone', async () => {
+    await enroll();
+    await putFile('', 'gone.txt', 'one');
+    await putFile('', 'gone.txt', 'two', 'replace');
+    await putFile('', 'stays.txt', 'a');
+    await putFile('', 'stays.txt', 'b', 'replace');
+    const versionsDir = path.join(dataDir, 'versions');
+    fs.writeFileSync(path.join(versionsDir, 'stray'), 'xxxx');
+    // Removed outside the app, so it never went through Trash.
+    fs.rmSync(path.join(dataDir, 'files', 'gone.txt'));
+    // Unrecorded copies are only trusted as leftovers once they are over an hour old.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * 3600 * 1000 });
+    try {
+      const preview = (await admin('POST', '/api/versions/cleanup', { dryRun: true })).json();
+      expect(preview).toMatchObject({ records: 1, strays: 1, bytes: 7 });
+      expect(fs.readdirSync(versionsDir)).toHaveLength(3);
+
+      expect((await admin('POST', '/api/versions/cleanup', { dryRun: false })).json()).toMatchObject({ records: 1, strays: 1 });
+      expect(fs.readdirSync(versionsDir)).toHaveLength(1);
+      expect((await admin('GET', '/api/versions?path=stays.txt')).json().versions).toHaveLength(1);
+      expect((await admin('POST', '/api/versions/cleanup', {})).json()).toMatchObject({ records: 0, strays: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps at most ten earlier copies of a non-text file', async () => {
@@ -1934,6 +2121,12 @@ describe('more than one person', () => {
     const url = `/api/photos/${draft.json().id}`;
     expect((await admin('GET', url)).statusCode).toBe(404);
     expect((await admin('POST', `${url}/save`)).statusCode).toBe(404);
+    const job = await as(member, 'POST', '/api/photos/jobs', { path: 'photo.png', service: 'local', action: 'fix', model: 'auto' });
+    expect(job.statusCode).toBe(202);
+    expect((await admin('GET', `/api/photos/jobs/${job.json().id}`)).statusCode).toBe(404);
+    await vi.waitFor(async () => {
+      expect((await as(member, 'GET', `/api/photos/jobs/${job.json().id}`)).json().status).toBe('done');
+    }, { timeout: 10000, interval: 50 });
     expect((await as(member, 'POST', `${url}/save`)).json().path).toBe('photo.png');
     const { versions } = (await as(member, 'GET', '/api/versions?path=photo.png')).json();
     expect(versions).toHaveLength(1);

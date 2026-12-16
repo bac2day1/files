@@ -3,6 +3,7 @@ import { ApiError, api, formatAgo, formatSize, formatWhen, type TrashEntry } fro
 import { ConfirmModal } from './Dialogs';
 import { FileTile, I } from './Icons';
 import { useOnLive } from './live';
+import { Modal } from './Modals';
 
 interface TrashData {
   items: TrashEntry[];
@@ -23,10 +24,88 @@ const daysLeft = (purgeAt: number | null) => {
   return d <= 0 ? 'Going away today' : `Gone in ${d} day${d === 1 ? '' : 's'}`;
 };
 
+interface EarlierCopy {
+  id: string;
+  savedAt: number;
+  replacedAt: number;
+  size: number;
+  photoNote?: string;
+  photoExt?: string;
+}
+
+/** Older copies of a deleted file, so you can pick one to put back instead of the last one. */
+function EarlierCopies({ item, onClose, onPick }: { item: TrashEntry; onClose: () => void; onPick: (id: string) => void }) {
+  const [copies, setCopies] = useState<EarlierCopy[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api<{ versions: EarlierCopy[] }>('GET', `/api/trash/${item.id}/versions`).then((r) => setCopies(r.versions), (err: Error) => setError(err.message));
+  }, [item.id]);
+  return (
+    <Modal title={`Earlier copies · ${item.name}`} onClose={onClose}>
+      {error && <div className="error">{error}</div>}
+      {!copies && !error && <p className="muted">Loading…</p>}
+      {copies && (
+        <>
+          <p className="muted tiny">Putting back the last copy is the “Put back” button. Pick an older one here and it comes back as the file; the last copy stays in its history.</p>
+          <div className="list">
+            {copies.map((c, i) => (
+              <div className="item" key={c.id}>
+                <span className="name">
+                  {c.photoNote ?? (i === copies.length - 1 ? 'Original' : 'Earlier copy')}
+                  <span className="muted tiny block">
+                    {formatSize(c.size)} · saved {formatWhen(c.savedAt)}
+                  </span>
+                </span>
+                <span className="row-actions always">
+                  <a className="btn ghost small" href={`/api/trash/${item.id}/versions/download?version=${c.id}`}>
+                    Download
+                  </a>
+                  <button className="primary small" onClick={() => onPick(c.id)}>
+                    Put this one back
+                  </button>
+                </span>
+              </div>
+            ))}
+            {copies.length === 0 && <p className="muted tiny pad">No earlier copies are left.</p>}
+          </div>
+        </>
+      )}
+      <div className="modal-actions">
+        <button className="ghost" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => void; onChanged: () => void; notify: (text: string, tone?: 'ok' | 'error') => void }) {
   const [data, setData] = useState<TrashData | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'one'; item: TrashEntry } | { kind: 'all' } | null>(null);
   const [shorten, setShorten] = useState<number | null>(null);
+  const [copies, setCopies] = useState<TrashEntry | null>(null);
+  const [tidy, setTidy] = useState<{ records: number; strays: number; bytes: number } | null>(null);
+
+  const scanVersions = async () => {
+    try {
+      const r = await api<{ records: number; strays: number; bytes: number }>('POST', '/api/versions/cleanup', { dryRun: true });
+      if (r.records + r.strays === 0) notify('Nothing to clean up. Every saved copy still belongs to a file.');
+      else setTidy(r);
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    }
+  };
+
+  const cleanVersions = async () => {
+    setTidy(null);
+    try {
+      const r = await api<{ records: number; strays: number; bytes: number }>('POST', '/api/versions/cleanup', { dryRun: false });
+      notify(`Cleaned up ${r.records + r.strays} leftover ${r.records + r.strays === 1 ? 'copy' : 'copies'}, freeing ${formatSize(r.bytes)}`);
+      await load();
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -42,9 +121,10 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
   }, [load]);
   useOnLive(load);
 
-  const restore = async (t: TrashEntry) => {
+  const restore = async (t: TrashEntry, version?: string) => {
     try {
-      const r = await api<{ path: string }>('POST', `/api/trash/${t.id}/restore`);
+      const r = await api<{ path: string }>('POST', `/api/trash/${t.id}/restore`, version ? { version } : undefined);
+      setCopies(null);
       notify(`Put back as “${r.path}”`);
       onChanged();
       await load();
@@ -92,11 +172,16 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
     <>
       <div className="search-head">
         <h1 className="page-title">Trash</h1>
-        {items.length > 0 && (
-          <button className="danger" onClick={() => setConfirm({ kind: 'all' })}>
-            Empty trash
+        <span className="row-actions always">
+          <button className="btn ghost small" onClick={() => void scanVersions()} title="Find saved earlier copies whose file is gone and remove them">
+            Clean up old copies
           </button>
-        )}
+          {items.length > 0 && (
+            <button className="danger" onClick={() => setConfirm({ kind: 'all' })}>
+              Empty trash
+            </button>
+          )}
+        </span>
       </div>
       <p className="muted lead">
         {data?.trashDays === 0
@@ -136,6 +221,16 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
             </span>
             <span className="muted tiny">{t.type === 'dir' ? '' : formatSize(t.size)}</span>
             <span className="badge off">{daysLeft(t.purgeAt)}</span>
+            {t.versions > 0 &&
+              (t.type === 'file' ? (
+                <button className="btn ghost small" onClick={() => setCopies(t)}>
+                  {t.versions} earlier {t.versions === 1 ? 'copy' : 'copies'}
+                </button>
+              ) : (
+                <span className="muted tiny">
+                  {t.versions} earlier {t.versions === 1 ? 'copy' : 'copies'} kept
+                </span>
+              ))}
             <span className="row-actions always">
               <button className="btn ghost small icon-text" onClick={() => void restore(t)}>
                 <I.restore size={18} /> Put back
@@ -147,6 +242,12 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
           </div>
         ))}
       </div>
+      {tidy && (
+        <ConfirmModal title="Clean up old copies?" confirm="Clean up" danger onClose={() => setTidy(null)} onConfirm={() => void cleanVersions()}>
+          Found {tidy.records + tidy.strays} saved earlier {tidy.records + tidy.strays === 1 ? 'copy' : 'copies'} ({formatSize(tidy.bytes)}) whose file is gone and isn’t in Trash. Removing them can’t be undone. Files and Trash are not touched.
+        </ConfirmModal>
+      )}
+      {copies && <EarlierCopies item={copies} onClose={() => setCopies(null)} onPick={(id) => void restore(copies, id)} />}
       {shorten !== null && (
         <ConfirmModal
           title={`Keep deleted items for ${shorten} days?`}
@@ -170,7 +271,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
           onClose={() => setConfirm(null)}
           onConfirm={() => void remove()}
         >
-          This can’t be undone.
+          This can’t be undone.{(confirm.kind === 'all' ? items.some((t) => t.versions > 0) : confirm.item.versions > 0) && ' Earlier copies of deleted files are removed too.'}
         </ConfirmModal>
       )}
     </>

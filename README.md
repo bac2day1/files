@@ -202,7 +202,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 - Every place has its own address (folders, a file open in Quick Look, Trash, each Settings tab, searches with their filters), so refresh keeps you where you were, Back/Forward work, and you can bookmark or paste a link straight to a spot
 - Right-click a file (or a selection) for a full action menu, including group actions like move, share and ZIP
 - "5 min ago" modified times (hover for the exact date), and a **v3**-style chip on files with earlier versions
-- Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page
+- Trash with auto-pruning, restore, and an empty button; choose how long it keeps things (7, 30, 90 days or forever) right on the Trash page. A deleted file's earlier copies stay with it in Trash (open them and put an older one back), come back with it on restore, and are removed with it when it is deleted forever. A new file with the same name starts with a clean history. **Clean up old copies** on the Trash page scans the versions folder, shows how many leftover copies (and how much space) belong to files that are gone, and removes them after you confirm
 - Settings has four tabs: **Activity** (a searchable, filterable history with infinite scroll), **Shared links**, **Security**, and **People** (owner only)
 - **Logins:** the owner invites people from **Settings → Logins**. Each one-time link or QR code lasts 7 days. Each person registers their own passkey and gets a separate private drive. The owner can re-invite someone, remove passkeys, disable a login or delete it after confirming the name. Members sign in by passkey only.
 
@@ -239,7 +239,7 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 **Look and feel**
 - Automatic light/dark theme (follows your device, the default), or pick light or dark. Your choice is remembered
 - A mobile layout with a slim header and a slide-up action menu
-- Upload tray lists the newest items first, with long names trimmed so nothing scrolls sideways. Four files upload at once, and a drop of 20 or more files bundles the small ones (2 MB or less) into a few requests shown as one row with a running count; larger files keep their own progress bar
+- Upload tray keeps files that are uploading right now at the top in a steady order, so a finished file never jumps above them; failures come next, then one "N waiting" line, then finished files with the newest first (older ones fold into "Show N more finished"). A bar in the header shows the whole list, and long names are trimmed so nothing scrolls sideways. Four files upload at once. Files up to 12 MB go up in one request each, a drop of 20 or more files bundles the small ones (2 MB or less) into a few requests shown as one row with a running count, and larger files are sent in resumable pieces with their own progress bar
 
 **Safe by design**
 - Sign in with a **passkey** (the main way: fingerprint, face or device PIN). The 6-digit authenticator code (auto-submits) and backup codes stay as the fallback, with escalating pauses on wrong codes and a full switch-off until your next passkey sign-in after 10 misses

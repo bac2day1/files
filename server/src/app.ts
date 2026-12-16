@@ -69,7 +69,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
       d.passes = d.passes.filter((p) => p.expiresAt > now - 7 * 24 * 3600 * 1000 || holdsIncoming(p.id));
       d.sessions = d.sessions.filter((s) => s.expiresAt > now);
       if (d.shares.length + d.passes.length + d.sessions.length !== before) void t.store.save();
-      void t.library.pruneTrash().catch(() => {});
+      void t.library.pruneTrash().then(() => t.library.tidyVersions()).catch(() => {});
       t.stats.prune();
     }
   };

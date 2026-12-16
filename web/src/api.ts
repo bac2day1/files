@@ -7,6 +7,12 @@ export class ApiError extends Error {
   }
 }
 
+function fallbackError(status: number) {
+  if (status === 504 || status === 524) return 'The server took too long to respond';
+  if (status === 502 || status === 503 || status === 521 || status === 522) return 'The server is temporarily unavailable';
+  return 'Something went wrong';
+}
+
 export async function api<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
@@ -15,7 +21,7 @@ export async function api<T = unknown>(method: string, url: string, body?: unkno
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new ApiError(res.status, data.error ?? 'Something went wrong');
+  if (!res.ok) throw new ApiError(res.status, data.error ?? fallbackError(res.status));
   return data as T;
 }
 
@@ -154,6 +160,7 @@ export interface TrashEntry {
   size: number;
   deletedAt: number;
   purgeAt: number | null;
+  versions: number;
 }
 
 export interface IncomingFile {

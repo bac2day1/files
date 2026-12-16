@@ -32,6 +32,15 @@ async function replaceFile(tmp: string, dest: string, bytes: Buffer) {
   await fs.promises.rm(tmp, { force: true });
 }
 
+export interface TidyReport {
+  /** Version records that would be (or were) removed, with their stored copies. */
+  records: number;
+  /** Stored copies that no record points to. */
+  strays: number;
+  bytes: number;
+  reasons: { trash: number; fileGone: number; missing: number };
+}
+
 /**
  * Everything that changes where things live or keeps old copies: Trash, version history,
  * and keeping links, stars and history attached when items are renamed or moved.
@@ -60,7 +69,7 @@ export class Library {
     for (const s of d.shares) s.path = rebase(s.path, from, to);
     for (const p of d.passes) p.path = rebase(p.path, from, to);
     d.favorites = d.favorites.map((f) => rebase(f, from, to));
-    for (const v of d.versions) v.path = rebase(v.path, from, to);
+    for (const v of d.versions) if (!v.trashId) v.path = rebase(v.path, from, to);
   }
 
   // ---- Trash ----
@@ -86,6 +95,8 @@ export class Library {
     };
     const d = this.store.data;
     d.trash.push(item);
+    // Earlier copies go to Trash with the file, so a new file with the same name starts with a clean history.
+    for (const v of d.versions) if (!v.trashId && isInside(v.path, itemPath)) v.trashId = id;
     // Links to something in Trash stay off even after it is restored; the owner makes new ones on purpose.
     d.shares = d.shares.filter((s) => !isInside(s.path, itemPath));
     for (const s of d.shares) {
@@ -112,12 +123,16 @@ export class Library {
     return abs;
   }
 
-  async restore(id: string): Promise<{ path: string }> {
+  async restore(id: string, versionId?: string): Promise<{ path: string }> {
     const d = this.store.data;
     const item = d.trash.find((t) => t.id === id);
     if (!item) throw new HttpError(404, 'That item is no longer in Trash');
+    if (versionId && (item.type !== 'file' || !this.trashVersions(id).some((v) => v.id === versionId))) {
+      throw new HttpError(404, 'That version is no longer available');
+    }
     const src = path.join(this.config.trashDir, id, 'item');
     if (!(await exists(src))) {
+      await this.dropTrashed(id);
       d.trash = d.trash.filter((t) => t.id !== id);
       await this.store.save();
       throw new HttpError(404, 'That item is no longer in Trash');
@@ -129,9 +144,37 @@ export class Library {
     await fs.promises.rm(path.join(this.config.trashDir, id), { recursive: true, force: true });
     d.trash = d.trash.filter((t) => t.id !== id);
     const restored = parentRel ? `${parentRel}/${name}` : name;
+    // The history follows the item to wherever it landed, even under a "(restored)" name.
+    const home = d.versions.filter((v) => v.trashId === id);
+    const stale = d.versions.filter((v) => !v.trashId && isInside(v.path, restored));
+    for (const v of stale) await this.dropVersionFile(v.id);
+    d.versions = d.versions.filter((v) => !stale.includes(v));
+    for (const v of home) {
+      v.path = rebase(v.path, item.path, restored);
+      delete v.trashId;
+    }
     this.store.log('restore', restored);
     await this.store.save();
+    if (versionId) return { path: await this.restoreVersion(restored, versionId) };
     return { path: restored };
+  }
+
+  /** Earlier copies of a file in Trash, newest first. For a folder, everything kept for the files inside it. */
+  trashVersions(id: string): VersionRecord[] {
+    return this.store.data.versions.filter((v) => v.trashId === id).sort((a, b) => b.replacedAt - a.replacedAt);
+  }
+
+  async trashVersionPath(id: string, versionId: string): Promise<{ abs: string; record: VersionRecord; item: TrashItem }> {
+    const item = this.store.data.trash.find((t) => t.id === id);
+    const record = item?.type === 'file' ? this.trashVersions(id).find((v) => v.id === versionId) : undefined;
+    if (!item || !record || !(await exists(this.versionFile(versionId)))) throw new HttpError(404, 'That version is no longer available');
+    return { abs: this.versionFile(versionId), record, item };
+  }
+
+  private async dropTrashed(id: string) {
+    const d = this.store.data;
+    for (const v of d.versions.filter((v) => v.trashId === id)) await this.dropVersionFile(v.id);
+    d.versions = d.versions.filter((v) => v.trashId !== id);
   }
 
   async purge(id: string): Promise<void> {
@@ -140,11 +183,71 @@ export class Library {
     if (!item) return;
     await fs.promises.rm(path.join(this.config.trashDir, id), { recursive: true, force: true });
     d.trash = d.trash.filter((t) => t.id !== id);
-    // Old versions only make sense next to a file that exists; once it is gone for good, so is its history.
-    if (!(await exists(path.join(this.root, ...item.path.split('/'))))) {
-      for (const v of d.versions.filter((v) => isInside(v.path, item.path))) await this.dropVersionFile(v.id);
-      d.versions = d.versions.filter((v) => !isInside(v.path, item.path));
+    // Deleting for good takes the item's history with it, and only its own.
+    await this.dropTrashed(id);
+  }
+
+  /**
+   * Keeps the versions folder honest: hands older history to the Trash item it belongs to, and removes
+   * records with no bytes, history for files that vanished outside the app, and bytes with no record.
+   */
+  async tidyVersions({ dryRun = false, graceMs = 7 * 24 * 3600 * 1000, now = Date.now() } = {}): Promise<TidyReport> {
+    const d = this.store.data;
+    const onDisk = (rel: string) => exists(path.join(this.root, ...rel.split('/')));
+    const rootThere = await exists(this.root);
+
+    // History saved before Trash owned it: adopt it when nothing lives at that path any more.
+    const newestFirst = [...d.trash].sort((a, b) => b.deletedAt - a.deletedAt);
+    const adopted = new Map<string, string>();
+    if (rootThere) {
+      for (const v of d.versions) {
+        if (v.trashId) continue;
+        const owner = newestFirst.find((t) => isInside(v.path, t.path));
+        if (owner && !(await onDisk(v.path))) adopted.set(v.id, owner.id);
+      }
     }
+
+    const trashIds = new Set(d.trash.map((t) => t.id));
+    const doomed = new Map<string, 'trash' | 'missing' | 'file gone'>();
+    for (const v of d.versions) {
+      const owner = v.trashId ?? adopted.get(v.id);
+      if (owner) {
+        if (!trashIds.has(owner)) doomed.set(v.id, 'trash');
+      } else if (rootThere && v.replacedAt <= now - graceMs && !(await onDisk(v.path))) {
+        // Only trusted when the files folder itself is there.
+        doomed.set(v.id, 'file gone');
+      }
+      if (!doomed.has(v.id) && !(await exists(this.versionFile(v.id)))) doomed.set(v.id, 'missing');
+    }
+
+    const known = new Set(d.versions.map((v) => v.id));
+    const strays: string[] = [];
+    for (const name of await fs.promises.readdir(this.config.versionsDir).catch(() => [] as string[])) {
+      if (known.has(name)) continue;
+      const st = await fs.promises.stat(path.join(this.config.versionsDir, name)).catch(() => null);
+      // A copy that is only minutes old may still be getting its record.
+      if (st?.isFile() && st.ctimeMs < now - 3600 * 1000) strays.push(name);
+    }
+
+    let bytes = 0;
+    for (const id of [...doomed.keys(), ...strays]) bytes += (await fs.promises.stat(this.versionFile(id)).catch(() => null))?.size ?? 0;
+    const report: TidyReport = {
+      records: doomed.size,
+      strays: strays.length,
+      bytes,
+      reasons: { trash: 0, fileGone: 0, missing: 0 },
+    };
+    for (const why of doomed.values()) report.reasons[why === 'file gone' ? 'fileGone' : why]++;
+    if (dryRun) return report;
+
+    for (const v of d.versions) {
+      const owner = adopted.get(v.id);
+      if (owner) v.trashId = owner;
+    }
+    for (const id of [...doomed.keys(), ...strays]) await this.dropVersionFile(id);
+    d.versions = d.versions.filter((v) => !doomed.has(v.id));
+    if (doomed.size || adopted.size) await this.store.save();
+    return report;
   }
 
   async emptyTrash(): Promise<number> {
@@ -191,7 +294,7 @@ export class Library {
     }
     const d = this.store.data;
     d.versions.push(record);
-    const mine = d.versions.filter((v) => v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
+    const mine = d.versions.filter((v) => !v.trashId && v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
     const cap = isTextual(rel) ? MAX_TEXT_VERSIONS : MAX_VERSIONS_PER_FILE;
     if (mine.length > cap) {
       // Drop from the middle: the newest copies and the very first one always stay.
@@ -291,11 +394,11 @@ export class Library {
   }
 
   versionsFor(rel: string): VersionRecord[] {
-    return this.store.data.versions.filter((v) => v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
+    return this.store.data.versions.filter((v) => !v.trashId && v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
   }
 
   async versionPath(rel: string, id: string): Promise<{ abs: string; record: VersionRecord }> {
-    const record = this.store.data.versions.find((v) => v.id === id && v.path === rel);
+    const record = this.store.data.versions.find((v) => v.id === id && v.path === rel && !v.trashId);
     if (!record || !(await exists(this.versionFile(id)))) throw new HttpError(404, 'That version is no longer available');
     return { abs: this.versionFile(id), record };
   }

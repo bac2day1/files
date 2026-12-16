@@ -84,6 +84,8 @@ export interface VersionRecord {
   /** When a newer copy took its place. */
   replacedAt: number;
   size: number;
+  /** Set while the file is in Trash: the copy travels with that Trash item instead of with whatever now has this name. */
+  trashId?: string;
   /** What replaced it: an edit in the editor, an upload, or restoring another version. */
   reason?: 'edit' | 'upload' | 'restore' | 'photo';
   photoExt?: string;
