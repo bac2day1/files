@@ -125,12 +125,14 @@ export interface UserRecord {
   invite?: { hash: string; expiresAt: number; replace: boolean };
 }
 
+export type UpscaleChoice = 'auto' | 1 | 2 | 4;
+
 export interface EnhancementProfile {
   id: string;
   name: string;
   extras: string[];
   background: 'keep' | 'after' | 'only';
-  upscale?: 1 | 2 | 4;
+  upscale?: UpscaleChoice;
 }
 
 export interface DbData {

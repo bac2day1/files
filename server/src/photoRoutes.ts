@@ -11,7 +11,10 @@ import { revOf, withExtension } from './library.js';
 import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
 import { editPhoto } from './photoEdit.js';
 import { canTag, type PhotoMetadata } from './photoMetadata.js';
-import { describePhoto, enhancements, models, type Action, type Enhancement, type Service, type Settings } from './photoProviders.js';
+import {
+  PhotoProviderError, describePhoto, enhancements, models,
+  type Action, type Enhancement, type PhotoErrorCode, type Service, type Settings,
+} from './photoProviders.js';
 import { sendFile } from './sendFile.js';
 import { currentTenant } from './tenants.js';
 import { baseOf } from './tree.js';
@@ -24,7 +27,7 @@ type DraftResult = {
 type PhotoJob =
   | { owner: string; status: 'running'; stage: string; expires: number }
   | { owner: string; status: 'done'; result: DraftResult; expires: number }
-  | { owner: string; status: 'error'; statusCode: number; error: string; expires: number };
+  | { owner: string; status: 'error'; statusCode: number; error: string; code?: PhotoErrorCode; hint?: string; retryable?: boolean; expires: number };
 type PhotoBody = Partial<Settings> & { path?: string; describe?: boolean };
 
 function validExtras(extras: unknown): extras is string[] {
@@ -34,8 +37,8 @@ function validExtras(extras: unknown): extras is string[] {
 
 function checkUpscale(scale: unknown, extras: string[], only: boolean) {
   if (scale === undefined) return;
-  if ((scale !== 1 && scale !== 2 && scale !== 4) || (scale !== 1 && (only || extras.includes('print')))) {
-    throw new HttpError(400, 'Choose 2× or 4× upscaling, or turn it off.');
+  if ((scale !== 'auto' && scale !== 1 && scale !== 2 && scale !== 4) || ((scale === 2 || scale === 4) && (only || extras.includes('print')))) {
+    throw new HttpError(400, 'Choose Smart, 2×, 4×, or Off for upscaling.');
   }
 }
 
@@ -214,11 +217,12 @@ export function registerPhotoRoutes(api: FastifyInstance) {
   async function preparePhoto(body: PhotoBody | undefined) {
     const { id: owner, config, metadata } = currentTenant();
     const { service, action } = selection(body ?? {});
-    const { model, extras = [], instructions = '', cutout = false, describe = false, upscale } = body ?? {};
+    const { model, extras = [], instructions = '', cutout = false, describe = false, upscale, quality } = body ?? {};
     if (typeof describe !== 'boolean' || (describe && service === 'local')) throw new HttpError(400, 'Choose a cloud service for descriptions.');
     if (!validExtras(extras) || typeof cutout !== 'boolean' ||
       (action === 'transparent' && (extras.length || cutout))) throw new HttpError(400, 'Invalid photo options');
     checkUpscale(upscale, extras, action === 'transparent');
+    if (quality !== undefined && quality !== 'high' && quality !== 'max') throw new HttpError(400, 'Choose balanced or max quality.');
     if (typeof instructions !== 'string' || instructions.length > 1200) throw new HttpError(400, 'Use up to 1,200 characters for photo instructions.');
     if (service === 'local' && instructions.trim()) throw new HttpError(400, 'Choose a model to use written instructions.');
     const target = await resolveSafe(config.filesDir, body?.path);
@@ -227,7 +231,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     if (busy.has(owner)) throw new HttpError(409, 'Finish the current photo first.');
     return {
       owner, config, metadata, target: { abs: target.abs, stat: target.stat }, rel,
-      options: { service, action, model, extras: extras as Enhancement[], instructions: instructions.trim(), cutout, describe, upscale },
+      options: { service, action, model, extras: extras as Enhancement[], instructions: instructions.trim(), cutout, describe, upscale, quality },
     };
   }
 
@@ -237,14 +241,32 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     onStage?: (stage: string) => void,
   ): Promise<DraftResult> {
     const { owner, config, metadata, target, rel, options } = prepared;
-    const { service, action, model, extras, instructions, cutout, describe, upscale } = options;
+    const { service, action, model, extras, instructions, cutout, describe, upscale, quality } = options;
+    const startedAt = Date.now();
+    let captionTask: Promise<{ caption?: { description: string; model: string }; err?: unknown; durationMs: number }> | undefined;
     try {
       if (!model || !(await available(service, action, config)).some((m) => m.id === model)) throw new HttpError(400, 'Choose an available model');
       const rev = revOf(target.stat);
       let result;
       try {
         const source = await picture(target.abs, target.stat, rel);
-        result = await editPhoto(config, source, { service, action, model, extras, instructions, cutout, upscale }, extOf(rel), onStage);
+        result = await editPhoto(
+          config,
+          source,
+          { service, action, model, extras, instructions, cutout, upscale, quality },
+          extOf(rel),
+          {
+            onStage,
+            log,
+            onEdited: describe ? (previewJpeg) => {
+              const descStart = Date.now();
+              captionTask = describePhoto(config, previewJpeg, { log }).then(
+                (caption) => ({ caption, durationMs: Date.now() - descStart }),
+                (err) => ({ err, durationMs: Date.now() - descStart }),
+              );
+            } : undefined,
+          },
+        );
       } catch (error) {
         if (error instanceof HttpError) throw error;
         log.error(error);
@@ -260,17 +282,27 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       const note = `${ai || result.localScale ? 'AI · ' : ''}${tool}${cutout ? ' + transparent' : ''} · ${service} / ${model}${result.localScale ? ' · Local AI upscale' : ''} · ${width} × ${height}`;
       await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
       const warnings: string[] = [];
-      let caption;
+      let caption: { description: string; model: string } | undefined;
+      let describeMs = 0;
       if (describe) {
         onStage?.('Writing description…');
-        try {
-          const jpeg = await sharp(data).resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg().toBuffer();
-          caption = await describePhoto(config, jpeg);
-        } catch (err) {
-          log.error(err);
-          warnings.push(err instanceof HttpError ? err.message : 'No GPT Luna description was added.');
+        if (!captionTask) {
+          const descStart = Date.now();
+          const jpeg = await sharp(data).resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+          captionTask = describePhoto(config, jpeg, { log }).then(
+            (value) => ({ caption: value, durationMs: Date.now() - descStart }),
+            (err) => ({ err, durationMs: Date.now() - descStart }),
+          );
+        }
+        const described = await captionTask;
+        describeMs = described.durationMs;
+        if (described.caption) caption = described.caption;
+        else if (described.err) {
+          log.warn({ service, model, err: described.err instanceof Error ? described.err.message : String(described.err) }, 'Photo description failed');
+          warnings.push(described.err instanceof HttpError ? described.err.message : 'No GPT Luna description was added.');
         }
       }
+      const metaStart = Date.now();
       onStage?.('Copying details…');
       try {
         const now = await resolveSafe(config.filesDir, rel);
@@ -280,8 +312,28 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         log.error(err);
         warnings.push('Some original details or the description may be missing. Check image details before saving.');
       }
+      const metaMs = Date.now() - metaStart;
       drafts.set(id, { owner, file, rel, rev, ext, note, saving: false, expires: Date.now() + 3600_000 });
+      log.info({
+        service, model, action, upscale: upscale ?? 'auto', quality: quality ?? 'high',
+        ext, width, height, outputBytes: data.length, localScale: result.localScale,
+        ...result.timings, describeMs, metaMs, totalMs: Date.now() - startedAt,
+      }, 'Photo enhancement completed');
       return { id, width, height, original: result.original, localScale: result.localScale, warnings, captionModel: caption?.model, name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
+    } catch (error) {
+      const statusCode = error instanceof HttpError ? error.status : 500;
+      const meta = {
+        service, model, action, upscale: upscale ?? 'auto', quality: quality ?? 'high',
+        statusCode,
+        code: error instanceof PhotoProviderError ? error.code : undefined,
+        upstreamStatus: error instanceof PhotoProviderError ? error.upstreamStatus : undefined,
+        detail: error instanceof PhotoProviderError ? error.detail : undefined,
+        error: error instanceof Error ? error.message : String(error),
+        durationMs: Date.now() - startedAt,
+      };
+      if (statusCode >= 500) log.error(meta, 'Photo enhancement failed');
+      else log.warn(meta, 'Photo enhancement failed');
+      throw error;
     } finally {
       busy.delete(owner);
     }
@@ -307,9 +359,17 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       (result) => jobs.set(id, { owner: prepared.owner, status: 'done', result, expires: Date.now() + 900_000 }),
       (error) => {
         const statusCode = error instanceof HttpError ? error.status : 500;
-        if (statusCode >= 500) api.log.error(error);
         const message = error instanceof HttpError ? error.message : 'Something went wrong';
-        jobs.set(id, { owner: prepared.owner, status: 'error', statusCode, error: message, expires: Date.now() + 900_000 });
+        jobs.set(id, {
+          owner: prepared.owner,
+          status: 'error',
+          statusCode,
+          error: message,
+          code: error instanceof PhotoProviderError ? error.code : undefined,
+          hint: error instanceof PhotoProviderError ? error.hint : undefined,
+          retryable: error instanceof PhotoProviderError ? error.retryable : undefined,
+          expires: Date.now() + 900_000,
+        });
       },
     );
     return reply.code(202).header('Cache-Control', 'private, no-store').send({ id });
@@ -322,7 +382,14 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     if (job.status === 'running') return { status: 'running', stage: job.stage };
     jobs.delete(req.params.id);
     if (job.status === 'done') return { status: 'done', result: job.result };
-    return { status: 'error', statusCode: job.statusCode, error: job.error };
+    return {
+      status: 'error',
+      statusCode: job.statusCode,
+      error: job.error,
+      ...(job.code && { code: job.code }),
+      ...(job.hint && { hint: job.hint }),
+      ...(job.retryable !== undefined && { retryable: job.retryable }),
+    };
   });
 
   api.get<{ Params: { id: string }; Querystring: { download?: string } }>('/api/photos/:id', async (req, reply) => {

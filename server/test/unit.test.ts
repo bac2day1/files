@@ -5,6 +5,8 @@ import { cleanName, cleanSegments, isAllowedUpload } from '../src/paths.js';
 import { FailureLimiter } from '../src/auth.js';
 import { CodeGuard, freshLock } from '../src/codeGuard.js';
 import { groupTypes } from '../src/pages.js';
+import { resolveUpscaleTarget } from '../src/photoEdit.js';
+import { classifyCopilotFailure, classifyHttpFailure, parseRetryAfterMs } from '../src/photoProviders.js';
 import { KEEP_DAYS, StatsStore } from '../src/stats.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -157,3 +159,42 @@ describe('FailureLimiter', () => {
     expect(l.blocked('a', 2000)).toBe(false);
   });
 });
+
+describe('photo enhancement reliability and smart upscale', () => {
+  it('smart upscale boosts photos under 8 MP by 2× and keeps 8 MP+ photos at 1× without crashing', () => {
+    expect(resolveUpscaleTarget({ width: 2000, height: 2500 }, 'auto', 'restore', false))
+      .toMatchObject({ scale: 2, target: { width: 4000, height: 5000 } });
+    expect(resolveUpscaleTarget({ width: 4032, height: 3024 }, 'auto', 'restore', false))
+      .toMatchObject({ scale: 1, target: { width: 4032, height: 3024 } });
+    expect(resolveUpscaleTarget({ width: 4284, height: 5712 }, 'auto', 'restore', false))
+      .toMatchObject({ scale: 1, target: { width: 4284, height: 5712 } });
+    expect(() => resolveUpscaleTarget({ width: 4284, height: 5712 }, 2, 'restore', false))
+      .toThrow(/64 megapixels/);
+  });
+
+  it('classifies OpenAI and Copilot errors accurately with retryability and actionable hints', () => {
+    const rate = classifyHttpFailure('openai', 429, JSON.stringify({ error: { message: 'Rate limit reached for images', code: 'rate_limit_exceeded' } }));
+    expect(rate).toMatchObject({ code: 'rate_limit', retryable: true, upstreamStatus: 429 });
+    expect(rate.hint).toBeTruthy();
+
+    const quota = classifyHttpFailure('openai', 429, JSON.stringify({ error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } }));
+    expect(quota).toMatchObject({ code: 'quota', retryable: false });
+
+    const safety = classifyHttpFailure('openai', 400, JSON.stringify({ error: { message: 'Rejected by safety system', code: 'moderation_blocked' } }));
+    expect(safety).toMatchObject({ code: 'safety', retryable: false });
+
+    const copilotSize = classifyCopilotFailure('Input image payload too large: exceeds size limit');
+    expect(copilotSize).toMatchObject({ status: 413, code: 'size_limit', retryable: false });
+
+    const copilotRate = classifyCopilotFailure('HTTP 429 Too Many Requests');
+    expect(copilotRate).toMatchObject({ code: 'rate_limit', retryable: true });
+  });
+
+  it('parses Retry-After and OpenAI rate-limit reset headers into milliseconds', () => {
+    expect(parseRetryAfterMs(new Headers({ 'retry-after': '12' }))).toBe(12_000);
+    expect(parseRetryAfterMs(new Headers({ 'retry-after-ms': '2500' }))).toBe(2500);
+    expect(parseRetryAfterMs(new Headers({ 'x-ratelimit-reset-requests': '1m5s' }))).toBe(65_000);
+    expect(parseRetryAfterMs(new Headers())).toBeUndefined();
+  });
+});
+

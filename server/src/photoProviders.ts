@@ -26,7 +26,64 @@ export const enhancements = {
 export type Enhancement = keyof typeof enhancements;
 export type Action = 'restore' | 'fix' | 'transparent';
 export type Service = 'local' | keyof Config['photoKeys'];
-export type Settings = { service: Service; model: string; action: Action; extras: Enhancement[]; instructions?: string; cutout?: boolean; upscale?: 1 | 2 | 4 };
+export type Upscale = 'auto' | 1 | 2 | 4;
+export type Quality = 'high' | 'max';
+export type Settings = {
+  service: Service;
+  model: string;
+  action: Action;
+  extras: Enhancement[];
+  instructions?: string;
+  cutout?: boolean;
+  upscale?: Upscale;
+  quality?: Quality;
+};
+export type EditorInput = { data: Buffer; mime: 'image/jpeg' | 'image/png'; width: number; height: number };
+export type ProviderLog = {
+  warn: (obj: Record<string, unknown>, msg: string) => void;
+  info: (obj: Record<string, unknown>, msg: string) => void;
+};
+export type ProviderHooks = { onStage?: (stage: string) => void; log?: ProviderLog };
+export type PhotoErrorCode =
+  | 'rate_limit'
+  | 'quota'
+  | 'auth'
+  | 'safety'
+  | 'size_limit'
+  | 'transient'
+  | 'timeout'
+  | 'invalid_request'
+  | 'empty_output'
+  | 'provider';
+
+export class PhotoProviderError extends HttpError {
+  readonly code: PhotoErrorCode;
+  readonly hint?: string;
+  readonly retryable: boolean;
+  readonly upstreamStatus?: number;
+  readonly detail?: string;
+
+  constructor(
+    status: number,
+    message: string,
+    opts: { code: PhotoErrorCode; hint?: string; retryable?: boolean; upstreamStatus?: number; detail?: string },
+  ) {
+    super(status, message);
+    this.code = opts.code;
+    this.hint = opts.hint;
+    this.retryable = opts.retryable ?? false;
+    this.upstreamStatus = opts.upstreamStatus;
+    this.detail = opts.detail;
+  }
+}
+
+export const retryPolicy = {
+  max429Retries: 3,
+  maxTransientRetries: 2,
+  maxCopilotRetries: 1,
+  baseDelayMs: process.env.VITEST ? 10 : 4_000,
+  maxDelayMs: process.env.VITEST ? 50 : 45_000,
+};
 
 const restoration = `Professionally restore, enhance, and optimize the attached image(s) to the highest possible photographic quality, suitable for professional printing, framing, and sharing.
 
@@ -98,21 +155,282 @@ function promptFor({ action, extras, instructions }: Settings) {
 type Model = { id: string; name: string };
 type Catalogue = { data: { id: string; display_name?: string; capabilities?: { image_input?: { supported: boolean } } }[]; has_more?: boolean; last_id?: string };
 
-async function request<T>(service: 'claude' | 'openai', key: string, route: string, body?: string | FormData): Promise<T> {
-  const url = service === 'claude' ? 'https://api.anthropic.com/v1/' : 'https://api.openai.com/v1/';
-  const headers = new Headers(service === 'claude' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` });
-  if (typeof body === 'string') headers.set('Content-Type', 'application/json');
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function serviceLabel(service: 'claude' | 'openai' | 'copilot') {
+  return service === 'openai' ? 'OpenAI' : service === 'claude' ? 'Claude' : 'Copilot';
+}
+
+function sanitizeSnippet(text: string, max = 180) {
+  return text
+    .replace(/\b(?:sk|gh[pou]|github_pat)_[A-Za-z0-9_-]+\b/g, '[redacted]')
+    .replace(/(?:[A-Za-z]:\\|\/(?:tmp|var|home|Users|app|data)\/)[^\s'"]+/g, '[path]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function parseDurationHeader(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) return Math.round(Number(trimmed) * 1000);
+  let total = 0;
+  let matched = false;
+  for (const [, amount, unit] of trimmed.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/gi)) {
+    matched = true;
+    const n = Number(amount);
+    const u = unit!.toLowerCase();
+    total += u === 'ms' ? n : u === 's' ? n * 1000 : u === 'm' ? n * 60_000 : n * 3_600_000;
+  }
+  if (matched) return Math.round(total);
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
+  return undefined;
+}
+
+export function parseRetryAfterMs(headers: Headers): number | undefined {
+  const msHeader = headers.get('retry-after-ms');
+  if (msHeader && /^\d+(?:\.\d+)?$/.test(msHeader.trim())) return Math.round(Number(msHeader.trim()));
+  const candidates = [
+    parseDurationHeader(headers.get('retry-after')),
+    parseDurationHeader(headers.get('x-ratelimit-reset-requests')),
+    parseDurationHeader(headers.get('x-ratelimit-reset-tokens')),
+  ].filter((v): v is number => v !== undefined && Number.isFinite(v) && v >= 0);
+  return candidates.length ? Math.max(...candidates) : undefined;
+}
+
+export function classifyHttpFailure(service: 'claude' | 'openai', status: number, rawBody: string): PhotoProviderError {
+  const label = serviceLabel(service);
+  let errMsg = '';
+  let errCode = '';
+  let errType = '';
   try {
-    const res = await fetch(url + route, { method: body ? 'POST' : 'GET', headers, body, signal: AbortSignal.timeout(body ? 240_000 : 20_000) });
-    if (!res.ok) throw new HttpError(422, `Photo service returned ${res.status}. Check model access, credits and server configuration.`);
-    return await res.json() as T;
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(422, 'No usable response from the photo service. Check the connection before trying again.');
+    const parsed = JSON.parse(rawBody) as { error?: { message?: string; code?: string; type?: string } };
+    errMsg = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
+    errCode = typeof parsed?.error?.code === 'string' ? parsed.error.code : '';
+    errType = typeof parsed?.error?.type === 'string' ? parsed.error.type : '';
+  } catch {
+    errMsg = rawBody;
+  }
+  const combined = `${errCode} ${errType} ${errMsg}`.toLowerCase();
+  const detail = sanitizeSnippet([errCode, errType, errMsg].filter(Boolean).join(' · ') || `HTTP ${status}`, 300);
+
+  if (status === 429) {
+    if (/(insufficient_quota|exceeded your current quota|billing|credit balance|out of credits|hard limit)/.test(combined)) {
+      return new PhotoProviderError(422, `${label} is out of credits or quota (429).`, {
+        code: 'quota',
+        hint: `Add credits to your ${label} account, or switch to Copilot or Built in.`,
+        retryable: false,
+        upstreamStatus: status,
+        detail,
+      });
+    }
+    return new PhotoProviderError(422, `${label} rate limit reached (429) after retrying.`, {
+      code: 'rate_limit',
+      hint: 'Wait a minute and retry, switch to Balanced quality, or use Copilot / Built in.',
+      retryable: true,
+      upstreamStatus: status,
+      detail,
+    });
+  }
+
+  if (status === 401 || status === 403) {
+    return new PhotoProviderError(422, `${label} rejected the server key or model access (${status}).`, {
+      code: 'auth',
+      hint: `Try another model or ask the server owner to check the ${label} API key.`,
+      retryable: false,
+      upstreamStatus: status,
+      detail,
+    });
+  }
+
+  if (status === 413 || /(too large|file_too_large|max.*size|exceed.*size|payload too large)/.test(combined)) {
+    return new PhotoProviderError(413, `This photo was too large for ${label} (${status}).`, {
+      code: 'size_limit',
+      hint: 'Switch Upscale to Smart or Off, or use Built in for this photo.',
+      retryable: false,
+      upstreamStatus: status,
+      detail,
+    });
+  }
+
+  if (/(moderation_blocked|content_policy|safety_system|safety filter|safety_violations|policy violation|flagged by our safety)/.test(combined)) {
+    return new PhotoProviderError(422, `${label}’s safety filter blocked this photo.`, {
+      code: 'safety',
+      hint: 'Try Copilot or Built in for this photo, or remove custom instructions.',
+      retryable: false,
+      upstreamStatus: status,
+      detail,
+    });
+  }
+
+  if (status === 408 || status === 500 || status === 502 || status === 503 || status === 504 || status === 529) {
+    return new PhotoProviderError(422, `${label} returned a temporary server error (${status}).`, {
+      code: 'transient',
+      hint: 'Wait a moment and retry, or switch to another service.',
+      retryable: true,
+      upstreamStatus: status,
+      detail,
+    });
+  }
+
+  const short = sanitizeSnippet(errMsg, 140);
+  return new PhotoProviderError(
+    422,
+    short ? `${label} rejected the request (${status}): ${short}` : `${label} returned ${status}.`,
+    {
+      code: status >= 400 && status < 500 ? 'invalid_request' : 'provider',
+      hint: 'Try another model, Balanced quality, or another service.',
+      retryable: false,
+      upstreamStatus: status,
+      detail,
+    },
+  );
+}
+
+export function classifyCopilotFailure(rawText: string): PhotoProviderError {
+  const detail = sanitizeSnippet(rawText || 'No image returned', 300);
+  const lower = detail.toLowerCase();
+
+  if (/(429|rate limit|too many requests|throttl)/.test(lower)) {
+    return new PhotoProviderError(422, 'Copilot rate limit reached.', {
+      code: 'rate_limit',
+      hint: 'Wait a moment and retry, or switch to OpenAI or Built in.',
+      retryable: true,
+      detail,
+    });
+  }
+  if (/(quota|credit|billing|premium request|limit exceeded|allowance)/.test(lower)) {
+    return new PhotoProviderError(422, 'Copilot image credits or quota limit reached.', {
+      code: 'quota',
+      hint: 'Check Copilot usage limits, or switch to OpenAI or Built in.',
+      retryable: false,
+      detail,
+    });
+  }
+  if (/(safety|policy|moderation|content filter|refuse|cannot generate|inappropriate|blocked)/.test(lower)) {
+    return new PhotoProviderError(422, 'Copilot’s safety filter declined this photo.', {
+      code: 'safety',
+      hint: 'Try OpenAI or Built in for this photo, or simplify custom instructions.',
+      retryable: false,
+      detail,
+    });
+  }
+  if (/(too large|size limit|max.*bytes|exceed.*megabytes|payload|dimension|resolution)/.test(lower)) {
+    return new PhotoProviderError(413, 'This photo exceeded Copilot’s image size limit.', {
+      code: 'size_limit',
+      hint: 'Switch Upscale to Smart or Off, or try Built in.',
+      retryable: false,
+      detail,
+    });
+  }
+  if (/(401|403|unauthorized|forbidden|token|authentication|not entitled|not authorized)/.test(lower)) {
+    return new PhotoProviderError(422, 'Copilot rejected the server token or image editing access.', {
+      code: 'auth',
+      hint: 'Ask the server owner to verify PHOTO_COPILOT_TOKEN and Copilot image access.',
+      retryable: false,
+      detail,
+    });
+  }
+  if (/(timeout|timed out|500|502|503|504|temporarily unavailable|econnreset|socket|network|overloaded)/.test(lower)) {
+    return new PhotoProviderError(422, 'Copilot had a temporary connection or server error.', {
+      code: 'transient',
+      hint: 'Retry this photo, or switch to OpenAI or Built in.',
+      retryable: true,
+      detail,
+    });
+  }
+  const short = sanitizeSnippet(rawText, 140);
+  return new PhotoProviderError(
+    422,
+    short ? `Copilot did not return an edited picture: ${short}` : 'Copilot did not return an edited picture.',
+    {
+      code: 'empty_output',
+      hint: 'Retry this photo, or switch to OpenAI or Built in.',
+      retryable: false,
+      detail,
+    },
+  );
+}
+
+function backoffMs(attempt: number, serverHintMs?: number) {
+  if (process.env.VITEST) {
+    return Math.min(retryPolicy.maxDelayMs, Math.max(5, retryPolicy.baseDelayMs * attempt));
+  }
+  const exp = Math.min(retryPolicy.maxDelayMs, retryPolicy.baseDelayMs * 2 ** (attempt - 1));
+  const target = serverHintMs !== undefined ? Math.min(retryPolicy.maxDelayMs, Math.max(2_000, serverHintMs)) : exp;
+  const jitter = Math.round(Math.random() * 1_000);
+  return Math.min(retryPolicy.maxDelayMs, target + jitter);
+}
+
+async function request<T>(
+  service: 'claude' | 'openai',
+  key: string,
+  route: string,
+  body?: string | (() => FormData),
+  hooks?: ProviderHooks,
+): Promise<T> {
+  const url = service === 'claude' ? 'https://api.anthropic.com/v1/' : 'https://api.openai.com/v1/';
+  const label = serviceLabel(service);
+  const isPost = body !== undefined;
+  let attempt = 0;
+
+  while (true) {
+    attempt++;
+    const headers = new Headers(service === 'claude' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` });
+    const payload = typeof body === 'function' ? body() : body;
+    if (typeof payload === 'string') headers.set('Content-Type', 'application/json');
+
+    let failure: PhotoProviderError;
+    let serverHintMs: number | undefined;
+    try {
+      const res = await fetch(url + route, { method: isPost ? 'POST' : 'GET', headers, body: payload, signal: AbortSignal.timeout(isPost ? 240_000 : 20_000) });
+      if (res.ok) return await res.json() as T;
+      const text = await res.text().catch(() => '');
+      serverHintMs = parseRetryAfterMs(res.headers);
+      failure = classifyHttpFailure(service, res.status, text);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      const detail = sanitizeSnippet(error instanceof Error ? error.message : String(error), 200);
+      failure = isTimeout
+        ? new PhotoProviderError(422, `${label} timed out while processing this photo.`, {
+          code: 'timeout',
+          hint: 'Retry this photo, switch to Balanced quality, or use another service.',
+          retryable: true,
+          detail,
+        })
+        : new PhotoProviderError(422, `Could not reach ${label}.`, {
+          code: 'transient',
+          hint: 'Check the server connection and try again.',
+          retryable: true,
+          detail,
+        });
+    }
+
+    const maxRetries = !isPost ? 1 : failure.code === 'rate_limit' ? retryPolicy.max429Retries : retryPolicy.maxTransientRetries;
+    if (!failure.retryable || attempt > maxRetries) {
+      hooks?.log?.warn({
+        service, route, attempt, status: failure.upstreamStatus, code: failure.code, detail: failure.detail,
+      }, 'Photo provider request failed');
+      throw failure;
+    }
+
+    const waitMs = backoffMs(attempt, serverHintMs);
+    const waitSec = Math.max(1, Math.round(waitMs / 1000));
+    hooks?.log?.warn({
+      service, route, attempt, maxAttempts: maxRetries + 1, status: failure.upstreamStatus, code: failure.code, waitMs, detail: failure.detail,
+    }, 'Photo provider transient failure; retrying');
+    hooks?.onStage?.(
+      failure.code === 'rate_limit'
+        ? `${label} rate limited — retrying in ${waitSec}s (${attempt}/${maxRetries})…`
+        : `${label} busy — retrying in ${waitSec}s (${attempt}/${maxRetries})…`,
+    );
+    await sleep(waitMs);
   }
 }
 
-async function withCopilot<T>(config: Config, run: (client: CopilotClient, dir: string) => Promise<T>) {
+async function withCopilot<T>(config: Config, run: (client: CopilotClient, dir: string) => Promise<T>, hooks?: ProviderHooks) {
   const dir = await fs.mkdtemp(path.join(config.tmpDir, 'photo-sdk-'));
   try {
     const { CopilotClient, RuntimeConnection } = await import('@microsoft/copilot-sdk');
@@ -130,7 +448,9 @@ async function withCopilot<T>(config: Config, run: (client: CopilotClient, dir: 
     }
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw new HttpError(422, 'Copilot could not complete the request. Check the server token, model access and SDK runtime.');
+    const detail = error instanceof Error ? error.message : String(error);
+    hooks?.log?.warn({ service: 'copilot', detail: sanitizeSnippet(detail, 300) }, 'Copilot SDK error');
+    throw classifyCopilotFailure(detail);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -159,7 +479,7 @@ async function askCopilot(client: CopilotClient, model: string, system: string, 
   return reply?.data.content;
 }
 
-export async function describePhoto(config: Config, jpeg: Buffer) {
+export async function describePhoto(config: Config, jpeg: Buffer, hooks?: ProviderHooks) {
   if (!config.photoKeys.copilot) throw new HttpError(422, 'Copilot is not connected for descriptions.');
   return withCopilot(config, async (client) => {
     const luna = (await visionModels(client)).filter((m) => /^gpt-\d+(?:\.\d+)*-luna$/i.test(m.id))
@@ -171,7 +491,7 @@ export async function describePhoto(config: Config, jpeg: Buffer) {
     const description = text?.trim().replace(/\s+/g, ' ');
     if (!description || description.length > 1000) throw new HttpError(422, 'GPT Luna did not return a usable description.');
     return { description, model: luna.name };
-  });
+  }, hooks);
 }
 
 export async function models(config: Config, service: Service, action: Action): Promise<Model[]> {
@@ -204,65 +524,128 @@ export async function models(config: Config, service: Service, action: Action): 
   return out;
 }
 
-async function restoreWithCopilot(config: Config, settings: Settings, png: Buffer, width: number, height: number) {
-  return withCopilot(config, async (client, dir) => {
-    // The SDK chooses the image model, independently of chat models. Never silently switch editors.
-    if ((await copilotEditor(client))?.id !== settings.model) throw new HttpError(422, 'The Copilot image editor changed. Reopen Image Enhancement to choose again.');
-    const input = path.join(dir, 'photo.png');
-    await fs.writeFile(input, png, { flag: 'wx', mode: 0o600 });
-    const session = await client.createSession({
-      tools: { availableTools: ['builtin:image_generation'], imageGeneration: { enabled: true, saveToDisk: false } },
-      execution: { maxToolTurns: 0 },
-      permissions: { onRequest: (request) => {
-        if (request.managedApprovalRequired) return { kind: 'reject' };
-        if (request.kind === 'read' && !request.requestSandboxBypass && request.path === input) return { kind: 'approve-once' };
-        if (request.kind === 'custom-tool' && request.toolName === 'image_generation') return { kind: 'approve-once' };
-        return { kind: 'reject' };
-      } },
-    });
-    await session.rpc.tools.initializeAndValidate();
-    const size = width === height ? '1024x1024' : width * 2 === height * 3 ? '1536x1024' : width * 3 === height * 2 ? '1024x1536' : 'auto';
-    const result = await session.rpc.tools.execute({
-      name: 'image_generation', arguments: { prompt: promptFor(settings), input_images: [{ path: input }], quality: 'high', size },
-    });
-    if (typeof result !== 'string' && result.resultType === 'success') {
-      const image = result.contents?.find((part) => part.type === 'image') ?? result.binaryResultsForLlm?.find((part) => part.type === 'image');
-      if (image?.data && image.mimeType === 'image/png') return Buffer.from(image.data, 'base64');
-    }
-    throw new HttpError(422, 'Copilot did not return an edited picture. Check image editing access and credits.');
-  });
-}
-
-export async function generate(config: Config, settings: Settings, png: Buffer, width: number, height: number) {
-  if (settings.service === 'copilot') return restoreWithCopilot(config, settings, png, width, height);
-  if (settings.service !== 'openai') throw new HttpError(422, 'This service cannot return an edited picture.');
-  if (png.length >= 50_000_000) throw new HttpError(413, 'The full-size picture is too big for OpenAI. Try local processing.');
-  const body = new FormData();
-  body.set('model', settings.model);
-  body.set('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'photo.png');
-  body.set('prompt', promptFor(settings));
-  body.set('quality', /^gpt-image-2\.[56]-/.test(settings.model) ? 'max' : 'high');
-  if (settings.model.startsWith('gpt-image-1.5')) body.set('input_fidelity', 'high');
-  if (/^gpt-image-2(?:\.[56]-|$|-\d)/.test(settings.model)) {
-    // Fit inside the 4K pixel budget without changing the composition to a fixed portrait/landscape preset.
-    const ratio = Math.max(width, height) / Math.min(width, height);
-    if (ratio <= 3) {
-      const long = Math.floor(Math.min(3840, Math.sqrt(3840 * 2160 * ratio)) / 16) * 16;
-      const short = Math.max(Math.ceil(long / 48), Math.floor(long / ratio / 16)) * 16;
-      body.set('size', width > height ? `${long}x${short}` : `${short}x${long}`);
-    } else if (settings.action === 'restore') {
-      throw new HttpError(422, 'This panorama exceeds the editor’s 3:1 limit. Choose the built-in service to keep the whole picture.');
+async function restoreWithCopilot(config: Config, settings: Settings, input: EditorInput, hooks?: ProviderHooks) {
+  let attempt = 0;
+  while (true) {
+    attempt++;
+    try {
+      return await withCopilot(config, async (client, dir) => {
+        // The SDK chooses the image model, independently of chat models. Never silently switch editors.
+        if ((await copilotEditor(client))?.id !== settings.model) throw new HttpError(422, 'The Copilot image editor changed. Reopen Image Enhancement to choose again.');
+        const fileName = input.mime === 'image/jpeg' ? 'photo.jpg' : 'photo.png';
+        const filePath = path.join(dir, fileName);
+        await fs.writeFile(filePath, input.data, { flag: 'wx', mode: 0o600 });
+        const session = await client.createSession({
+          tools: { availableTools: ['builtin:image_generation'], imageGeneration: { enabled: true, saveToDisk: false } },
+          execution: { maxToolTurns: 0 },
+          permissions: { onRequest: (req) => {
+            if (req.managedApprovalRequired) return { kind: 'reject' };
+            if (req.kind === 'read' && !req.requestSandboxBypass && req.path === filePath) return { kind: 'approve-once' };
+            if (req.kind === 'custom-tool' && req.toolName === 'image_generation') return { kind: 'approve-once' };
+            return { kind: 'reject' };
+          } },
+        });
+        await session.rpc.tools.initializeAndValidate();
+        const { width, height } = input;
+        const size = width === height ? '1024x1024' : width * 2 === height * 3 ? '1536x1024' : width * 3 === height * 2 ? '1024x1536' : 'auto';
+        const result = await session.rpc.tools.execute({
+          name: 'image_generation', arguments: { prompt: promptFor(settings), input_images: [{ path: filePath }], quality: 'high', size },
+        });
+        if (typeof result !== 'string' && result.resultType === 'success') {
+          const image = result.contents?.find((part) => part.type === 'image') ?? result.binaryResultsForLlm?.find((part) => part.type === 'image');
+          if (image?.data && image.mimeType?.startsWith('image/')) return Buffer.from(image.data, 'base64');
+        }
+        const rawReason = typeof result === 'string'
+          ? result
+          : [
+            result.error,
+            result.textResultForLlm,
+            ...(result.contents?.filter((part) => part.type === 'text').map((part) => 'text' in part ? part.text : '') ?? []),
+          ].filter(Boolean).join(' · ');
+        hooks?.log?.warn({
+          service: 'copilot', model: settings.model, inputBytes: input.data.length, width, height,
+          resultType: typeof result === 'string' ? 'string' : result.resultType,
+          reason: sanitizeSnippet(rawReason, 300),
+        }, 'Copilot image_generation did not return an image');
+        throw classifyCopilotFailure(rawReason);
+      }, hooks);
+    } catch (error) {
+      const retryable = error instanceof PhotoProviderError && error.retryable;
+      if (!retryable || attempt > retryPolicy.maxCopilotRetries) throw error;
+      const waitMs = backoffMs(attempt);
+      const waitSec = Math.max(1, Math.round(waitMs / 1000));
+      hooks?.log?.warn({ service: 'copilot', attempt, waitMs, code: error.code, detail: error.detail }, 'Retrying Copilot image edit');
+      hooks?.onStage?.(`Copilot busy — retrying in ${waitSec}s…`);
+      await sleep(waitMs);
     }
   }
-  body.set('output_format', 'png');
-  if (settings.action === 'transparent') body.set('background', 'transparent');
-  const result = await request<{ data: { b64_json: string }[] }>('openai', config.photoKeys.openai!, 'images/edits', body);
+}
+
+export async function generate(config: Config, settings: Settings, input: EditorInput, hooks?: ProviderHooks) {
+  if (settings.service === 'copilot') return restoreWithCopilot(config, settings, input, hooks);
+  if (settings.service !== 'openai') throw new HttpError(422, 'This service cannot return an edited picture.');
+  if (input.data.length >= 50_000_000) {
+    throw new PhotoProviderError(413, 'This photo is too big for OpenAI.', {
+      code: 'size_limit',
+      hint: 'Switch Upscale to Smart or Off, or use Built in.',
+      retryable: false,
+    });
+  }
+  const isV2 = /^gpt-image-2(?:\.[56]-|$|-\d)/.test(settings.model);
+  const maxDetail = settings.quality === 'max' || settings.extras.includes('print');
+  let sizeStr: string | undefined;
+  if (isV2) {
+    // Stable default uses the non-experimental 2560x1440 budget; Max / 16x20 print uses 3840x2160.
+    const ratio = Math.max(input.width, input.height) / Math.min(input.width, input.height);
+    if (ratio <= 3) {
+      const maxLong = maxDetail ? 3840 : 2560;
+      const maxArea = maxDetail ? 3840 * 2160 : 2560 * 1440;
+      const long = Math.floor(Math.min(maxLong, Math.sqrt(maxArea * ratio)) / 16) * 16;
+      const short = Math.max(Math.ceil(long / 48), Math.floor(long / ratio / 16)) * 16;
+      sizeStr = input.width > input.height ? `${long}x${short}` : `${short}x${long}`;
+    } else if (settings.action === 'restore') {
+      throw new PhotoProviderError(422, 'This panorama exceeds the editor’s 3:1 aspect limit.', {
+        code: 'invalid_request',
+        hint: 'Choose Built in to keep the whole panorama.',
+        retryable: false,
+      });
+    }
+  }
+  const prompt = promptFor(settings);
+  const quality = maxDetail && /^gpt-image-2\.[56]-/.test(settings.model) ? 'max' : 'high';
+  const transparent = settings.action === 'transparent';
+  const fileName = input.mime === 'image/jpeg' ? 'photo.jpg' : 'photo.png';
+  const buildBody = () => {
+    const body = new FormData();
+    body.set('model', settings.model);
+    body.set('image', new Blob([new Uint8Array(input.data)], { type: input.mime }), fileName);
+    body.set('prompt', prompt);
+    body.set('quality', quality);
+    body.set('moderation', 'low');
+    if (settings.model.startsWith('gpt-image-1.5')) body.set('input_fidelity', 'high');
+    if (sizeStr) body.set('size', sizeStr);
+    if (transparent) {
+      body.set('output_format', 'png');
+      body.set('background', 'transparent');
+    } else {
+      body.set('output_format', 'jpeg');
+      body.set('output_compression', '95');
+    }
+    return body;
+  };
+  const result = await request<{ data: { b64_json: string }[] }>('openai', config.photoKeys.openai!, 'images/edits', buildBody, hooks);
   const data = result.data?.[0]?.b64_json;
-  if (!data) throw new HttpError(422, 'OpenAI did not return an edited image.');
+  if (!data) {
+    throw new PhotoProviderError(422, 'OpenAI did not return an edited image.', {
+      code: 'empty_output',
+      hint: 'Retry this photo, or switch to Copilot or Built in.',
+      retryable: false,
+    });
+  }
   return Buffer.from(data, 'base64');
 }
 
-export async function guidance(config: Config, settings: Settings, jpeg: Buffer) {
+export async function guidance(config: Config, settings: Settings, jpeg: Buffer, hooks?: ProviderHooks) {
   const schema = settings.action === 'transparent'
     ? 'threshold (0.2 to 0.8, lower retains faint foreground), softness (0.05 to 0.35, higher for fur or hair)'
     : 'brightness (0.7 to 1.5), saturation (0.7 to 1.4), contrast (0.85 to 1.25), warmth (-0.1 to 0.1, positive warms), sharpen (0 to 2), shadows (-0.15 to 0.35)';
@@ -271,15 +654,19 @@ export async function guidance(config: Config, settings: Settings, jpeg: Buffer)
   const data = jpeg.toString('base64');
   let text: string | undefined;
   if (settings.service === 'copilot') {
-    text = await withCopilot(config, (client) => askCopilot(client, settings.model, system, prompt, data));
+    text = await withCopilot(config, (client) => askCopilot(client, settings.model, system, prompt, data), hooks);
   } else {
     const response = await request<{ content: { type: string; text?: string }[] }>('claude', config.photoKeys.claude!, 'messages', JSON.stringify({
       model: settings.model, max_tokens: 1024, system,
       messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } }, { type: 'text', text: prompt }] }],
-    }));
+    }), hooks);
     text = response.content?.find((c) => c.type === 'text')?.text;
   }
-  const invalid = new HttpError(422, 'The model did not return usable adjustments. Try a different model.');
+  const invalid = new PhotoProviderError(422, 'The model did not return usable adjustments.', {
+    code: 'empty_output',
+    hint: 'Try a different model or use Built in.',
+    retryable: false,
+  });
   let plan: Record<string, unknown>;
   try {
     plan = JSON.parse(text?.trim().replace(/^```(?:json)?\s*|\s*```$/g, '') ?? '');

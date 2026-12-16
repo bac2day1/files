@@ -541,7 +541,7 @@ describe('photo tools', () => {
         await firstGate;
         return Response.json({ data: [{ b64_json: edited.toString('base64') }] });
       })
-      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+      .mockImplementation(async () => new Response('bad gateway', { status: 502 }));
     try {
       const started = await admin('POST', '/api/photos/jobs', { ...edit, service: 'openai', action: 'restore', model: 'gpt-image-1.5' });
       expect(started.statusCode).toBe(202);
@@ -561,13 +561,15 @@ describe('photo tools', () => {
       // An erroring job reports its failure via polling and releases the lock for the next photo.
       const failing = await admin('POST', '/api/photos/jobs', { ...edit, service: 'openai', action: 'restore', model: 'gpt-image-1.5' });
       expect(failing.statusCode).toBe(202);
-      let failed: { status: string; statusCode?: number; error?: string } = { status: 'running' };
+      let failed: { status: string; statusCode?: number; error?: string; code?: string; hint?: string } = { status: 'running' };
       await vi.waitFor(async () => {
         failed = (await admin('GET', `/api/photos/jobs/${failing.json().id}`)).json();
         expect(failed.status).toBe('error');
       }, { timeout: 10000, interval: 50 });
       expect(failed.statusCode).toBe(422);
       expect(failed.error).toContain('502');
+      expect(failed.code).toBe('transient');
+      expect(failed.hint).toBeTruthy();
 
       const next = await admin('POST', '/api/photos/jobs', { ...edit, upscale: 1 });
       expect(next.statusCode).toBe(202);
@@ -609,30 +611,79 @@ describe('photo tools', () => {
     expect(maxDiff).toBeLessThan(8);
   }, 30000);
 
-  it('requests a maximum-quality Sunburst edit at the photo aspect ratio without any optional enhancements', async () => {
+  it('requests a balanced 2.5K Sunburst edit by default and supports Max 4K when requested', async () => {
     await app.close();
     await start({ photoKeys: { openai: 'test-only' } });
     await enroll();
     const source = await sharp(scene).resize(640, 360).jpeg().toBuffer();
     await uploadAdmin('', edit.path, source);
     const model = 'gpt-image-2.6-sunburst';
-    const output = await sharp(scene).resize(3840, 2160).png().toBuffer();
+    const balancedOutput = await sharp(scene).resize(2560, 1440).jpeg().toBuffer();
+    const maxOutput = await sharp(scene).resize(3840, 2160).jpeg().toBuffer();
     const transport = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(Response.json({ data: [{ id: 'gpt-image-2.6-flare' }, { id: model }] }))
-      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: output.toString('base64') }] }));
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: balancedOutput.toString('base64') }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: maxOutput.toString('base64') }] }));
     try {
       expect((await admin('POST', '/api/photos', { ...edit, action: 'restore' })).statusCode).toBe(422);
-      const draft = await admin('POST', '/api/photos', { ...edit, action: 'restore', service: 'openai', model, extras: [] });
-      expect(draft.json()).toMatchObject({ width: 3840, height: 2160, original: { width: 640, height: 360 } });
+      const balanced = await admin('POST', '/api/photos', { ...edit, action: 'restore', service: 'openai', model, extras: [] });
+      expect(balanced.json()).toMatchObject({ width: 2560, height: 1440, original: { width: 640, height: 360 } });
       const form = transport.mock.calls[1]![1]!.body as FormData;
       expect(form.get('model')).toBe(model);
-      expect(form.get('quality')).toBe('max');
-      expect(form.get('size')).toBe('3840x2160');
+      expect(form.get('quality')).toBe('high');
+      expect(form.get('size')).toBe('2560x1440');
+      expect(form.get('output_format')).toBe('jpeg');
+      expect(form.get('moderation')).toBe('low');
       expect(form.get('prompt')).toContain('Professionally restore');
       expect(form.get('prompt')).toContain('Intelligently upscale');
       expect(form.get('prompt')).toContain('Perform a final quality-control review');
       expect(form.get('prompt')).not.toContain('premium travel');
+
+      const maxDraft = await admin('POST', '/api/photos', { ...edit, action: 'restore', service: 'openai', model, extras: [], quality: 'max' });
+      expect(maxDraft.json()).toMatchObject({ width: 3840, height: 2160, original: { width: 640, height: 360 } });
+      const maxForm = transport.mock.calls[2]![1]!.body as FormData;
+      expect(maxForm.get('quality')).toBe('max');
+      expect(maxForm.get('size')).toBe('3840x2160');
       expect((await admin('GET', '/api/download?path=scene.jpg')).rawPayload).toEqual(source);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
+  it('automatically retries 429 rate limits, surfaces structured hints on non-retryable errors, and saves Smart upscale profiles', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    await uploadAdmin('', edit.path, await sharp(scene).resize(160, 120).jpeg().toBuffer());
+    const output = await sharp(scene).resize(320, 240).jpeg().toBuffer();
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'gpt-image-2.6-sunburst' }] }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }), { status: 429, headers: { 'retry-after': '1' } }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: output.toString('base64') }] }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'Blocked by safety system', code: 'moderation_blocked' } }), { status: 400 }));
+    try {
+      // 429 succeeds automatically on retry
+      const retried = await admin('POST', '/api/photos', { ...edit, action: 'restore', service: 'openai', model: 'gpt-image-2.6-sunburst', upscale: 'auto' });
+      expect(retried.statusCode, retried.body).toBe(200);
+      expect(retried.json()).toMatchObject({ width: 320, height: 240 });
+      expect(transport).toHaveBeenCalledTimes(3);
+
+      // Non-retryable safety block fails immediately with structured code & hint
+      const blocked = await admin('POST', '/api/photos/jobs', { ...edit, action: 'restore', service: 'openai', model: 'gpt-image-2.6-sunburst', upscale: 'auto' });
+      expect(blocked.statusCode).toBe(202);
+      let polled: { status: string; code?: string; hint?: string; error?: string } = { status: 'running' };
+      await vi.waitFor(async () => {
+        polled = (await admin('GET', `/api/photos/jobs/${blocked.json().id}`)).json();
+        expect(polled.status).toBe('error');
+      }, { timeout: 10000, interval: 50 });
+      expect(polled).toMatchObject({ code: 'safety' });
+      expect(polled.hint).toContain('Copilot');
+      expect(transport).toHaveBeenCalledTimes(4);
+
+      // Smart upscale profile round-trips cleanly
+      const profile = await admin('POST', '/api/photos/profiles', { name: 'Smart Balanced', extras: ['family'], background: 'keep', upscale: 'auto' });
+      expect(profile.statusCode, profile.body).toBe(200);
+      expect(profile.json().profiles).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Smart Balanced', upscale: 'auto' })]));
     } finally {
       transport.mockRestore();
     }

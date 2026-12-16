@@ -117,19 +117,35 @@ export class PhotoMetadata {
     if (extOf(file) === 'gif') {
       const tags = await this.tags(source);
       if (tags.length) await this.writeTags(file, tags);
-    } else if (readable.has(extOf(source))) {
+      if (description) {
+        const original = (await this.read(file, file)).Description;
+        const text = original ? `${original}\n${description}` : description;
+        await this.tool.write(file, { Description: text, ImageDescription: text }, { writeArgs: ['-overwrite_original'] });
+      }
+      return;
+    }
+    if (readable.has(extOf(source))) {
       // Pixels are already rotated and resized. Never reintroduce the old embedded preview after a cutout.
-      await this.tool.write(file, {}, { writeArgs: [
+      // Combine copied tags and any new description in one exiftool pass to avoid rewriting large outputs twice.
+      const tags: Record<string, string> = {};
+      const writeArgs = [
         '-overwrite_original', '-TagsFromFile', source, '-EXIF:all', '-IPTC:all', '-XMP:all',
         '--IFD1:all', '--PreviewImage', '--ThumbnailImage', '--JpgFromRaw', '--OtherImage', '--Thumbnails',
         '--Orientation', '--ImageWidth', '--ImageHeight', '--ExifImageWidth', '--ExifImageHeight',
         '--XResolution', '--YResolution', '--ResolutionUnit', '--ColorSpace',
-      ] });
+      ];
+      if (description) {
+        const original = (await this.read(source, source)).Description;
+        const text = original ? `${original}\n${description}` : description;
+        tags.Description = text;
+        tags.ImageDescription = text;
+        writeArgs.push('--Description', '--ImageDescription', '--Caption-Abstract');
+      }
+      await this.tool.write(file, tags, { writeArgs });
+      return;
     }
     if (description) {
-      const original = (await this.read(file, file)).Description;
-      const text = original ? `${original}\n${description}` : description;
-      await this.tool.write(file, { Description: text, ImageDescription: text }, { writeArgs: ['-overwrite_original'] });
+      await this.tool.write(file, { Description: description, ImageDescription: description }, { writeArgs: ['-overwrite_original'] });
     }
   }
 }

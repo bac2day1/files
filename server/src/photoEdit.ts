@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import sharp, { type Sharp } from 'sharp';
 import type { Config } from './config.js';
 import { HttpError } from './paths.js';
-import { generate, guidance, type Settings } from './photoProviders.js';
+import { generate, guidance, type Action, type EditorInput, type ProviderHooks, type Settings, type Upscale } from './photoProviders.js';
 
 type Plan = Awaited<ReturnType<typeof guidance>> | undefined;
 
@@ -88,9 +88,63 @@ async function correct(image: Sharp, plan: Plan, { extras }: Settings) {
   return adjusted;
 }
 
-const maxPixels = 64_000_000;
+export const MAX_OUTPUT_PIXELS = 64_000_000;
+export const SMART_UPSCALE_THRESHOLD_PIXELS = 8_000_000;
+export const ESRGAN_MIN_RATIO = 1.35;
+
+const maxPixels = MAX_OUTPUT_PIXELS;
 type Dimensions = { width: number; height: number };
+export type EditHooks = ProviderHooks & { onEdited?: (previewJpeg: Buffer) => void };
 let upscaleQueue = Promise.resolve();
+
+function clampToMaxPixels(dim: Dimensions): Dimensions {
+  const area = dim.width * dim.height;
+  if (area <= maxPixels) return dim;
+  const factor = Math.sqrt(maxPixels / area);
+  return { width: Math.max(1, Math.floor(dim.width * factor)), height: Math.max(1, Math.floor(dim.height * factor)) };
+}
+
+export function resolveUpscaleTarget(original: Dimensions, upscale: Upscale | undefined, action: Action, print: boolean) {
+  if (action === 'transparent' || print) {
+    return { scale: 1 as const, target: clampToMaxPixels(original), keepLarger: true };
+  }
+  const choice: Upscale = upscale ?? (action === 'restore' ? 'auto' : 1);
+  if (choice === 'auto') {
+    const origPixels = original.width * original.height;
+    const scale: 1 | 2 = origPixels < SMART_UPSCALE_THRESHOLD_PIXELS ? 2 : 1;
+    const target = clampToMaxPixels({ width: original.width * scale, height: original.height * scale });
+    return { scale, target, keepLarger: true };
+  }
+  const target = { width: original.width * choice, height: original.height * choice };
+  if (target.width * target.height > maxPixels) {
+    const suggest = choice === 4 && original.width * original.height <= maxPixels / 4
+      ? 'Choose Smart or 2× instead.'
+      : 'Choose Smart or turn off upscaling.';
+    throw new HttpError(413, `This would exceed 64 megapixels. ${suggest}`);
+  }
+  return { scale: choice, target, keepLarger: choice === 1 };
+}
+
+async function prepareEditorInput(image: Sharp, settings: Settings, ext: string, print: boolean): Promise<EditorInput> {
+  const meta = await image.metadata();
+  const transparentAction = settings.action === 'transparent';
+  let hasAlpha = transparentAction;
+  if (!hasAlpha && ext !== 'jpg' && ext !== 'jpeg' && meta.hasAlpha) {
+    hasAlpha = !(await image.clone().stats()).isOpaque;
+  }
+  const isV2 = /^gpt-image-2(?:\.[56]-|$|-\d)/.test(settings.model);
+  const maxDetail = settings.quality === 'max' || print;
+  const maxEdge = settings.service === 'copilot' ? 2048 : isV2 ? (maxDetail ? 3840 : 2560) : 2048;
+
+  const prepared = image.clone().resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true });
+  if (settings.service === 'openai' && !hasAlpha) {
+    const { data, info } = await prepared.removeAlpha().jpeg({ quality: 94, chromaSubsampling: '4:4:4' }).toBuffer({ resolveWithObject: true });
+    return { data, mime: 'image/jpeg', width: info.width, height: info.height };
+  }
+  if (!hasAlpha) prepared.removeAlpha();
+  const { data, info } = await prepared.png({ compressionLevel: 6 }).toBuffer({ resolveWithObject: true });
+  return { data, mime: 'image/png', width: info.width, height: info.height };
+}
 
 async function superResolve(image: Sharp, width: number, height: number, scale: 2 | 4) {
   // Each tile sees more than the network's ten-pixel receptive radius; split large photos into overlapping bands.
@@ -100,7 +154,7 @@ async function superResolve(image: Sharp, width: number, height: number, scale: 
     .extend({ top: margin, bottom: margin, left: margin, right: margin, extendWith: 'copy' })
     .raw().toBuffer();
   const stride = (width + 2 * margin) * 3;
-  const maxWorkers = Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 2)));
+  const maxWorkers = Math.min(6, Math.max(1, Math.floor(os.availableParallelism() / 2)));
   const count = width * height < 250_000 ? 1 : Math.min(maxWorkers, Math.max(1, Math.ceil(height / tile)));
   const script = new URL(import.meta.url.endsWith('.ts') ? './upscaleWorker.ts' : './upscaleWorker.js', import.meta.url);
   const workers: Worker[] = [];
@@ -136,13 +190,13 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   if (ratio <= 1 && keepLarger) return { image };
   // Allow for the editor's rounded pixel grid without stretching a different composition.
   if (Math.abs((width * target.height) / (height * target.width) - 1) > 0.01) {
-    target = { width: Math.round(width * ratio), height: Math.round(height * ratio) };
-    if (target.width * target.height > maxPixels) throw new HttpError(422, 'The editor changed the framing. This result exceeds 64 megapixels.');
+    target = clampToMaxPixels({ width: Math.round(width * ratio), height: Math.round(height * ratio) });
   }
   const resize = { ...target, fit: 'fill' as const, kernel: 'lanczos3' as const };
-  if (ratio <= 1) return { image: image.resize(resize) };
+  // Skip slow neural ESRGAN for downscales or modest bumps (<= 1.35×) where Lanczos3 is indistinguishable and 100× faster.
+  if (ratio <= ESRGAN_MIN_RATIO) return { image: image.resize(resize) };
   const scale = ratio > 2.01 && width * height * 16 <= maxPixels ? 4 : 2;
-  if (width * height * scale ** 2 > maxPixels) throw new HttpError(422, 'The edited photo is too large for the local upscaler.');
+  if (width * height * scale ** 2 > maxPixels) return { image: image.resize(resize) };
   onStage?.(`Upscaling ${scale}×…`);
   // Bound memory across logins and keep inference off the web server's event loop.
   const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
@@ -155,21 +209,21 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   return { image: enlarged, localScale: scale };
 }
 
-export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, onStage?: (stage: string) => void) {
+export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, hooks?: EditHooks) {
+  const onStage = hooks?.onStage;
   const transparent = settings.action === 'transparent';
   const print = settings.extras.includes('print');
   const original = (await image.metadata()).autoOrient;
-  const scale = settings.upscale ?? (settings.action === 'restore' && !print ? 2 : 1);
-  const target = { width: original.width * scale, height: original.height * scale };
-  if (target.width * target.height > maxPixels) {
-    throw new HttpError(413, `This would exceed 64 megapixels. ${scale === 4 && original.width * original.height <= maxPixels / 4 ? 'Choose 2× instead.' : 'Turn off upscaling.'}`);
-  }
+  const { scale, target, keepLarger } = resolveUpscaleTarget(original, settings.upscale, settings.action, print);
   let edited: Sharp;
   let localScale: number | undefined;
+  let inputBytes = 0;
+  const providerStart = Date.now();
   if (settings.action === 'restore' || settings.service === 'openai') {
     onStage?.(settings.service === 'openai' ? 'Enhancing with OpenAI…' : 'Enhancing with Copilot…');
-    const { data, info } = await image.png().toBuffer({ resolveWithObject: true });
-    const bytes = await generate(config, settings, data, info.width, info.height);
+    const editorInput = await prepareEditorInput(image, settings, ext, print);
+    inputBytes = editorInput.data.length;
+    const bytes = await generate(config, settings, editorInput, hooks);
     edited = sharp(bytes, { limitInputPixels: maxPixels });
     if (transparent) {
       const stats = await edited.stats();
@@ -178,29 +232,43 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
   } else {
     onStage?.(transparent ? 'Removing background…' : settings.service === 'local' ? 'Adjusting photo…' : 'Analyzing photo…');
     const plan = settings.service === 'local' ? undefined :
-      await guidance(config, settings, await image.clone().resize(1536, 1536, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer());
+      await guidance(config, settings, await image.clone().resize(1536, 1536, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer(), hooks);
     edited = transparent ? await removeBackground(image, plan) : await correct(image, plan, settings);
   }
+  const providerMs = Date.now() - providerStart;
   if (settings.cutout) {
     onStage?.('Removing background…');
     edited = await removeBackground(edited, undefined);
   }
+  if (hooks?.onEdited) {
+    const previewJpeg = await edited.clone().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+    hooks.onEdited(previewJpeg);
+  }
+  const upscaleStart = Date.now();
   if (print) {
     const { width, height } = await edited.metadata();
     const landscape = width > height;
     edited.resize(landscape ? 6000 : 4800, landscape ? 4800 : 6000, { fit: 'inside', kernel: 'lanczos3' }).withMetadata({ density: 300 });
   } else if (!transparent && (settings.action === 'restore' || scale > 1)) {
-    const result = await sizePhoto(edited, target, !settings.upscale || scale === 1, onStage);
+    const result = await sizePhoto(edited, target, keepLarger, onStage);
     edited = result.image;
     localScale = result.localScale;
   }
-  if (!transparent && !settings.cutout && (ext === 'jpg' || ext === 'jpeg')) edited.jpeg({ quality: 98, chromaSubsampling: '4:4:4' });
-  else if (ext === 'webp') edited.webp({ lossless: true });
+  const upscaleMs = Date.now() - upscaleStart;
+  const encodeStart = Date.now();
+  if (!transparent && !settings.cutout && (ext === 'jpg' || ext === 'jpeg' || ext === 'heic' || ext === 'heif')) {
+    ext = 'jpg';
+    edited.jpeg({ quality: 96, chromaSubsampling: '4:4:4' });
+  } else if (ext === 'webp') edited.webp({ lossless: true });
   else if (ext === 'avif') edited.avif({ quality: 95 });
   else {
     ext = 'png';
-    edited.png();
+    edited.png({ compressionLevel: 6 });
   }
   const { data, info } = await edited.toBuffer({ resolveWithObject: true });
-  return { data, ext, width: info.width, height: info.height, original, localScale };
+  const encodeMs = Date.now() - encodeStart;
+  return {
+    data, ext, width: info.width, height: info.height, original, localScale,
+    timings: { providerMs, upscaleMs, encodeMs, inputBytes },
+  };
 }
