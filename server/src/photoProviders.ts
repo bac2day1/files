@@ -116,7 +116,7 @@ CLARITY & DETAIL
 PORTRAIT ENHANCEMENT
 • Preserve the exact identity, facial features, expressions, age, and proportions of every person.
 • Improve facial lighting and shadows while preserving gaze, eye shape, mouth, hairline, glasses, skin texture and distinguishing marks.
-• Keep heads in precisely the original position, size and orientation. Never reconstruct small, obscured or soft faces. Leave uncertain details soft.
+• Keep heads in precisely the original position, size and orientation. Recover fine detail in eyes, smiles, skin and hair without reconstructing missing or obscured features.
 
 COMPOSITION & RESTORATION
 • Correct lens distortion, chromatic aberration, and unintended camera tilt.
@@ -149,7 +149,7 @@ function promptFor({ action, extras, instructions }: Settings) {
     ? 'Remove the background only. Keep every main subject, fine hair, edges, original colors and framing intact. Return a transparent PNG with real alpha, no checkerboard or shadow.'
     : [restoration, ...extras.map((key) => enhancements[key])].join('\n');
   if (action !== 'transparent' && !extras.includes('allowFaceEdits')) {
-    prompt += '\nFor faces, adjust light, shadows and color only. Do not redraw, retouch or reshape any facial feature, even when sharpening or upscaling.';
+    prompt += '\nSharpen visible facial detail and reduce pixelation while improving light, shadows and color. Keep the exact expression, eye openings, smile and tooth positions. Never redraw or reshape a feature.';
   }
   return instructions ? `${prompt}\n\nInstructions for this photo only:\n${instructions}` : prompt;
 }

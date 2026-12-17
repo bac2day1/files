@@ -692,6 +692,45 @@ describe('photo tools', () => {
     }
   }, 20000);
 
+  it.each([1, 2])('recovers real facial edges rather than just magnifying the soft original at %dx', async (upscale) => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    const sample = path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample4.jpg');
+    const soft = await sharp(sample).resize(480, 362).blur(0.85).png().toBuffer();
+    const size = { width: 480 * upscale, height: 362 * upscale };
+    const sharpPhoto = await sharp(sample).resize(size).png().toBuffer();
+    await uploadAdmin('', 'soft.png', soft);
+    const body = { path: 'soft.png', service: 'openai', action: 'restore', model: 'gpt-image-2.6-flare', upscale };
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: body.model }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: sharpPhoto.toString('base64') }] }));
+    try {
+      const draft = (await admin('POST', '/api/photos', body)).json();
+      expect(draft).toMatchObject({ ...size, protectedFaces: 4 });
+      const result = (await admin('GET', `/api/photos/${draft.id}`)).rawPayload;
+      // Compare edge direction and strength with the known sharp eyes, nose and
+      // smile. Simply increasing noise or drawing new edges increases this error.
+      const face = { left: 173 * upscale, top: 28 * upscale, width: 30 * upscale, height: 31 * upscale };
+      const crop = (photo: Buffer) => sharp(photo).extract(face).removeAlpha().greyscale().raw().toBuffer();
+      const reference = await crop(sharpPhoto);
+      const edgeError = (pixels: Buffer) => {
+        let error = 0;
+        for (let i = face.width; i < pixels.length; i++) {
+          if (i % face.width === 0) continue;
+          for (const step of [1, face.width]) {
+            error += (pixels[i]! - pixels[i - step]! - (reference[i]! - reference[i - step]!)) ** 2;
+          }
+        }
+        return error;
+      };
+      const baseline = await crop(await sharp(soft).resize(size).png().toBuffer());
+      expect(edgeError(await crop(result))).toBeLessThan(edgeError(baseline) * 0.8);
+    } finally {
+      transport.mockRestore();
+    }
+  }, 20000);
+
   it('warns rather than placing original faces over an unrelated edit', async () => {
     await app.close();
     await start({ photoKeys: { openai: 'test-only' } });

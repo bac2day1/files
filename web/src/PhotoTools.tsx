@@ -544,7 +544,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
           </div>}
           {saved?.warnings.map((warning) => <small className="error" role="alert" key={warning}>{warning}</small>)}
           {saved?.protectedFaces !== undefined && <small className="muted">
-            {saved.protectedFaces ? `${saved.protectedFaces} ${saved.protectedFaces === 1 ? 'face' : 'faces'} protected · Original detail with enhanced lighting`
+            {saved.protectedFaces ? `${saved.protectedFaces} ${saved.protectedFaces === 1 ? 'face' : 'faces'} protected · Detail and lighting enhanced`
               : 'No faces protected · Zoom in to check any faces'}
           </small>}
           {saved?.captionModel && <small className="muted">Description by {saved.captionModel} · See image details</small>}

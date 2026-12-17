@@ -186,6 +186,20 @@ async function superResolve(image: Sharp, width: number, height: number, scale: 
   }
 }
 
+// Bound memory across logins and keep inference off the web server's event loop.
+function upscale(image: Sharp, width: number, height: number, scale: 2 | 4) {
+  const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
+  upscaleQueue = job.then(() => {}, () => {});
+  return job;
+}
+
+async function enlargeFace(crop: Sharp, width: number, height: number, ratio: number) {
+  // The full photo's upscale only sees the editor's face. Resolve small original
+  // crops independently, without running another full-frame network pass.
+  if (ratio <= ESRGAN_MIN_RATIO || width * height > 512 * 512) return;
+  return upscale(crop, width, height, ratio > 2.01 ? 4 : 2);
+}
+
 async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, onStage?: (stage: string) => void) {
   const { width, height, hasAlpha } = await image.metadata();
   const ratio = Math.max(target.width / width, target.height / height);
@@ -200,10 +214,7 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   const scale = ratio > 2.01 && width * height * 16 <= maxPixels ? 4 : 2;
   if (width * height * scale ** 2 > maxPixels) return { image: image.resize(resize) };
   onStage?.(`Upscaling ${scale}×…`);
-  // Bound memory across logins and keep inference off the web server's event loop.
-  const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
-  upscaleQueue = job.then(() => {}, () => {});
-  const enlarged = (await job).resize(resize);
+  const enlarged = (await upscale(image, width, height, scale)).resize(resize);
   if (hasAlpha) {
     const alpha = await image.clone().extractChannel('alpha').resize(resize).raw().toBuffer();
     enlarged.joinChannel(alpha, { raw: { ...target, channels: 1 } });
@@ -264,8 +275,8 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
     localScale = result.localScale;
   }
   if (faces?.matches.length) {
-    onStage?.('Relighting original faces…');
-    edited = await protectFaces(image, edited, faces.matches, settings.extras.includes('mono'));
+    onStage?.('Sharpening and relighting original faces…');
+    edited = await protectFaces(image, edited, faces.matches, settings.extras, enlargeFace);
   }
   if (print) edited.withMetadata({ density: 300 });
   const upscaleMs = Date.now() - upscaleStart;

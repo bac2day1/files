@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises';
 import sharp, { type Sharp } from 'sharp';
 import type { FaceMark } from './faceWorker.js';
 import type { FaceDetector } from './people.js';
+import type { Enhancement } from './photoProviders.js';
 
 type Size = { width: number; height: number };
 type Match = FaceMark & { dx: number; dy: number };
@@ -89,9 +90,35 @@ async function lightingChange(original: Sharp, edited: Sharp) {
   };
 }
 
-// Work at the final output size, after any generative or neural upscaling.
-export async function protectFaces(original: Sharp, edited: Sharp, matches: Match[], mono: boolean) {
+type Enlarge = (crop: Sharp, width: number, height: number, ratio: number) => Promise<Sharp | undefined>;
+
+const luma = (rgb: Uint8Array | Uint8ClampedArray, index: number) =>
+  0.213 * rgb[index]! + 0.715 * rgb[index + 1]! + 0.072 * rgb[index + 2]!;
+
+// The source range separates sustained edges from grain. Compare the shape
+// around each edge before borrowing contrast from the editor.
+function edgeResponse(source: Buffer, guide: Buffer, p: number, neighbors: Int32Array) {
+  let dot = 0, a = 0, b = 0;
+  let low = source[p]!, high = low;
+  for (let k = 0; k < neighbors.length; k++) {
+    const q = neighbors[k]!;
+    low = Math.min(low, source[q]!);
+    high = Math.max(high, source[q]!);
+    const x = source[q]! - source[p]!, y = guide[q]! - guide[p]!;
+    dot += x * y;
+    a += x * x;
+    b += y * y;
+  }
+  const support = Math.min(1, Math.max(0, (high - low - 5) / 15));
+  const agreement = a < 100 || b < 100 ? 0 : Math.min(1, Math.max(0, (dot / Math.sqrt(a * b) - 0.9) / 0.09));
+  return { support, agreement };
+}
+
+// Work at the final output size, after any full-frame upscaling.
+export async function protectFaces(original: Sharp, edited: Sharp, matches: Match[], extras: Enhancement[], enlarge: Enlarge) {
   const size = (await original.metadata()).autoOrient;
+  const mono = extras.includes('mono');
+  const strength = extras.includes('blurry') ? 1.6 : 1.1;
   const { data, info } = await edited.toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
   const { width, height, channels } = info;
   const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
@@ -110,9 +137,25 @@ export async function protectFaces(original: Sharp, edited: Sharp, matches: Matc
     const h = Math.round((endY / size.height + dy) * height) - top;
     const crop = original.clone().extract({ left: sx, top: sy, width: sw, height: sh }).removeAlpha().toColourspace('srgb');
     if (mono) crop.modulate({ saturation: 0 });
-    const light = await lightingChange(crop.clone(), sharp(data, { raw: info }).extract({ left, top, width: w, height: h }));
-    const detail = await crop.resize(w, h, { fit: 'fill', kernel: 'lanczos3' })
-      .sharpen({ sigma: Math.min(2, Math.max(0.8, 0.5 * w / sw)), m1: 0.25, m2: 0.55 }).raw().toBuffer();
+    const target = sharp(data, { raw: info }).extract({ left, top, width: w, height: h });
+    const light = await lightingChange(crop.clone(), target.clone());
+    const enlarged = await enlarge(crop, sw, sh, w / sw);
+    const resize = { width: w, height: h, fit: 'fill' as const, kernel: 'lanczos3' as const };
+    if (mono && enlarged) enlarged.modulate({ saturation: 0 });
+    const reference = await crop.resize(resize).raw().toBuffer();
+    const detail = enlarged ? await enlarged.resize(resize).raw().toBuffer() : reference;
+    const sigma = Math.min(4.5, Math.max(1.5, w / 110, 1.25 * w / sw));
+    const gain = strength * Math.min(1, sigma / 3);
+    const local = sharp(detail, { raw: { width: w, height: h, channels: 3 } });
+    const luminance = (image: Sharp) => image.removeAlpha().greyscale().blur(sigma).raw().toBuffer();
+    const [smooth, broad, guide] = await Promise.all([
+      local.clone().blur(Math.max(0.75, sigma / 2.8)).raw().toBuffer(),
+      luminance(local),
+      luminance(target),
+    ]);
+    const reach = Math.ceil(sigma);
+    const shift = new Float32Array(3);
+    const neighbors = new Int32Array(4);
     const rowsPerTurn = Math.max(1, Math.floor(200_000 / w));
     for (let j = 0; j < h; j++) {
       if (j && j % rowsPerTurn === 0) await setImmediate();
@@ -124,9 +167,32 @@ export async function protectFaces(original: Sharp, edited: Sharp, matches: Matc
         const t = Math.min(1, (1 - d) / 0.5);
         const weight = t * t * (3 - 2 * t);
         const dest = ((top + j) * width + left + i) * channels;
+        const p = j * w + i;
+        const src = p * 3;
+        neighbors[0] = p - Math.min(reach, i);
+        neighbors[1] = p + Math.min(reach, w - 1 - i);
+        neighbors[2] = p - Math.min(reach, j) * w;
+        neighbors[3] = p + Math.min(reach, h - 1 - j) * w;
+        const { support, agreement } = edgeResponse(broad, guide, p, neighbors);
+        const edge = luma(smooth, src) - broad[p]!;
+        const localHigh = luma(detail, src) - broad[p]!;
+        const high = luma(pixels, dest) - guide[p]!;
+        const boost = support * Math.max(-16, Math.min(16, gain * edge));
+        const aligned = high * localHigh > 0 && Math.abs(high) > Math.abs(localHigh)
+          ? agreement * Math.max(-48, Math.min(48, high - localHigh)) : 0;
+        const contrast = Math.abs(aligned) > Math.abs(boost) ? aligned : boost;
+        // Where the editor changed the feature, keep the original plus light.
+        let disagreement = 0;
         for (let c = 0; c < 3; c++) {
-          const lit = detail[(j * w + i) * 3 + c]! + light((i + 0.5) / w, (j + 0.5) / h, c);
-          pixels[dest + c] = pixels[dest + c]! * (1 - weight) + lit * weight;
+          shift[c] = light((i + 0.5) / w, (j + 0.5) / h, c);
+          disagreement = Math.max(disagreement, Math.abs(pixels[dest + c]! - reference[src + c]! - shift[c]!));
+        }
+        const trust = Math.min(1, Math.max(0, (80 - disagreement) / 45));
+        for (let channel = 0; channel < 3; channel++) {
+          const index = src + channel;
+          const base = detail[index]! + (smooth[index]! - detail[index]!) * (1 - support) * 0.75;
+          const lit = reference[index]! + trust * (base + contrast - reference[index]!) + shift[channel]!;
+          pixels[dest + channel] = pixels[dest + channel]! * (1 - weight) + lit * weight;
         }
       }
     }
