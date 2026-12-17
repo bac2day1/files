@@ -100,21 +100,21 @@ function Metadata({ details, error, editable }: MetadataResult & { editable?: bo
   </>;
 }
 
-function ImageData({ query, result, saved, editable }: { query: string; result?: string; saved: boolean; editable: boolean }) {
+function ImageData({ query, result, editable }: { query: string; result?: string; editable: boolean }) {
   const original = useMetadata(query);
   const edited = useMetadata(result);
   const gps = original.details?.GPS ?? edited.details?.GPS;
   return <div className="image-data">
-    <div>{result && <strong>Original</strong>}<Metadata {...original} editable={editable && !saved} /></div>
-    {result && <div><strong>{saved ? 'Saved' : 'Preview'}</strong><Metadata {...edited} editable={editable} /></div>}
+    <div>{result && <strong>Original</strong>}<Metadata {...original} editable={editable && !result} /></div>
+    {result && <div><strong>Saved</strong><Metadata {...edited} editable={editable} /></div>}
     {gps && <Suspense fallback={<small role="status">Loading map…</small>}><PhotoMap gps={gps} /></Suspense>}
   </div>;
 }
 
 type TagState = { rev: string; tags: string[] };
-type DetailsProps = { path: string; draft?: string; previous?: string; version?: string; group?: string; disabled?: boolean; onBusy?: (busy: boolean) => void };
+type DetailsProps = { path: string; previous?: string; version?: string; group?: string; disabled?: boolean; onBusy?: (busy: boolean) => void };
 
-function TagEditor({ path, draft, disabled, onBusy }: DetailsProps) {
+function TagEditor({ path, disabled, onBusy }: DetailsProps) {
   const [data, setData] = useState<TagState>();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -133,7 +133,7 @@ function TagEditor({ path, draft, disabled, onBusy }: DetailsProps) {
     setBusy(true);
     onBusy?.(true);
     try {
-      setData(await api<TagState>('PUT', '/api/photos/tags', { path, draft, rev: data.rev, tags }));
+      setData(await api<TagState>('PUT', '/api/photos/tags', { path, rev: data.rev, tags }));
       setText('');
     } catch (err) {
       setError((err as Error).message);
@@ -153,22 +153,22 @@ function TagEditor({ path, draft, disabled, onBusy }: DetailsProps) {
         <input aria-label="Add tags" value={text} placeholder="Separate tags with commas" onChange={(e) => setText(e.target.value)} />
         <button className="ghost small" disabled={!added.length}>Add</button>
       </form>
-      <small className="muted" role="status">{busy ? 'Saving…' : `Saved in the file${draft ? ' and preview' : ''} · Visible when shared`}</small>
+      <small className="muted" role="status">{busy ? 'Saving…' : 'Saved in the file · Visible when shared'}</small>
     </>}
     {error && <span role="alert" className="error">{error}</span>}
   </fieldset>;
 }
 
-export function ImageDetails({ path, draft, previous, version, group, disabled, onBusy }: DetailsProps) {
+export function ImageDetails({ path, previous, version, group, disabled, onBusy }: DetailsProps) {
   const [open, setOpen] = useState(false);
   const base = `path=${encodeURIComponent(path)}`;
   const original = previous ?? version;
   const query = original ? `${base}&version=${encodeURIComponent(original)}` : base;
-  const result = draft ? `${base}&draft=${encodeURIComponent(draft)}` : previous ? base : undefined;
+  const result = previous ? base : undefined;
   const editable = !version && /\.(jpe?g|png|webp|avif|heic|heif|gif)$/i.test(path);
   return <details className="image-info" name={group} onToggle={(e) => setOpen(e.currentTarget.open)}>
     <summary>Image details</summary>
-    {open && editable && <TagEditor key={`${path}:${previous ?? ''}`} path={path} draft={draft} disabled={disabled} onBusy={onBusy} />}
-    {open && <ImageData key={`${query}:${result}`} query={query} result={result} saved={!!previous} editable={editable} />}
+    {open && editable && <TagEditor key={`${path}:${previous ?? ''}`} path={path} disabled={disabled} onBusy={onBusy} />}
+    {open && <ImageData key={`${query}:${result}`} query={query} result={result} editable={editable} />}
   </details>;
 }

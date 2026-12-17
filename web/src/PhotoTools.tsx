@@ -98,25 +98,29 @@ type Profile = Pick<Recipe, 'extras' | 'background'> & { id: string; name: strin
 type Model = { id: string; name: string };
 type Catalog = { models: Model[]; preferred?: string; error?: string };
 type Dimensions = { width: number; height: number };
-type Draft = Dimensions & { id: string; name: string; original?: Dimensions; localScale?: number; protectedFaces?: number; warnings?: string[]; captionModel?: string };
+type SavedPhoto = Dimensions & {
+  path: string; previous: string; original: Dimensions; localScale?: number; protectedFaces?: number; warnings: string[]; captionModel?: string;
+};
 type Row = {
-  path: string; recipe: Recipe; instructions: string; draft?: Draft; previewKey?: string; dimensions?: Dimensions;
-  saved?: { path: string; previous: string }; error?: string; errorHint?: string; errorCode?: string; skipped?: boolean;
+  path: string; recipe: Recipe; instructions: string; dimensions?: Dimensions; saved?: SavedPhoto;
+  error?: string; errorHint?: string; errorCode?: string; downloadId?: string; skipped?: boolean;
 };
 type Props = { paths: string[]; onClose: () => void; onChanged: () => void };
-type Work = { mode: 'processing' | 'saving'; path: string; done: number; total: number; started: number; stopping?: boolean; stage?: string };
+type Work = { path: string; done: number; total: number; started: number; stopping?: boolean; stage?: string };
 type JobPoll =
   | { status: 'running'; stage?: string }
-  | { status: 'done'; result: Draft }
-  | { status: 'error'; statusCode: number; error: string; code?: string; hint?: string; retryable?: boolean };
+  | { status: 'done'; result: SavedPhoto }
+  | { status: 'error'; statusCode: number; error: string; code?: string; hint?: string; retryable?: boolean; downloadId?: string };
 
 class PhotoJobError extends ApiError {
   readonly code?: string;
   readonly hint?: string;
-  constructor(status: number, message: string, code?: string, hint?: string) {
+  readonly downloadId?: string;
+  constructor(status: number, message: string, code?: string, hint?: string, downloadId?: string) {
     super(status, message);
     this.code = code;
     this.hint = hint;
+    this.downloadId = downloadId;
   }
 }
 
@@ -129,7 +133,7 @@ async function enhanceViaJob(
   body: Record<string, unknown>,
   onStage: (stage: string) => void,
   unmounted: { current: boolean },
-): Promise<Draft> {
+): Promise<SavedPhoto> {
   const { id } = await api<{ id: string }>('POST', '/api/photos/jobs', body);
   let failures = 0;
   while (!unmounted.current) {
@@ -143,10 +147,11 @@ async function enhanceViaJob(
         continue;
       }
       if (poll.status === 'done') return poll.result;
-      throw new PhotoJobError(poll.statusCode, poll.error, poll.code, poll.hint);
+      throw new PhotoJobError(poll.statusCode, poll.error, poll.code, poll.hint, poll.downloadId);
     } catch (err) {
+      if (err instanceof PhotoJobError) throw err;
       if (err instanceof ApiError && err.status === 404) {
-        throw new ApiError(404, 'Processing stopped because the server restarted. Try again.');
+        throw new ApiError(404, 'Job status unavailable. Check History before trying again.');
       }
       if (!isTransientPollError(err) || ++failures > 20) throw err;
     }
@@ -221,7 +226,7 @@ function PhotoStage({ before, after, name, processing, stage, onSize }: {
         {processing && <DevelopingLight src={before} />}
         {after && !processing && (
           <div className="pf-after checker" style={{ clipPath: `inset(0 0 0 ${comparing ? split : 100}%)` }}>
-            <img src={after} alt={`After: ${name}`} onLoad={() => setLoaded(true)} onError={() => setFailed('Preview unavailable')} />
+            <img src={after} alt={`After: ${name}`} onLoad={() => setLoaded(true)} onError={() => setFailed('Saved image unavailable')} />
           </div>
         )}
         {comparing && (
@@ -241,10 +246,6 @@ function PhotoStage({ before, after, name, processing, stage, onSize }: {
   );
 }
 
-function discardPreview(draft: Draft) {
-  void api('DELETE', `/api/photos/${draft.id}`).catch((err) => console.error('Could not remove photo preview', err));
-}
-
 export function PhotoTools({ paths, onClose, onChanged }: Props) {
   const group = useId();
   const [stamp] = useState(Date.now);
@@ -256,7 +257,6 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
   const [focus, setFocus] = useState<string | null>(null);
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({});
   const [work, setWork] = useState<Work | null>(null);
-  const [discard, setDiscard] = useState(false);
   const [applied, setApplied] = useState<'all' | 'failed' | false>(false);
   const [profiles, setProfiles] = useState<Profile[]>();
   const [profileName, setProfileName] = useState('');
@@ -268,9 +268,8 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
   const unmounted = useRef(false);
   const list = useRef<HTMLUListElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
-  const processing = work?.mode === 'processing';
   const active = rows.find((row) => row.path === (focus ?? work?.path)) ?? rows[0]!;
-  const { recipe, draft, saved } = active;
+  const { recipe, saved } = active;
   const file = saved?.path ?? active.path;
   const profile = profiles?.find((p) => p.id === recipe.profile);
   const key = catalogKey(recipe);
@@ -280,28 +279,26 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
   const local = recipe.source.service === 'local';
   const options = restoring ? [...basic.filter(([id]) => id !== 'family'), ...detailed] : basic;
   const input = (row: Row) => settings(row, catalogs[catalogKey(row.recipe)]);
-  const dimensions = (row: Row) => row.draft?.original ?? row.dimensions;
+  const dimensions = (row: Row) => row.saved?.original ?? row.dimensions;
   const original = dimensions(active);
   const tooLarge = (row: Row) => {
     const size = dimensions(row);
     const scale = input(row).upscale;
     return size && typeof scale === 'number' && scale > 1 && size.width * size.height * scale ** 2 > 64_000_000;
   };
-  const current = (row: Row) => row.draft && row.previewKey === JSON.stringify(input(row));
-  const ready = rows.filter((r) => !r.saved && current(r));
-  const pending = rows.filter((r) => !r.saved && !current(r) && !r.error);
-  const failedRows = rows.filter((r) => !r.saved && r.error && !current(r));
+  const pending = rows.filter((r) => !r.saved && !r.error);
+  const failedRows = rows.filter((r) => !r.saved && r.error);
   const failed = failedRows.length;
   const complete = rows.filter((r) => r.saved).length;
   const paid = pending.filter((r) => r.recipe.source.service !== 'local').length;
-  const running = processing && active.path === work.path;
+  const running = active.path === work?.path;
   const before = saved ? `/api/image?path=${encodeURIComponent(saved.path)}&version=${saved.previous}` : imageUrl(active.path, stamp);
-  const after = saved ? imageUrl(saved.path, draft!.id) : draft ? `/api/photos/${draft.id}` : undefined;
+  const after = saved ? imageUrl(saved.path, saved.previous) : undefined;
   const valid = (row: Row) => {
     const model = input(row).model;
     return !tooLarge(row) && !!catalogs[catalogKey(row.recipe)]?.models.some((m) => m.id === model);
   };
-  const locked = !!work || !!saved || discard || editing;
+  const locked = !!work || !!saved || editing;
 
   useEffect(() => {
     let live = true;
@@ -316,7 +313,10 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
     const store = (value: Catalog) => setCatalogs((prev) => ({ ...prev, [key]: value }));
     loadCatalog(key).then(store, (err: Error) => store({ models: [], error: err.message }));
   }, [key, catalog]);
-  useEffect(() => () => { stop.current = true; unmounted.current = true; }, []);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => { stop.current = true; unmounted.current = true; };
+  }, []);
   useEffect(() => {
     const selected = list.current?.querySelector('[aria-pressed="true"]');
     if (list.current && selected) {
@@ -365,7 +365,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
     setRenameError('');
     try {
       const result = await api<{ path: string }>('POST', '/api/rename', {
-        path: file, quickPhoto: true, draft: !saved && current(active) ? draft?.id : undefined,
+        path: file, quickPhoto: true,
       });
       update(active.path, { path: result.path, saved: saved && { ...saved, path: result.path } });
       setFocus(result.path);
@@ -381,7 +381,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
     const copy = { ...recipe, model, extras };
     setRows((prev) => prev.map((r) => {
       if (r.saved) return r;
-      if (scope === 'failed' && !(r.error && !current(r)) && r.path !== active.path) return r;
+      if (scope === 'failed' && !r.error && r.path !== active.path) return r;
       return { ...r, recipe: copy, error: undefined, errorHint: undefined, errorCode: undefined, skipped: false };
     }));
     setApplied(scope);
@@ -396,54 +396,44 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
     const next = sources.find((s) => s.id === sourceId);
     if (next) change({ source: next, model: undefined });
   };
-  const run = async (selection: Row[], mode: Work['mode']) => {
+  const run = async (selection: Row[]) => {
     stop.current = false;
     setApplied(false);
     setProfileMode(undefined);
     setRenameError('');
     setFocus(null);
     workspace.current?.scrollTo({ top: 0 });
-    if (mode === 'processing') {
-      localStorage.setItem('photo-source', selection[0]!.recipe.source.id);
-      for (const row of selection) localStorage.setItem(`photo-model:${catalogKey(row.recipe)}`, input(row).model!);
-    }
+    localStorage.setItem('photo-source', selection[0]!.recipe.source.id);
+    for (const row of selection) localStorage.setItem(`photo-model:${catalogKey(row.recipe)}`, input(row).model!);
     for (const [i, row] of selection.entries()) {
       if (stop.current) {
         const skipped = new Set(selection.slice(i).map((r) => r.path));
         setRows((prev) => prev.map((r) => skipped.has(r.path) ? { ...r, skipped: true } : r));
         break;
       }
-      setWork({ mode, path: row.path, done: i, total: selection.length, started: Date.now() });
+      setWork({ path: row.path, done: i, total: selection.length, started: Date.now() });
       update(row.path, { error: undefined, errorHint: undefined, errorCode: undefined, skipped: false });
       try {
-        if (mode === 'processing') {
-          const params = input(row);
-          const next = await enhanceViaJob(
-            { path: row.path, ...params },
-            (stage) => setWork((current) => current && current.path === row.path ? { ...current, stage } : current),
-            unmounted,
-          );
-          if (unmounted.current) return;
-          update(row.path, { draft: next, previewKey: JSON.stringify(params) });
-          if (row.draft) discardPreview(row.draft);
-        } else if (row.draft) {
-          const result = await api<{ path: string; previous: string }>('POST', `/api/photos/${row.draft.id}/save`);
-          update(row.path, { saved: result });
-          onChanged();
-        }
+        const result = await enhanceViaJob(
+          { path: row.path, ...input(row) },
+          (stage) => setWork((current) => current && current.path === row.path ? { ...current, stage } : current),
+          unmounted,
+        );
+        if (unmounted.current) return;
+        update(row.path, { saved: result, downloadId: undefined });
+        onChanged();
       } catch (err) {
         if (unmounted.current) return;
-        const expired = mode === 'saving' && err instanceof ApiError && err.status === 404;
         const errorHint = err instanceof PhotoJobError ? err.hint : undefined;
         const errorCode = err instanceof PhotoJobError ? err.code : undefined;
         update(row.path, {
           error: (err as Error).message,
           errorHint,
           errorCode,
-          ...(expired && { draft: undefined, previewKey: undefined }),
+          ...(err instanceof PhotoJobError && err.downloadId && { downloadId: err.downloadId }),
         });
         // Stop the batch if the session expired or another job already owns the per-user lock.
-        if (mode === 'processing' && err instanceof ApiError && (err.status === 401 || err.status === 409)) {
+        if (err instanceof ApiError && (err.status === 401 || (err.status === 409 && !(err instanceof PhotoJobError)))) {
           stop.current = true;
         }
       }
@@ -451,47 +441,40 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
     setFocus((p) => p ?? selection[0]!.path);
     setWork(null);
   };
-  const close = (confirmed = false) => {
+  const close = () => {
     if (work || editing) return;
-    if (discard && !confirmed) return setDiscard(false);
-    const unsaved = rows.filter((r) => r.draft && !r.saved);
-    if (unsaved.length && !confirmed) return setDiscard(true);
-    for (const row of unsaved) discardPreview(row.draft!);
     onClose();
   };
   const status = (row: Row) => {
-    if (work?.path === row.path) return processing ? 'Processing' : 'Saving';
+    if (work?.path === row.path) return 'Processing';
     if (row.saved) return 'Saved';
-    if (row.error) return current(row) ? 'Save failed' : 'Failed';
-    if (current(row)) return 'Ready';
+    if (row.error) return row.downloadId ? 'Save failed' : 'Failed';
     if (row.skipped) return 'Skipped';
-    if (row.draft) return 'Changes pending';
     if (tooLarge(row)) return 'Reduce size';
     if (catalogs[catalogKey(row.recipe)] && !valid(row)) return 'Choose model';
     return 'Queued';
   };
 
   return (
-    <Modal title={`Image Enhancement · ${rows.length} ${rows.length === 1 ? 'photo' : 'photos'}`} onClose={() => close()} wide="xl">
+    <Modal title={`Image Enhancement · ${rows.length} ${rows.length === 1 ? 'photo' : 'photos'}`} onClose={close} wide="xl">
       <div className="pf-progress" role="status">
         {work && <>
           <I.magic size={18} />
-          <strong>{processing ? 'Processing' : 'Saving'} {work.done + 1} of {work.total}</strong>
+          <strong>Processing {work.done + 1} of {work.total}</strong>
           <span className="pf-running">{baseOf(work.path)}</span>
           {work.stage && <span className="muted">{work.stage}</span>}
           <Elapsed key={work.started} started={work.started} />
           {focus && <button className="ghost small" onClick={() => setFocus(null)}>Follow</button>}
         </>}
-        <span>{ready.length} ready</span>
         {!work && pending.length > 0 && <span>{pending.length} pending</span>}
         {complete > 0 && <span>{complete} saved</span>}
         {failed > 0 && <button type="button" className="pf-fail-pill" title="Jump to next failed photo" onClick={jumpToFailed}>{failed} failed</button>}
       </div>
-      <progress className="pf-bar" aria-label="Batch progress" aria-busy={processing} max={rows.length} value={ready.length + complete + failed} />
+      <progress className="pf-bar" aria-label="Batch progress" aria-busy={!!work} max={rows.length} value={complete + failed} />
       <div className="pf-workspace" ref={workspace}>
         {rows.length > 1 && <ul className="pf-list" aria-label="Photos" ref={list}>
           {rows.map((row) => {
-            const thumb = `${imageUrl(row.saved?.path ?? row.path, row.saved ? row.draft!.id : stamp)}&thumb=1`;
+            const thumb = `${imageUrl(row.saved?.path ?? row.path, row.saved?.previous ?? stamp)}&thumb=1`;
             const label = status(row);
             const extras = input(row).extras.length + Number(row.recipe.background !== 'keep');
             return (
@@ -501,11 +484,11 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
                 }}>
                   <span className="pf-thumb">
                     <img src={thumb} loading="lazy" alt="" />
-                    {processing && row.path === work.path && <DevelopingLight src={thumb} />}
+                    {row.path === work?.path && <DevelopingLight src={thumb} />}
                   </span>
                   <span className="pf-item">
                     <strong>{pictureTitle(baseOf(row.path))}</strong>
-                    <small className={row.error ? 'error' : row.saved || current(row) ? 'pf-success' : 'muted'}>{label}{extras > 0 && ` · +${extras}`}{row.instructions.trim() && ' · Note'}</small>
+                    <small className={row.error ? 'error' : row.saved ? 'pf-success' : 'muted'}>{label}{extras > 0 && ` · +${extras}`}{row.instructions.trim() && ' · Note'}</small>
                   </span>
                 </button>
               </li>
@@ -515,7 +498,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
         <section className="pf-review" aria-label="Review photo">
           <div className="pf-line pf-name">
             <strong title={file}>{pictureTitle(baseOf(file))}</strong>
-            <button className="ghost icon-only" aria-label="Quick rename" title="Quick rename: YYYY.MM.DD - City - Short description" disabled={!!work || discard || editing}
+            <button className="ghost icon-only" aria-label="Quick rename" title="Quick rename: YYYY.MM.DD - City - Short description" disabled={!!work || editing}
               onClick={() => void rename()}><I.sparkleEdit size={18} /></button>
             <small className="muted">{status(active)}</small>
           </div>
@@ -524,13 +507,17 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
             onSize={(dimensions) => update(active.path, { dimensions })} />
           <div className="pf-line tiny">
             <a href={before} target="_blank" rel="noreferrer">Original{original && ` · ${original.width} × ${original.height}`}</a>
-            {draft && after && !running && <a href={after} target="_blank" rel="noreferrer">{saved ? 'Saved' : current(active) ? 'Preview' : 'Last preview'} · {draft.width} × {draft.height}</a>}
+            {saved && <a href={after} target="_blank" rel="noreferrer">Saved · {saved.width} × {saved.height}</a>}
           </div>
-          {draft && !saved && !running && <div className="pf-line tiny">
-            <a className="btn ghost small" href={`/api/photos/${draft.id}?download=1`}><I.download size={16} />Download</a>
-            <span className="muted">{current(active) ? 'Preview lasts 1 hour' : 'Settings changed · preview again'}</span>
+          {saved && <div className="pf-line tiny">
+            <button className="ghost small" onClick={() => downloadFile(saved.path)}><I.download size={16} />Download</button>
+            <span className="muted">Saved as a new version · Restore the original in History</span>
           </div>}
-          {draft?.original && draft.width * draft.height < draft.original.width * draft.original.height && <small>Fewer pixels than the original. Check details before saving.</small>}
+          {saved && saved.width * saved.height < saved.original.width * saved.original.height && <small>Fewer pixels than the original. Zoom in to check details.</small>}
+          {active.downloadId && <div className="pf-line tiny">
+            <a className="btn ghost small" href={`/api/photos/${active.downloadId}?download=1`}><I.download size={16} />Download unsaved enhancement</a>
+            <span>Available for 1 hour</span>
+          </div>}
           {active.error && <div className="pf-error-box" role="alert">
             <strong>{active.error}</strong>
             {active.errorHint && <small>{active.errorHint}</small>}
@@ -551,21 +538,20 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
                 <button type="button" className="ghost small" onClick={() => switchSource('local')}>Use Built in</button>
               )}
               {valid(active) && (
-                <button type="button" className="ghost small" onClick={() => void run([active], 'processing')}>Retry photo</button>
+                <button type="button" className="ghost small" onClick={() => void run([active])}>Retry photo</button>
               )}
             </div>}
           </div>}
-          {draft?.warnings?.map((warning) => <small className="error" role="alert" key={warning}>{warning}</small>)}
-          {draft?.protectedFaces !== undefined && <small className="muted">
-            {draft.protectedFaces ? `${draft.protectedFaces} ${draft.protectedFaces === 1 ? 'face' : 'faces'} protected · Original detail with enhanced lighting`
-              : 'No faces protected · Check any faces before saving'}
+          {saved?.warnings.map((warning) => <small className="error" role="alert" key={warning}>{warning}</small>)}
+          {saved?.protectedFaces !== undefined && <small className="muted">
+            {saved.protectedFaces ? `${saved.protectedFaces} ${saved.protectedFaces === 1 ? 'face' : 'faces'} protected · Original detail with enhanced lighting`
+              : 'No faces protected · Zoom in to check any faces'}
           </small>}
-          {draft?.captionModel && <small className="muted">Description by {draft.captionModel} · See image details</small>}
-          {draft?.localScale && <small className="muted">Enhanced detail with local AI upscaling</small>}
+          {saved?.captionModel && <small className="muted">Description by {saved.captionModel} · See image details</small>}
+          {saved?.localScale && <small className="muted">Enhanced detail with local AI upscaling</small>}
         </section>
         <aside className="pf-settings">
-          <ImageDetails group={group} path={file} draft={saved ? undefined : draft?.id} previous={saved?.previous}
-            disabled={!!work || discard || editing} onBusy={setEditing} />
+          <ImageDetails group={group} path={file} previous={saved?.previous} disabled={!!work || editing} onBusy={setEditing} />
           <PhotoPeople group={group} path={file} />
           <details className="image-info" name={group} open>
           <summary>Enhancements</summary>
@@ -702,27 +688,22 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
       <div className="pf-footer" inert={editing}>
         {work ? <>
           <span className="muted tiny">{work.stopping ? 'Stopping after this photo…' : `${work.done} of ${work.total} finished`}</span>
-          {processing && work.done + 1 < work.total && <button className="ghost" disabled={work.stopping} onClick={() => { stop.current = true; setWork({ ...work, stopping: true }); }}>Stop after this photo</button>}
-        </> : discard ? <>
-          <strong role="alert">Discard unsaved previews?</strong>
-          <button className="ghost" onClick={() => setDiscard(false)}>Keep reviewing</button>
-          <button className="danger" onClick={() => close(true)}>Discard previews</button>
+          {work.done + 1 < work.total && <button className="ghost" disabled={work.stopping} onClick={() => { stop.current = true; setWork({ ...work, stopping: true }); }}>Stop after this photo</button>}
         </> : <>
-          <button className="ghost" onClick={() => close()}>Close</button>
-          {paid > 0 ? <span className="pf-credit">{paid} cloud {paid === 1 ? 'preview' : 'previews'} · Shared credits</span>
-            : ready.length > 0 && <span className="muted tiny">Saves a new version</span>}
-          {!saved && current(active) && <button className="primary" onClick={() => void run([active], 'saving')}>Save version</button>}
-          {ready.length > (current(active) && !saved ? 1 : 0) && <button className="ghost" onClick={() => void run(ready, 'saving')}>Save all {ready.length}</button>}
+          <button className="ghost" onClick={close}>Close</button>
+          {complete < rows.length && <span className="pf-credit">
+            Auto-saves a new version · Updates shares{paid > 0 && ` · ${paid} cloud ${paid === 1 ? 'edit' : 'edits'} · Shared credits`}
+          </span>}
           {failed > 0 && (failed > 1 || active.path !== failedRows[0]!.path) && (
-            <button className={pending.length === 0 ? 'primary' : 'ghost'} disabled={!failedRows.every(valid)} onClick={() => void run(failedRows, 'processing')}>
+            <button className={pending.length === 0 ? 'primary' : 'ghost'} disabled={!failedRows.every(valid)} onClick={() => void run(failedRows)}>
               Retry failed {failed}
             </button>
           )}
-          {!saved && !current(active) && <button className={pending.length > 1 || (failed > 1 && pending.length === 0) ? 'ghost' : 'primary'} disabled={!valid(active)} onClick={() => void run([active], 'processing')}>
-            {active.error ? 'Retry photo' : draft ? 'Update preview' : 'Enhance image'}
+          {!saved && <button className={pending.length > 1 || (failed > 1 && pending.length === 0) ? 'ghost' : 'primary'} disabled={!valid(active)} onClick={() => void run([active])}>
+            {active.error ? 'Retry photo' : 'Enhance image'}
           </button>}
-          {pending.length > (pending.includes(active) ? 1 : 0) && <button className="primary" disabled={!pending.every(valid)} onClick={() => void run(pending, 'processing')}>
-            <I.magic size={17} />Preview {pending.length === rows.length ? 'all' : 'remaining'} {pending.length}
+          {pending.length > (pending.includes(active) ? 1 : 0) && <button className="primary" disabled={!pending.every(valid)} onClick={() => void run(pending)}>
+            <I.magic size={17} />Enhance {pending.length === rows.length ? 'all' : 'remaining'} {pending.length}
           </button>}
         </>}
       </div>

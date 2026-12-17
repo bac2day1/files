@@ -26,8 +26,8 @@ type DraftResult = {
 };
 type PhotoJob =
   | { owner: string; status: 'running'; stage: string; expires: number }
-  | { owner: string; status: 'done'; result: DraftResult; expires: number }
-  | { owner: string; status: 'error'; statusCode: number; error: string; code?: PhotoErrorCode; hint?: string; retryable?: boolean; expires: number };
+  | { owner: string; status: 'done'; result: DraftResult & { path: string; previous: string }; expires: number }
+  | { owner: string; status: 'error'; statusCode: number; error: string; code?: PhotoErrorCode; hint?: string; retryable?: boolean; downloadId?: string; expires: number };
 type PhotoBody = Partial<Settings> & { path?: string; describe?: boolean };
 
 function validExtras(extras: unknown): extras is string[] {
@@ -72,13 +72,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       if (!draft.saving && draft.expires < now) void drop(id, draft).catch((err) => api.log.error(err));
     }
     for (const [id, job] of jobs) {
-      if (job.status !== 'running' && job.expires < now) {
-        jobs.delete(id);
-        if (job.status === 'done') {
-          const draft = drafts.get(job.result.id);
-          if (draft && !draft.saving) void drop(job.result.id, draft).catch((err) => api.log.error(err));
-        }
-      }
+      if (job.status !== 'running' && job.expires < now) jobs.delete(id);
     }
   }, 60_000);
   timer.unref();
@@ -283,7 +277,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       const note = `${ai || result.localScale ? 'AI · ' : ''}${tool}${cutout ? ' + transparent' : ''} · ${service} / ${model}${result.localScale ? ' · Local AI upscale' : ''} · ${width} × ${height}`;
       await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
       const warnings: string[] = [];
-      if (result.missedFaces) warnings.push('Some faces could not be aligned safely and may have changed. Zoom in to check before saving.');
+      if (result.missedFaces) warnings.push('Some faces could not be aligned safely and may have changed. Zoom in to check.');
       let caption: { description: string; model: string } | undefined;
       let describeMs = 0;
       if (describe) {
@@ -312,7 +306,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         await metadata.copy(now.abs, file, caption?.description);
       } catch (err) {
         log.error(err);
-        warnings.push('Some original details or the description may be missing. Check image details before saving.');
+        warnings.push('Some original details or the description may be missing. Check image details.');
       }
       const metaMs = Date.now() - metaStart;
       drafts.set(id, { owner, file, rel, rev, ext, note, saving: false, expires: Date.now() + 3600_000 });
@@ -337,44 +331,76 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       if (statusCode >= 500) log.error(meta, 'Photo enhancement failed');
       else log.warn(meta, 'Photo enhancement failed');
       throw error;
+    }
+  }
+
+  async function saveVersion(id: string, draft: Draft) {
+    const { library, stats, people } = currentTenant();
+    draft.saving = true;
+    try {
+      const saved = await library.savePhoto(draft.rel, draft.file, draft.rev, draft.ext, draft.note);
+      if (saved.rev) people.followEnhancement(draft.rel, draft.rev, saved.path, saved.rev);
+      if (saved.path !== draft.rel) stats.followMove(draft.rel, saved.path);
+      await drop(id, draft).catch((err) => api.log.error(err, 'Could not remove saved photo temporary file'));
+      return { path: saved.path, previous: saved.previous };
+    } finally {
+      draft.saving = false;
+    }
+  }
+
+  // Keep the explicit draft API separate from the editor's auto-saving jobs.
+  api.post<{ Body: PhotoBody }>('/api/photos', async (req) => {
+    const prepared = await preparePhoto(req.body);
+    busy.add(prepared.owner);
+    try {
+      return await processPhoto(prepared, req.log);
+    } finally {
+      busy.delete(prepared.owner);
+    }
+  });
+
+  async function runJob(id: string, prepared: Awaited<ReturnType<typeof preparePhoto>>) {
+    const { owner } = prepared;
+    const onStage = (stage: string) => {
+      const current = jobs.get(id);
+      if (current?.status === 'running') current.stage = stage;
+    };
+    let downloadId: string | undefined;
+    try {
+      const result = await processPhoto(prepared, api.log, onStage);
+      onStage('Saving version…');
+      const draft = get(result.id);
+      downloadId = result.id;
+      const saved = await saveVersion(result.id, draft);
+      downloadId = undefined;
+      const { live, search, people } = currentTenant();
+      live.ping();
+      search.markDirty();
+      people.schedule();
+      jobs.set(id, { owner, status: 'done', result: { ...result, ...saved }, expires: Date.now() + 900_000 });
+    } catch (error) {
+      if (downloadId) api.log.error(error, 'Could not save enhanced photo');
+      jobs.set(id, {
+        owner, status: 'error', downloadId,
+        statusCode: error instanceof HttpError ? error.status : 500,
+        error: error instanceof HttpError ? error.message : downloadId ? 'Could not save the enhanced photo.' : 'Something went wrong',
+        code: error instanceof PhotoProviderError ? error.code : undefined,
+        hint: error instanceof PhotoProviderError ? error.hint : undefined,
+        retryable: error instanceof PhotoProviderError ? error.retryable : undefined,
+        expires: Date.now() + 900_000,
+      });
     } finally {
       busy.delete(owner);
     }
   }
 
-  api.post<{ Body: PhotoBody }>('/api/photos', async (req) => {
-    const prepared = await preparePhoto(req.body);
-    busy.add(prepared.owner);
-    return processPhoto(prepared, req.log);
-  });
-
-  // Start long-running photo jobs immediately so reverse proxies (e.g. Cloudflare's 100s timeout) never sever the request.
+  // Finish saving even when the browser disconnects or never polls.
   api.post<{ Body: PhotoBody }>('/api/photos/jobs', async (req, reply) => {
     const prepared = await preparePhoto(req.body);
     const id = crypto.randomUUID();
-    const job: PhotoJob = { owner: prepared.owner, status: 'running', stage: 'Preparing…', expires: Date.now() + 3600_000 };
-    jobs.set(id, job);
+    jobs.set(id, { owner: prepared.owner, status: 'running', stage: 'Preparing…', expires: Date.now() + 3600_000 });
     busy.add(prepared.owner);
-    void processPhoto(prepared, api.log, (stage) => {
-      const current = jobs.get(id);
-      if (current?.status === 'running') current.stage = stage;
-    }).then(
-      (result) => jobs.set(id, { owner: prepared.owner, status: 'done', result, expires: Date.now() + 900_000 }),
-      (error) => {
-        const statusCode = error instanceof HttpError ? error.status : 500;
-        const message = error instanceof HttpError ? error.message : 'Something went wrong';
-        jobs.set(id, {
-          owner: prepared.owner,
-          status: 'error',
-          statusCode,
-          error: message,
-          code: error instanceof PhotoProviderError ? error.code : undefined,
-          hint: error instanceof PhotoProviderError ? error.hint : undefined,
-          retryable: error instanceof PhotoProviderError ? error.retryable : undefined,
-          expires: Date.now() + 900_000,
-        });
-      },
-    );
+    void runJob(id, prepared);
     return reply.code(202).header('Cache-Control', 'private, no-store').send({ id });
   });
 
@@ -383,12 +409,12 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     const job = jobs.get(req.params.id);
     if (!job || job.owner !== currentTenant().id) throw new HttpError(404, 'Photo job not found.');
     if (job.status === 'running') return { status: 'running', stage: job.stage };
-    jobs.delete(req.params.id);
     if (job.status === 'done') return { status: 'done', result: job.result };
     return {
       status: 'error',
       statusCode: job.statusCode,
       error: job.error,
+      ...(job.downloadId && { downloadId: job.downloadId }),
       ...(job.code && { code: job.code }),
       ...(job.hint && { hint: job.hint }),
       ...(job.retryable !== undefined && { retryable: job.retryable }),
@@ -404,19 +430,12 @@ export function registerPhotoRoutes(api: FastifyInstance) {
   });
 
   api.post<{ Params: { id: string } }>('/api/photos/:id/save', async (req) => {
-    const { library, stats, people } = currentTenant();
     const draft = get(req.params.id);
     if (busy.has(draft.owner)) throw new HttpError(409, 'Finish the current photo first.');
     busy.add(draft.owner);
-    draft.saving = true;
     try {
-      const saved = await library.savePhoto(draft.rel, draft.file, draft.rev, draft.ext, draft.note);
-      if (saved.rev) people.followEnhancement(draft.rel, draft.rev, saved.path, saved.rev);
-      if (saved.path !== draft.rel) stats.followMove(draft.rel, saved.path);
-      await drop(req.params.id, draft);
-      return { path: saved.path, previous: saved.previous };
+      return await saveVersion(req.params.id, draft);
     } finally {
-      draft.saving = false;
       busy.delete(draft.owner);
     }
   });

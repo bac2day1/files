@@ -417,7 +417,7 @@ export class Library {
 
   async savePhoto(rel: string, draft: string, rev: string, ext: string, note: string) {
     const target = await resolveSafe(this.root, rel);
-    if (!target.stat?.isFile() || revOf(target.stat) !== rev) throw new HttpError(409, 'The photo changed. Preview the new version before saving.');
+    if (!target.stat?.isFile() || revOf(target.stat) !== rev) throw new HttpError(409, 'The photo changed. Your newer file was not overwritten.');
     return this.installVersion(target, rel, draft, 'photo', ext, note);
   }
 

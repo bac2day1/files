@@ -527,7 +527,44 @@ describe('photo tools', () => {
     expect(data[(402 * 692 + 346) * 4 + 3]).toBeGreaterThan(240);
   }, 15000);
 
-  it('runs photo enhancements as polled async jobs, enforces per-user locking, and releases the lock after errors', async () => {
+  it('saves a background removal without polling and restores the original file and format from History', async () => {
+    await enroll();
+    const original = await sharp(scene).jpeg().toBuffer();
+    await uploadAdmin('', edit.path, original);
+    const started = await admin('POST', '/api/photos/jobs', { ...edit, cutout: true });
+    expect(started.statusCode).toBe(202);
+    await vi.waitFor(async () => {
+      expect((await admin('GET', '/api/versions?path=scene.png')).json().versions).toHaveLength(1);
+    }, { timeout: 10000, interval: 100 });
+    const enhanced = await admin('GET', '/api/download?path=scene.png');
+    expect(await sharp(enhanced.rawPayload).metadata()).toMatchObject({ format: 'png', hasAlpha: true });
+    const { result } = (await admin('GET', `/api/photos/jobs/${started.json().id}`)).json();
+    expect(result).toMatchObject({ path: 'scene.png', previous: expect.any(String) });
+    expect((await admin('GET', `/api/image?path=scene.png&version=${result.previous}`)).rawPayload.equals(original)).toBe(true);
+    const restored = await admin('POST', '/api/versions/restore', { path: result.path, id: result.previous });
+    expect(restored.json().path).toBe(edit.path);
+    expect((await admin('GET', '/api/download?path=scene.jpg')).rawPayload.equals(original)).toBe(true);
+  }, 15000);
+
+  it('offers the enhancement for download if a conflicting file prevents automatic saving', async () => {
+    await enroll();
+    const original = await sharp(scene).jpeg().toBuffer();
+    const other = await sharp(scene).resize(10, 10).png().toBuffer();
+    await uploadAdmin('', edit.path, original);
+    await uploadAdmin('', 'scene.png', other);
+    const started = await admin('POST', '/api/photos/jobs', { ...edit, cutout: true });
+    const failed = await vi.waitFor(async () => {
+      const poll = (await admin('GET', `/api/photos/jobs/${started.json().id}`)).json();
+      expect(poll).toMatchObject({ status: 'error', statusCode: 409, downloadId: expect.any(String) });
+      return poll;
+    }, { timeout: 10000, interval: 100 });
+    const recovery = await admin('GET', `/api/photos/${failed.downloadId}?download=1`);
+    expect(await sharp(recovery.rawPayload).metadata()).toMatchObject({ width: 240, height: 300, hasAlpha: true });
+    expect((await admin('GET', '/api/download?path=scene.jpg')).rawPayload.equals(original)).toBe(true);
+    expect((await admin('GET', '/api/download?path=scene.png')).rawPayload.equals(other)).toBe(true);
+  }, 15000);
+
+  it('saves each async enhancement once, enforces per-user locking, and releases the lock after errors', async () => {
     await app.close();
     await start({ photoKeys: { openai: 'test-only' } });
     await enroll();
@@ -554,9 +591,11 @@ describe('photo tools', () => {
         done = (await admin('GET', `/api/photos/jobs/${id}`)).json();
         expect(done.status).toBe('done');
       }, { timeout: 10000, interval: 50 });
-      expect(done.result).toMatchObject({ width: 240, height: 240 });
-      expect((await admin('GET', `/api/photos/jobs/${id}`)).statusCode).toBe(404);
-      expect((await admin('GET', `/api/photos/${done.result!.id}`)).statusCode).toBe(200);
+      expect(done.result).toMatchObject({ width: 240, height: 240, path: edit.path, previous: expect.any(String) });
+      expect((await admin('GET', `/api/photos/jobs/${id}`)).json()).toEqual(done);
+      expect((await admin('GET', `/api/photos/${done.result!.id}`)).statusCode).toBe(404);
+      expect((await admin('GET', '/api/versions?path=scene.jpg')).json().versions).toHaveLength(1);
+      expect(await sharp((await admin('GET', '/api/download?path=scene.jpg')).rawPayload).metadata()).toMatchObject({ width: 240, height: 240 });
 
       // An erroring job reports its failure via polling and releases the lock for the next photo.
       const failing = await admin('POST', '/api/photos/jobs', { ...edit, service: 'openai', action: 'restore', model: 'gpt-image-1.5' });
@@ -569,6 +608,7 @@ describe('photo tools', () => {
       expect(failed.statusCode).toBe(422);
       expect(failed.error).toContain('502');
       expect(failed.code).toBe('transient');
+      expect((await admin('GET', '/api/versions?path=scene.jpg')).json().versions).toHaveLength(1);
       expect(failed.hint).toBeTruthy();
 
       const next = await admin('POST', '/api/photos/jobs', { ...edit, upscale: 1 });
@@ -2261,7 +2301,7 @@ describe('more than one person', () => {
     await vi.waitFor(async () => {
       expect((await as(member, 'GET', `/api/photos/jobs/${job.json().id}`)).json().status).toBe('done');
     }, { timeout: 10000, interval: 50 });
-    expect((await as(member, 'POST', `${url}/save`)).json().path).toBe('photo.png');
+    expect((await as(member, 'POST', `${url}/save`)).statusCode).toBe(409);
     const { versions } = (await as(member, 'GET', '/api/versions?path=photo.png')).json();
     expect(versions).toHaveLength(1);
     const archived = `/api/image?path=photo.png&version=${versions[0].id}`;
