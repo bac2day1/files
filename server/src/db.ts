@@ -178,7 +178,9 @@ export class Store {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DbData>;
       const base = defaults();
       this.data = {
-        enhancementProfiles: parsed.enhancementProfiles ?? [],
+        enhancementProfiles: (parsed.enhancementProfiles ?? []).map((profile) => ({
+          ...profile, extras: profile.extras.filter((key) => key !== 'allowFaceEdits'),
+        })),
         users: parsed.users ?? base.users,
         auth: parsed.auth ?? null,
         shares: parsed.shares ?? base.shares,

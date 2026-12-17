@@ -70,7 +70,6 @@ const basic = [
   ['wow', 'Add cinematic light', 'Deepen contrast and grade colors'],
 ] as const;
 const detailed = [
-  ['allowFaceEdits', 'Allow AI face edits', 'Turn off face protection and use the editor’s faces instead'],
   ['damage', 'Repair scratches', 'Remove dust, stains and creases'],
   ['faded', 'Restore colors', 'Recover faded colors and correct casts'],
   ['noise', 'Reduce noise', 'Smooth grain and compression artifacts'],
@@ -99,7 +98,7 @@ type Model = { id: string; name: string };
 type Catalog = { models: Model[]; preferred?: string; error?: string };
 type Dimensions = { width: number; height: number };
 type SavedPhoto = Dimensions & {
-  path: string; previous: string; original: Dimensions; localScale?: number; protectedFaces?: number; warnings: string[]; captionModel?: string;
+  path: string; previous: string; original: Dimensions; localScale?: number; warnings: string[]; captionModel?: string;
 };
 type Row = {
   path: string; recipe: Recipe; instructions: string; dimensions?: Dimensions; saved?: SavedPhoto;
@@ -543,10 +542,6 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
             </div>}
           </div>}
           {saved?.warnings.map((warning) => <small className="error" role="alert" key={warning}>{warning}</small>)}
-          {saved?.protectedFaces !== undefined && <small className="muted">
-            {saved.protectedFaces ? `${saved.protectedFaces} ${saved.protectedFaces === 1 ? 'face' : 'faces'} protected · Detail and lighting enhanced`
-              : 'No faces protected · Zoom in to check any faces'}
-          </small>}
           {saved?.captionModel && <small className="muted">Description by {saved.captionModel} · See image details</small>}
           {saved?.localScale && <small className="muted">Enhanced detail with local AI upscaling</small>}
         </section>
@@ -587,7 +582,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
           <div className="pf-defaults">
             <strong>{only ? 'Background only' : 'Included by default'}</strong>
             <span>{only ? 'Keep the subject. Remove the background.' : restoring
-              ? `Balance light & color · Recover detail · Reduce noise · Repair damage${recipe.extras.includes('allowFaceEdits') ? '' : ' · Protect detected faces'}`
+              ? 'Balance light & color · Recover detail · Reduce noise · Repair damage · Ask AI to preserve faces and expressions'
               : 'Exposure · Color · Contrast · Sharpening'}</span>
           </div>
           <label className="field pf-note">
@@ -672,9 +667,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
             {!only && options.filter(([id]) => id !== 'print' || recipe.extras.includes(id)).map(([id, title, hint]) => (
               <label key={id} title={hint}>
                 <input type="checkbox" checked={recipe.extras.includes(id)}
-                  onChange={(e) => change({ extras: e.target.checked
-                    ? [...recipe.extras.filter((x) => id !== 'allowFaceEdits' || x !== 'family'), id]
-                    : recipe.extras.filter((x) => x !== id) })} />
+                  onChange={(e) => change({ extras: e.target.checked ? [...recipe.extras, id] : recipe.extras.filter((x) => x !== id) })} />
                 {title}
               </label>
             ))}

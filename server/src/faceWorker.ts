@@ -84,42 +84,6 @@ async function detect(data: Uint8Array, width: number, height: number) {
 export type Detection = Awaited<ReturnType<typeof detect>>[number] & { aspect?: number };
 export type FaceMark = { x: number; y: number; radius: number };
 
-// Editing needs positions only, not recognition descriptors or gallery crops.
-async function locate(data: Uint8Array, width: number, height: number) {
-  const input = api.tf.tensor3d(data, [height, width, 3], 'int32');
-  const marks: FaceMark[] = [];
-  function add(box: IRect) {
-    const x = (box.x + box.width / 2) / width;
-    const y = (box.y + box.height / 2) / height;
-    const radius = Math.max(box.width, box.height) * 0.62 / width;
-    if (!marks.some((m) => Math.hypot(x - m.x, (y - m.y) * height / width) < Math.max(radius, m.radius))) {
-      marks.push({ x, y, radius });
-    }
-  }
-  try {
-    for (const { box } of await findFaces(input)) add(box);
-    // A second, closer pass recovers small faces in groups. Overlap at the seams.
-    const edge = Math.max(width, height);
-    if (edge >= 640) {
-      const side = Math.ceil(edge * 0.56);
-      const w = Math.min(width, side), h = Math.min(height, side);
-      for (const left of new Set([0, width - w])) {
-        for (const top of new Set([0, height - h])) {
-          const tile = api.tf.slice3d(input, [top, left, 0], [h, w, 3]);
-          try {
-            for (const { box } of await findFaces(tile)) add(box.shift(left, top));
-          } finally {
-            tile.dispose();
-          }
-        }
-      }
-    }
-    return marks;
-  } finally {
-    input.dispose();
-  }
-}
-
 async function markedFace(data: Uint8Array, width: number, height: number, mark: FaceMark) {
   const x = mark.x * width, y = mark.y * height, r = mark.radius * width;
   const box = { x: x - r, y: y - r, width: r * 2, height: r * 2 };
@@ -140,11 +104,9 @@ async function markedFace(data: Uint8Array, width: number, height: number, mark:
   return { ...mark, crop, aspect: width / height, descriptor: reliable ? face.descriptor : new Float32Array(0) };
 }
 
-parentPort!.on('message', async ({ data, width, height, mark, positionsOnly }) => {
+parentPort!.on('message', async ({ data, width, height, mark }) => {
   try {
-    const faces = positionsOnly ? await locate(data, width, height)
-      : mark ? [await markedFace(data, width, height, mark)] : await detect(data, width, height);
-    parentPort!.postMessage({ faces });
+    parentPort!.postMessage({ faces: mark ? [await markedFace(data, width, height, mark)] : await detect(data, width, height) });
   } catch (err) {
     parentPort!.postMessage({ error: String(err) });
   }

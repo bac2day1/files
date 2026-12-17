@@ -5,8 +5,6 @@ import { Worker } from 'node:worker_threads';
 import sharp, { type Sharp } from 'sharp';
 import type { Config } from './config.js';
 import { HttpError } from './paths.js';
-import type { FaceDetector } from './people.js';
-import { matchFaces, protectFaces } from './photoFaces.js';
 import { generate, guidance, type Action, type EditorInput, type ProviderHooks, type Settings, type Upscale } from './photoProviders.js';
 
 type Plan = Awaited<ReturnType<typeof guidance>> | undefined;
@@ -186,20 +184,6 @@ async function superResolve(image: Sharp, width: number, height: number, scale: 
   }
 }
 
-// Bound memory across logins and keep inference off the web server's event loop.
-function upscale(image: Sharp, width: number, height: number, scale: 2 | 4) {
-  const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
-  upscaleQueue = job.then(() => {}, () => {});
-  return job;
-}
-
-async function enlargeFace(crop: Sharp, width: number, height: number, ratio: number) {
-  // The full photo's upscale only sees the editor's face. Resolve small original
-  // crops independently, without running another full-frame network pass.
-  if (ratio <= ESRGAN_MIN_RATIO || width * height > 512 * 512) return;
-  return upscale(crop, width, height, ratio > 2.01 ? 4 : 2);
-}
-
 async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, onStage?: (stage: string) => void) {
   const { width, height, hasAlpha } = await image.metadata();
   const ratio = Math.max(target.width / width, target.height / height);
@@ -214,7 +198,10 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   const scale = ratio > 2.01 && width * height * 16 <= maxPixels ? 4 : 2;
   if (width * height * scale ** 2 > maxPixels) return { image: image.resize(resize) };
   onStage?.(`Upscaling ${scale}×…`);
-  const enlarged = (await upscale(image, width, height, scale)).resize(resize);
+  // Bound memory across logins and keep inference off the web server's event loop.
+  const job = upscaleQueue.then(() => superResolve(image, width, height, scale));
+  upscaleQueue = job.then(() => {}, () => {});
+  const enlarged = (await job).resize(resize);
   if (hasAlpha) {
     const alpha = await image.clone().extractChannel('alpha').resize(resize).raw().toBuffer();
     enlarged.joinChannel(alpha, { raw: { ...target, channels: 1 } });
@@ -222,19 +209,17 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   return { image: enlarged, localScale: scale };
 }
 
-export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, detector: FaceDetector, hooks?: EditHooks) {
+export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, hooks?: EditHooks) {
   const onStage = hooks?.onStage;
   const transparent = settings.action === 'transparent';
-  const imageEditor = settings.action === 'restore' || settings.service === 'openai';
   const print = settings.extras.includes('print');
   const original = (await image.metadata()).autoOrient;
   const { scale, target, keepLarger } = resolveUpscaleTarget(original, settings.upscale, settings.action, print);
   let edited: Sharp;
-  let faces: Awaited<ReturnType<typeof matchFaces>> | undefined;
   let localScale: number | undefined;
   let inputBytes = 0;
   const providerStart = Date.now();
-  if (imageEditor) {
+  if (settings.action === 'restore' || settings.service === 'openai') {
     onStage?.(settings.service === 'openai' ? 'Enhancing with OpenAI…' : 'Enhancing with Copilot…');
     const editorInput = await prepareEditorInput(image, settings, ext, print);
     inputBytes = editorInput.data.length;
@@ -251,16 +236,11 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
     edited = transparent ? await removeBackground(image, plan) : await correct(image, plan, settings);
   }
   const providerMs = Date.now() - providerStart;
-  if (imageEditor && !transparent && !settings.extras.includes('allowFaceEdits')) {
-    onStage?.('Matching faces to the original…');
-    faces = await matchFaces(detector, image, edited);
-  }
   if (settings.cutout) {
     onStage?.('Removing background…');
     edited = await removeBackground(edited, undefined);
   }
-  // For protected faces the route captions the finished file, never the redrawn faces.
-  if (hooks?.onEdited && !faces?.matches.length) {
+  if (hooks?.onEdited) {
     const previewJpeg = await edited.clone().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
     hooks.onEdited(previewJpeg);
   }
@@ -268,17 +248,12 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
   if (print) {
     const { width, height } = await edited.metadata();
     const landscape = width > height;
-    edited.resize(landscape ? 6000 : 4800, landscape ? 4800 : 6000, { fit: 'inside', kernel: 'lanczos3' });
+    edited.resize(landscape ? 6000 : 4800, landscape ? 4800 : 6000, { fit: 'inside', kernel: 'lanczos3' }).withMetadata({ density: 300 });
   } else if (!transparent && (settings.action === 'restore' || scale > 1)) {
     const result = await sizePhoto(edited, target, keepLarger, onStage);
     edited = result.image;
     localScale = result.localScale;
   }
-  if (faces?.matches.length) {
-    onStage?.('Sharpening and relighting original faces…');
-    edited = await protectFaces(image, edited, faces.matches, settings.extras, enlargeFace);
-  }
-  if (print) edited.withMetadata({ density: 300 });
   const upscaleMs = Date.now() - upscaleStart;
   const encodeStart = Date.now();
   if (!transparent && !settings.cutout && (ext === 'jpg' || ext === 'jpeg' || ext === 'heic' || ext === 'heif')) {
@@ -294,7 +269,6 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
   const encodeMs = Date.now() - encodeStart;
   return {
     data, ext, width: info.width, height: info.height, original, localScale,
-    protectedFaces: faces?.matches.length, missedFaces: faces?.missed,
     timings: { providerMs, upscaleMs, encodeMs, inputBytes },
   };
 }

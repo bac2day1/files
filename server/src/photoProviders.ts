@@ -6,7 +6,6 @@ import { HttpError } from './paths.js';
 
 export const enhancements = {
   family: 'Prioritize absolute facial identity preservation above all other enhancements.',
-  allowFaceEdits: 'Allow subtle natural portrait retouching while preserving recognizable features and authentic skin texture.',
   vacation: 'Bring out the beauty of the surroundings, sky, scenery, and natural light with premium travel photography quality.',
   night: 'Recover visibility and detail while preserving the authentic nighttime atmosphere and ambient lighting.',
   blurry: 'Apply maximum faithful detail recovery and intelligent deblurring without inventing facial features.',
@@ -88,7 +87,7 @@ export const retryPolicy = {
 
 const restoration = `Professionally restore, enhance, and optimize the attached image(s) to the highest possible photographic quality, suitable for professional printing, framing, and sharing.
 
-Act as an expert photographer, photo restoration specialist, colorist, and high-end digital retoucher. Independently analyze each image, identify its imperfections, and apply whatever corrections are necessary to achieve an exceptional result.
+Enhance the original photograph in place. Do not recreate the scene or generate a new portrait. For every person, preserving the exact face and expression takes priority over sharpness, symmetry and cosmetic improvements.
 
 Automatically evaluate and intelligently improve:
 
@@ -113,10 +112,11 @@ CLARITY & DETAIL
 • Improve perceived depth and dimensionality.
 • Intelligently upscale to the highest available resolution.
 
-PORTRAIT ENHANCEMENT
-• Preserve the exact identity, facial features, expressions, age, and proportions of every person.
-• Improve facial lighting and shadows while preserving gaze, eye shape, mouth, hairline, glasses, skin texture and distinguishing marks.
-• Keep heads in precisely the original position, size and orientation. Recover fine detail in eyes, smiles, skin and hair without reconstructing missing or obscured features.
+FACES — ENHANCE ONLY
+• Never replace, redraw, reshape or beautify a face. Use only the facial detail visible in this photograph, including for small faces in groups.
+• Keep each person's exact proportions, asymmetry, age, skin texture, hairline, facial hair, glasses and distinguishing marks. Preserve eye shape, eyelid opening, gaze, smile, lip contours and which teeth are visible.
+• Enhance faces along with the rest of the photo: correct exposure and color, lift backlit shadows, reduce noise, upscale and sharpen existing detail naturally.
+• If a feature is blurry, in deep shadow or hidden, leave that detail soft or obscured rather than guessing. Never invent eyes behind sunglasses, new teeth or a different expression.
 
 COMPOSITION & RESTORATION
 • Correct lens distortion, chromatic aberration, and unintended camera tilt.
@@ -134,7 +134,7 @@ AUTHENTICITY — CRITICAL
 FINAL QUALITY
 The finished photograph should look as though the original moment was captured by a professional photographer using a premium full-frame camera, exceptional optics, ideal lighting, and meticulous professional post-processing.
 Aim for stunning yet completely natural photographic realism. Preserve the emotional character and atmosphere of the original moment.
-Perform a final quality-control review for visual artifacts, facial inaccuracies, unnatural details, and inconsistent lighting before delivering.
+Perform a final quality-control review against the input, person by person. Undo any change to facial structure or expression, keeping the photographic improvements.
 
 OUTPUT
 • Return the fully enhanced photograph at the highest available resolution and quality.
@@ -145,12 +145,9 @@ OUTPUT
 Use your professional judgment. Make it beautiful, make it natural, and make it worthy of framing.`;
 
 function promptFor({ action, extras, instructions }: Settings) {
-  let prompt = action === 'transparent'
+  const prompt = action === 'transparent'
     ? 'Remove the background only. Keep every main subject, fine hair, edges, original colors and framing intact. Return a transparent PNG with real alpha, no checkerboard or shadow.'
     : [restoration, ...extras.map((key) => enhancements[key])].join('\n');
-  if (action !== 'transparent' && !extras.includes('allowFaceEdits')) {
-    prompt += '\nSharpen visible facial detail and reduce pixelation while improving light, shadows and color. Keep the exact expression, eye openings, smile and tooth positions. Never redraw or reshape a feature.';
-  }
   return instructions ? `${prompt}\n\nInstructions for this photo only:\n${instructions}` : prompt;
 }
 
