@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import type { Config } from './config.js';
 import { picture } from './convert.js';
 import type { EnhancementProfile } from './db.js';
@@ -10,6 +10,7 @@ import { kindOf } from './kinds.js';
 import { revOf, withExtension } from './library.js';
 import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
 import { editPhoto } from './photoEdit.js';
+import { checkFaces, type FaceReport } from './faceCheck.js';
 import { canTag, type PhotoMetadata } from './photoMetadata.js';
 import {
   PhotoProviderError, describePhoto, enhancements, models,
@@ -22,13 +23,13 @@ import { baseOf } from './tree.js';
 type Draft = { owner: string; file: string; rel: string; rev: string; ext: string; note: string; saving: boolean; expires: number };
 type DraftResult = {
   id: string; width: number; height: number; original: { width: number; height: number };
-  localScale?: number; warnings: string[]; captionModel?: string; name: string;
+  localScale?: number; warnings: string[]; captionModel?: string; name: string; faces?: FaceReport;
 };
 type PhotoJob =
   | { owner: string; status: 'running'; stage: string; expires: number }
   | { owner: string; status: 'done'; result: DraftResult & { path: string; previous: string }; expires: number }
   | { owner: string; status: 'error'; statusCode: number; error: string; code?: PhotoErrorCode; hint?: string; retryable?: boolean; downloadId?: string; expires: number };
-type PhotoBody = Partial<Settings> & { path?: string; describe?: boolean };
+type PhotoBody = Partial<Settings> & { path?: string; describe?: boolean; repairFrom?: string };
 
 function validExtras(extras: unknown): extras is string[] {
   return Array.isArray(extras) && extras.length <= Object.keys(enhancements).length && new Set(extras).size === extras.length &&
@@ -209,9 +210,18 @@ export function registerPhotoRoutes(api: FastifyInstance) {
   });
 
   async function preparePhoto(body: PhotoBody | undefined) {
-    const { id: owner, config, metadata } = currentTenant();
+    const { id: owner, config, metadata, library, detector } = currentTenant();
     const { service, action } = selection(body ?? {});
-    const { model, extras = [], instructions = '', cutout = false, describe = false, upscale, quality } = body ?? {};
+    const repairFrom = body?.repairFrom;
+    const repairing = repairFrom !== undefined;
+    if (repairing && (typeof repairFrom !== 'string' || !repairFrom)) throw new HttpError(400, 'Choose the original version to repair faces from.');
+    if (repairing && ((service !== 'openai' && service !== 'copilot') || action !== 'restore')) {
+      throw new HttpError(400, 'Face repair needs Image Enhancement with OpenAI or Copilot.');
+    }
+    const { model, extras = [], instructions = '', describe = false, quality } = body ?? {};
+    // Repair keeps the dimensions of the photo it starts from and never cuts the background out.
+    const cutout = repairing ? false : body?.cutout ?? false;
+    const upscale = repairing ? 1 : body?.upscale;
     if (typeof describe !== 'boolean' || (describe && service === 'local')) throw new HttpError(400, 'Choose a cloud service for descriptions.');
     if (!validExtras(extras) || typeof cutout !== 'boolean' ||
       (action === 'transparent' && (extras.length || cutout))) throw new HttpError(400, 'Invalid photo options');
@@ -223,8 +233,16 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     if (!target.stat?.isFile()) throw new HttpError(404, 'Picture not found');
     const rel = target.segments.join('/');
     if (busy.has(owner)) throw new HttpError(409, 'Finish the current photo first.');
+    let reference: { abs: string; stat: import('node:fs').Stats; name: string } | undefined;
+    if (repairing) {
+      const archived = await library.versionPath(rel, repairFrom);
+      reference = {
+        abs: archived.abs, stat: await fs.stat(archived.abs),
+        name: archived.record.photoExt ? withExtension(rel, archived.record.photoExt) : rel,
+      };
+    }
     return {
-      owner, config, metadata, target: { abs: target.abs, stat: target.stat }, rel,
+      owner, config, metadata, detector, reference, target: { abs: target.abs, stat: target.stat }, rel,
       options: { service, action, model, extras: extras as Enhancement[], instructions: instructions.trim(), cutout, describe, upscale, quality },
     };
   }
@@ -234,7 +252,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     log: FastifyBaseLogger,
     onStage?: (stage: string) => void,
   ): Promise<DraftResult> {
-    const { owner, config, metadata, target, rel, options } = prepared;
+    const { owner, config, metadata, detector, reference, target, rel, options } = prepared;
     const { service, action, model, extras, instructions, cutout, describe, upscale, quality } = options;
     const startedAt = Date.now();
     let captionTask: Promise<{ caption?: { description: string; model: string }; err?: unknown; durationMs: number }> | undefined;
@@ -242,8 +260,11 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       if (!model || !(await available(service, action, config)).some((m) => m.id === model)) throw new HttpError(400, 'Choose an available model');
       const rev = revOf(target.stat);
       let result;
+      let source: Sharp;
+      let original: Sharp;
       try {
-        const source = await picture(target.abs, target.stat, rel);
+        source = await picture(target.abs, target.stat, rel);
+        original = reference ? await picture(reference.abs, reference.stat, reference.name) : source;
         result = await editPhoto(
           config,
           source,
@@ -260,6 +281,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
               );
             } : undefined,
           },
+          reference ? original : undefined,
         );
       } catch (error) {
         if (error instanceof HttpError) throw error;
@@ -267,12 +289,24 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         throw new HttpError(422, 'Unable to process this image. Check its size and format or try another model.');
       }
       const { data, ext, width, height } = result;
+      // Only generative edits can swap faces. A failed check never fails the enhancement.
+      let faces: FaceReport | undefined;
+      if (action !== 'transparent' && (action === 'restore' || service === 'openai')) {
+        onStage?.('Checking faces…');
+        const checkStart = Date.now();
+        try {
+          faces = await checkFaces(detector, original, sharp(data));
+          log.info({ checked: faces.checked, drifted: faces.drifted.length, ms: Date.now() - checkStart }, 'Photo face check completed');
+        } catch (err) {
+          log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Photo face check failed');
+        }
+      }
       const space = await fs.statfs(config.tmpDir);
       if (space.bavail * space.bsize < config.minFreeBytes + data.length * 3) throw new HttpError(413, 'Not enough free space for this edit');
       const id = crypto.randomUUID();
       const file = path.join(config.tmpDir, `${id}.${ext}`);
       const ai = service !== 'local' || action === 'transparent' || cutout;
-      const tool = action === 'transparent' ? 'Make transparent' : action === 'restore' || service === 'openai' ? 'Image Enhancement' : 'Quick adjustments';
+      const tool = reference ? 'Face repair' : action === 'transparent' ? 'Make transparent' : action === 'restore' || service === 'openai' ? 'Image Enhancement' : 'Quick adjustments';
       const note = `${ai || result.localScale ? 'AI · ' : ''}${tool}${cutout ? ' + transparent' : ''} · ${service} / ${model}${result.localScale ? ' · Local AI upscale' : ''} · ${width} × ${height}`;
       await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
       const warnings: string[] = [];
@@ -314,7 +348,8 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         ...result.timings, describeMs, metaMs, totalMs: Date.now() - startedAt,
       }, 'Photo enhancement completed');
       return { id, width, height, original: result.original, localScale: result.localScale,
-        warnings, captionModel: caption?.model, name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
+        warnings, captionModel: caption?.model, ...(faces && { faces }),
+        name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
     } catch (error) {
       const statusCode = error instanceof HttpError ? error.status : 500;
       const meta = {

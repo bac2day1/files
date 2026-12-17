@@ -68,6 +68,8 @@ export const I = {
   redo: (p: P) => base(<><path d="m15 14 5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></>, p),
   save: (p: P) => base(<><path d="M5 4h11l3 3v13H5V4Z" /><path d="M8 4v5h7V4M8 20v-6h8v6" /></>, p),
   columns: (p: P) => base(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 5v14" /></>, p),
+  sidebar: (p: P) => base(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M15 5v14" /></>, p),
+  compare: (p: P) => base(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 3v18" /><path d="m8.5 10-2 2 2 2" /><path d="m15.5 10 2 2-2 2" /></>, p),
   wrap: (p: P) => base(<><path d="M3 6h18" /><path d="M3 12h14a3.5 3.5 0 0 1 0 7h-4" /><path d="m15 16-3 3 3 3" /><path d="M3 18h5" /></>, p),
   users: (p: P) => base(<><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><circle cx="17" cy="9" r="2.6" /><path d="M17 14.2a5.2 5.2 0 0 1 4.5 5.8" /></>, p),
   logout: (p: P) => base(<><path d="M10 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4" /><path d="M16 8l4 4-4 4" /><path d="M20 12H10" /></>, p),

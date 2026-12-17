@@ -797,6 +797,81 @@ describe('photo tools', () => {
       transport.mockRestore();
     }
   });
+
+  describe('face drift check and repair', () => {
+    const restore = { ...edit, action: 'restore', service: 'openai', model: 'gpt-image-1.5' };
+    const mark = (distance: number) => ({ x: 0.5, y: 0.4, radius: 0.2, descriptor: Float32Array.from({ length: 128 }, (_, i) => (i === 0 ? distance : 0)) });
+
+    async function setup() {
+      await app.close();
+      await start({ photoKeys: { openai: 'test-only' } });
+      await enroll();
+      await uploadAdmin('', edit.path, await sharp(scene).jpeg().toBuffer());
+      const png = await sharp(scene).png().toBuffer();
+      const transport = vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json({ data: [{ id: 'gpt-image-1.5' }] }))
+        .mockImplementation(async () => Response.json({ data: [{ b64_json: png.toString('base64') }] }));
+      return transport;
+    }
+
+    it('reports faces that changed in a normal enhancement and omits the field when detection fails', async () => {
+      const transport = await setup();
+      const inspect = vi.spyOn(FaceDetector.prototype, 'inspect');
+      try {
+        inspect.mockResolvedValueOnce([mark(0)] as never).mockResolvedValueOnce([mark(0.8)] as never);
+        const checked = await admin('POST', '/api/photos', restore);
+        expect(checked.statusCode, checked.body).toBe(200);
+        expect(checked.json().faces).toEqual({ checked: 1, drifted: [{ x: 0.5, y: 0.4, radius: 0.2, distance: 0.8, kind: 'changed' }] });
+        inspect.mockRejectedValue(new Error('worker crashed'));
+        const failed = await admin('POST', '/api/photos/jobs', restore);
+        expect(failed.statusCode).toBe(202);
+        let done;
+        for (let i = 0; i < 100 && done?.status !== 'done'; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          done = (await admin('GET', `/api/photos/jobs/${failed.json().id}`)).json();
+        }
+        expect(done.status).toBe('done');
+        expect(done.result).not.toHaveProperty('faces');
+      } finally {
+        inspect.mockRestore();
+        transport.mockRestore();
+      }
+    });
+
+    it('rejects repairs that cannot work and sends both pictures to the same provider with a dedicated prompt', async () => {
+      const transport = await setup();
+      const inspect = vi.spyOn(FaceDetector.prototype, 'inspect').mockResolvedValue([]);
+      try {
+        const first = await admin('POST', '/api/photos', restore);
+        expect((await admin('POST', `/api/photos/${first.json().id}/save`)).statusCode).toBe(200);
+        const versions = (await admin('GET', `/api/versions?path=${edit.path}`)).json().versions;
+        const repairFrom = versions[0].id as string;
+        const calls = transport.mock.calls.length;
+        for (const body of [{ ...edit, repairFrom }, { ...restore, action: 'fix', repairFrom }, { ...restore, repairFrom: '' }, { ...restore, repairFrom: 5 }]) {
+          expect((await admin('POST', '/api/photos', body)).statusCode, JSON.stringify(body)).toBe(400);
+          expect((await admin('POST', '/api/photos/jobs', body)).statusCode).toBe(400);
+        }
+        const unknown = await admin('POST', '/api/photos', { ...restore, repairFrom: 'nope' });
+        expect(unknown.statusCode).toBe(404);
+        expect(transport.mock.calls.length).toBe(calls);
+
+        const repaired = await admin('POST', '/api/photos', { ...restore, repairFrom, upscale: 4, cutout: true });
+        expect(repaired.statusCode, repaired.body).toBe(200);
+        const form = transport.mock.calls.at(-1)![1]!.body as FormData;
+        expect(form.getAll('image[]')).toHaveLength(2);
+        expect(form.getAll('image')).toHaveLength(0);
+        expect(form.get('prompt')).toContain('image 2');
+        expect(repaired.json()).toMatchObject({ width: first.json().width, height: first.json().height, faces: { checked: 0, drifted: [] } });
+        const saved = await admin('POST', `/api/photos/${repaired.json().id}/save`);
+        expect(saved.statusCode).toBe(200);
+        expect((await admin('GET', `/api/versions?path=${edit.path}`)).json().versions.length).toBe(versions.length + 1);
+        expect(JSON.stringify((await admin('GET', `/api/versions?path=${edit.path}`)).json())).toContain('Face repair');
+      } finally {
+        inspect.mockRestore();
+        transport.mockRestore();
+      }
+    });
+  });
 });
 
 describe('sharing', () => {

@@ -209,7 +209,7 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   return { image: enlarged, localScale: scale };
 }
 
-export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, hooks?: EditHooks) {
+export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, hooks?: EditHooks, reference?: Sharp) {
   const onStage = hooks?.onStage;
   const transparent = settings.action === 'transparent';
   const print = settings.extras.includes('print');
@@ -222,6 +222,10 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
   if (settings.action === 'restore' || settings.service === 'openai') {
     onStage?.(settings.service === 'openai' ? 'Enhancing with OpenAI…' : 'Enhancing with Copilot…');
     const editorInput = await prepareEditorInput(image, settings, ext, print);
+    if (reference) {
+      const { data, mime } = await prepareEditorInput(reference, settings, 'jpg', false);
+      editorInput.reference = { data, mime };
+    }
     inputBytes = editorInput.data.length;
     const bytes = await generate(config, settings, editorInput, hooks);
     edited = sharp(bytes, { limitInputPixels: maxPixels });

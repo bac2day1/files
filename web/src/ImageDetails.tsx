@@ -112,6 +112,7 @@ function ImageData({ query, result, editable }: { query: string; result?: string
 }
 
 type TagState = { rev: string; tags: string[] };
+export type Fold = { open?: boolean; onToggle?: (open: boolean) => void };
 type DetailsProps = { path: string; previous?: string; version?: string; group?: string; disabled?: boolean; onBusy?: (busy: boolean) => void };
 
 function TagEditor({ path, disabled, onBusy }: DetailsProps) {
@@ -159,14 +160,21 @@ function TagEditor({ path, disabled, onBusy }: DetailsProps) {
   </fieldset>;
 }
 
-export function ImageDetails({ path, previous, version, group, disabled, onBusy }: DetailsProps) {
-  const [open, setOpen] = useState(false);
+/** A section that manages its own folding, or is folded from outside when `open` is given. */
+export function useFold({ open, onToggle }: Fold) {
+  const [own, setOwn] = useState(false);
+  const shown = open ?? own;
+  return { shown, toggle: (next: boolean) => { setOwn(next); onToggle?.(next); } };
+}
+
+export function ImageDetails({ path, previous, version, group, disabled, onBusy, ...fold }: DetailsProps & Fold) {
+  const { shown: open, toggle } = useFold(fold);
   const base = `path=${encodeURIComponent(path)}`;
   const original = previous ?? version;
   const query = original ? `${base}&version=${encodeURIComponent(original)}` : base;
   const result = previous ? base : undefined;
   const editable = !version && /\.(jpe?g|png|webp|avif|heic|heif|gif)$/i.test(path);
-  return <details className="image-info" name={group} onToggle={(e) => setOpen(e.currentTarget.open)}>
+  return <details className="image-info" name={group} open={fold.open} onToggle={(e) => toggle(e.currentTarget.open)}>
     <summary>Image details</summary>
     {open && editable && <TagEditor key={`${path}:${previous ?? ''}`} path={path} disabled={disabled} onBusy={onBusy} />}
     {open && <ImageData key={`${query}:${result}`} query={query} result={result} editable={editable} />}

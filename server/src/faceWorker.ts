@@ -58,22 +58,28 @@ async function findFaces(input: ReturnType<typeof api.tf.tensor3d>) {
   return faces;
 }
 
-async function detect(data: Uint8Array, width: number, height: number) {
+// With `measure`, skip the cover crops and report the score and the 68 landmarks as x,y pairs in units of the image width.
+async function detect(data: Uint8Array, width: number, height: number, measure = false) {
   const input = api.tf.tensor3d(data, [height, width, 3], 'int32');
   try {
     const verified = await findFaces(input);
     const locations = verified.map((detection) => ({ detection }));
     const detections = await new api.DetectAllFaceLandmarksTask(Promise.resolve(locations), input, false).withFaceDescriptors();
     const faces = [];
-    for (const { detection: { box }, descriptor } of detections) {
-      const { left, top, size } = square(box, width, height, 1.55);
-      const crop = await sharp(data, { raw: { width, height, channels: 3 } })
-        .extract({ left, top, width: size, height: size }).resize(144).webp().toBuffer();
+    for (const { detection: { box, score }, landmarks, descriptor } of detections) {
+      const crop = measure ? Buffer.alloc(0) : await (() => {
+        const { left, top, size } = square(box, width, height, 1.55);
+        return sharp(data, { raw: { width, height, channels: 3 } })
+          .extract({ left, top, width: size, height: size }).resize(144).webp().toBuffer();
+      })();
       // Relative to the oriented photo, not the padded (and sometimes edge-clamped) cover crop.
       const x = (box.x + box.width / 2) / width;
       const y = (box.y + box.height / 2) / height;
       const radius = Math.max(box.width, box.height) * 0.62 / width;
-      faces.push({ descriptor, crop, x, y, radius });
+      faces.push({
+        descriptor, crop, x, y, radius,
+        ...(measure && { score, landmarks: Float32Array.from(landmarks.positions.flatMap((p) => [p.x / width, p.y / width])) }),
+      });
     }
     return faces;
   } finally {
@@ -81,7 +87,11 @@ async function detect(data: Uint8Array, width: number, height: number) {
   }
 }
 
-export type Detection = Awaited<ReturnType<typeof detect>>[number] & { aspect?: number };
+export type Detection = Omit<Awaited<ReturnType<typeof detect>>[number], 'score' | 'landmarks'> & {
+  aspect?: number;
+  score?: number;
+  landmarks?: Float32Array;
+};
 export type FaceMark = { x: number; y: number; radius: number };
 
 async function markedFace(data: Uint8Array, width: number, height: number, mark: FaceMark) {
@@ -104,9 +114,9 @@ async function markedFace(data: Uint8Array, width: number, height: number, mark:
   return { ...mark, crop, aspect: width / height, descriptor: reliable ? face.descriptor : new Float32Array(0) };
 }
 
-parentPort!.on('message', async ({ data, width, height, mark }) => {
+parentPort!.on('message', async ({ data, width, height, mark, measure }) => {
   try {
-    parentPort!.postMessage({ faces: mark ? [await markedFace(data, width, height, mark)] : await detect(data, width, height) });
+    parentPort!.postMessage({ faces: mark ? [await markedFace(data, width, height, mark)] : await detect(data, width, height, measure) });
   } catch (err) {
     parentPort!.postMessage({ error: String(err) });
   }

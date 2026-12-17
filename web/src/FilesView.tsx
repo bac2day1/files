@@ -7,7 +7,7 @@ import { HistoryModal } from './HistoryModal';
 import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
 import { extOf, isRasterName, pictureTitle, sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
-import { PhotoTools, PictureDownload } from './PhotoTools';
+import { PictureDownload } from './PictureDownload';
 import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
 import { EntryTile } from './EntryTile';
@@ -20,7 +20,6 @@ import { readDrop, readInput, topOf, type PickResult, type Picked } from './pick
 import { goTo, navigate } from './route';
 
 type Dialog =
-  | { kind: 'photos'; paths: string[] }
   | { kind: 'download'; path: string }
   | { kind: 'share'; path: string; isDir: boolean }
   | { kind: 'pass'; path: string }
@@ -66,7 +65,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   const [sort, setSort] = useState(loadSort);
   const [pageDrag, setPageDrag] = useState(false);
   const [treeVersion, setTreeVersion] = useState(0);
-  const [look, setLook] = useState<{ items: LookItem[]; index: number } | null>(null);
+  const [look, setLook] = useState<{ items: LookItem[]; index: number; enhance?: boolean; together?: boolean } | null>(null);
   const [closeAsk, setCloseAsk] = useState(0);
   const dropView = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number; ctx?: boolean; names?: string[] } | null>(null);
@@ -387,8 +386,8 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
     setAnchor(name);
   };
 
-  const showLook = (items: LookItem[], index: number) => {
-    setLook({ items, index });
+  const showLook = (items: LookItem[], index: number, enhance = false, together = false) => {
+    setLook({ items, index, enhance, together });
     dropView.current = null;
     const target = items[index]?.path;
     if (!target) return;
@@ -405,11 +404,14 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
     else navigate({ page: 'files', path }, { replace: true });
   };
 
+  /** With several files selected, preview just those; otherwise every file in the folder. */
   const openLook = (name: string) => {
-    const files = entries.filter((e) => e.type === 'file' || e.name === name);
+    const together = selected.size > 1 && selected.has(name);
+    const files = entries.filter((e) => together ? selected.has(e.name) : e.type === 'file' || e.name === name);
     const items = files.map((e) => ({ path: join(path, e.name), name: e.name, isDir: e.type === 'dir' }));
-    showLook(items, Math.max(0, files.findIndex((e) => e.name === name)));
+    showLook(items, Math.max(0, files.findIndex((e) => e.name === name)), false, together);
   };
+  const enhance = (paths: string[]) => showLook(paths.map((p) => ({ path: p, name: baseOf(p), isDir: false })), 0, true, paths.length > 1);
 
   // The address decides what Quick Look shows: open it from a link or a refresh, follow Back/Forward, and close it when the address no longer names a file.
   useEffect(() => {
@@ -631,7 +633,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
         <div className={`selbar${selected.size > 0 ? '' : ' idle'}`} role="toolbar" aria-label="Selected items" inert={selected.size === 0} aria-hidden={selected.size === 0}>
           <strong>{selected.size || lastSel.current.count} selected</strong>
           {selectedPictures.length > 0 && (
-            <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => setDialog({ kind: 'photos', paths: selectedPictures })}>
+            <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => enhance(selectedPictures)}>
               <I.magic /> <span className="lbl">Enhance</span>
             </button>
           )}
@@ -871,7 +873,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                       <strong>{paths.length} items selected</strong>
                     </span>
                   </div>
-                  {photos.length > 0 && <button className="photo-action" role="menuitem" onClick={run(() => setDialog({ kind: 'photos', paths: photos }))}>
+                  {photos.length > 0 && <button className="photo-action" role="menuitem" onClick={run(() => enhance(photos))}>
                     <I.magic /> Enhance ({photos.length})
                   </button>}
                   <button role="menuitem" onClick={run(() => setDialog({ kind: 'move', paths }))}>
@@ -914,7 +916,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                 <button role="menuitem" className="m-only" onClick={run(() => share(m))}>
                   <I.link size={20} /> Share link
                 </button>
-                {!isDir && isRasterName(m.name) && <button className="photo-action" role="menuitem" onClick={run(() => setDialog({ kind: 'photos', paths: [full] }))}>
+                {!isDir && isRasterName(m.name) && <button className="photo-action" role="menuitem" onClick={run(() => enhance([full]))}>
                   <I.magic /> Enhance
                 </button>}
                 <button role="menuitem" onClick={run(() => (isDir ? downloadZip([full]) : download(full)))}>
@@ -971,6 +973,12 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
           items={look.items}
           index={look.index}
           closeRequest={closeAsk}
+          startEnhance={look.enhance}
+          together={look.together}
+          onPathChange={(i, to) => {
+            setLook((l) => l && { ...l, items: l.items.map((it, n) => n === i ? { ...it, path: to, name: baseOf(to) } : it) });
+            if (i === look.index) navigate({ page: 'files', path, view: to }, { replace: true, state: window.history.state });
+          }}
           onStay={() => {
             const at = look.items[look.index];
             if (at) navigate({ page: 'files', path, view: at.path }, { state: { look: true } });
@@ -983,7 +991,6 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
           onClose={hideLook}
           onOpenTab={(it) => void openPublic(it.path).catch(fail)}
           onDownload={(it) => (it.isDir ? downloadZip([it.path]) : download(it.path))}
-          onPhoto={(it) => setDialog({ kind: 'photos', paths: [it.path] })}
           onDelete={(it) => askDelete([it.path], true)}
           onRename={(it) => {
             hideLook();
@@ -997,7 +1004,6 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
       {conflict && <ConflictModal names={conflict.names} total={conflict.total} hasFolders={conflict.hasFolders} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
 
       {dialog?.kind === 'download' && <PictureDownload path={dialog.path} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'photos' && <PhotoTools paths={dialog.paths} onClose={() => setDialog(null)} onChanged={() => { if (look) hideLook(); changed(); }} />}
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share-selection' && <ShareSelectionModal paths={dialog.paths} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}

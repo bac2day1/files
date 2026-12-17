@@ -3,6 +3,7 @@ import { api, baseOf, parentOf } from './api';
 import { FacePicker } from './FacePicker';
 import { pictureTitle } from './fileTypes';
 import { I } from './Icons';
+import { useFold, type Fold } from './ImageDetails';
 import { useOnLive } from './live';
 import { Modal } from './Modals';
 import { navigate } from './route';
@@ -345,9 +346,9 @@ export function People({ path, onPreview }: PeopleProps) {
   </section>;
 }
 
-export function PhotoPeople({ path, group }: { path: string; group?: string }) {
-  const [open, setOpen] = useState(false);
-  return <details className="image-info" name={group} onToggle={(e) => setOpen(e.currentTarget.open)}>
+export function PhotoPeople({ path, group, ...fold }: { path: string; group?: string } & Fold) {
+  const { shown: open, toggle } = useFold(fold);
+  return <details className="image-info" name={group} open={fold.open} onToggle={(e) => toggle(e.currentTarget.open)}>
     <summary>People in this photo</summary>
     {open && <People key={path} path={path} />}
   </details>;

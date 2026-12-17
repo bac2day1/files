@@ -10,7 +10,7 @@ import { useOnLive } from './live';
 import { PassModal, ShareModal } from './Modals';
 import { QuickLook, forgetPeeks } from './Peek';
 import { isRasterName, pictureTitle, typeOf } from './fileTypes';
-import { PhotoTools, PictureDownload } from './PhotoTools';
+import { PictureDownload } from './PictureDownload';
 
 const TYPES = [
   { id: 'all', label: 'Everything' },
@@ -46,7 +46,7 @@ function Strength({ hit, compact }: { hit: SearchHit; compact?: boolean }) {
 }
 
 type Dialog =
-  | { kind: 'photos' | 'download'; path: string }
+  | { kind: 'download'; path: string }
   | { kind: 'share'; path: string; isDir: boolean }
   | { kind: 'pass'; path: string }
   | { kind: 'rename'; path: string; isDir: boolean }
@@ -85,7 +85,7 @@ export function SearchView({
   const setHere = onHere;
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [meaningUsed, setMeaningUsed] = useState(false);
-  const [look, setLook] = useState<number | null>(null);
+  const [look, setLook] = useState<{ items: { path: string; name: string; isDir: boolean }[]; index: number; enhance: boolean } | null>(null);
   const [status, setStatus] = useState<{ files: number; textFiles: number } | null>(null);
   const [menu, setMenu] = useState<{ hit: SearchHit; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -216,7 +216,7 @@ export function SearchView({
   const openHit = (h: SearchHit) => {
     peek.hide();
     if (h.type === 'dir') onGoto(h.path);
-    else setLook(files.indexOf(h));
+    else setLook({ items: lookItems, index: files.indexOf(h), enhance: false });
   };
 
   return (
@@ -348,7 +348,7 @@ export function SearchView({
                 <button role="menuitem" onClick={run(() => setDialog({ kind: 'share', path: m.path, isDir }))}>
                   <I.link size={20} /> Share link
                 </button>
-                {!isDir && isRasterName(m.name) && <button className="photo-action" role="menuitem" onClick={run(() => setDialog({ kind: 'photos', path: m.path }))}>
+                {!isDir && isRasterName(m.name) && <button className="photo-action" role="menuitem" onClick={run(() => setLook({ items: [{ path: m.path, name: m.name, isDir: false }], index: 0, enhance: true }))}>
                   <I.magic /> Enhance
                 </button>}
                 <button role="menuitem" onClick={run(() => (isDir ? downloadZip([m.path]) : download(m.path)))}>
@@ -384,15 +384,16 @@ export function SearchView({
         </div>
       )}
 
-      {look !== null && (
+      {look && (
         <QuickLook
-          items={lookItems}
-          index={look}
-          onIndex={setLook}
+          items={look.items}
+          index={look.index}
+          startEnhance={look.enhance}
+          onPathChange={(i, to) => setLook((l) => l && { ...l, items: l.items.map((it, n) => n === i ? { ...it, path: to, name: baseOf(to) } : it) })}
+          onIndex={(i) => setLook((l) => l && { ...l, index: i })}
           onClose={() => setLook(null)}
           onOpenTab={(it) => void openPublic(it.path).catch((e: Error) => onError(e.message))}
           onDownload={(it) => download(it.path)}
-          onPhoto={(it) => setDialog({ kind: 'photos', path: it.path })}
           onDelete={(it) => setDialog({ kind: 'delete', path: it.path, closeLook: true })}
           onRename={(it) => {
             setLook(null);
@@ -407,7 +408,6 @@ export function SearchView({
       )}
 
       {dialog?.kind === 'download' && <PictureDownload path={dialog.path} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'photos' && <PhotoTools paths={[dialog.path]} onClose={() => setDialog(null)} onChanged={() => { setLook(null); changed(); }} />}
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'rename' && (

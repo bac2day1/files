@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import type { FastifyInstance } from 'fastify';
+import type { Sharp } from 'sharp';
 import type { Config } from './config.js';
 import { previewPicture } from './convert.js';
 import type { Detection, FaceMark } from './faceWorker.js';
@@ -22,10 +23,21 @@ export class FaceDetector {
   private idle?: NodeJS.Timeout;
 
   run(config: Config, rel: string, rev: string, mark?: FaceMark) {
-    const next = this.queue.then(async () => {
+    return this.enqueue(async () => {
       const { abs, stat } = await resolveSafe(config.filesDir, rel);
       if (!stat?.isFile() || revOf(stat) !== rev) throw new HttpError(409, 'Picture changed');
-      const image = await previewPicture(abs, stat, rel, 1280);
+      return previewPicture(abs, stat, rel, 1280);
+    }, mark);
+  }
+
+  /** Detects faces in an in-memory image (already oriented), returning descriptors, landmarks and normalized positions. */
+  inspect(image: Sharp, size = 1280) {
+    return this.enqueue(async () => image.clone().resize(size, size, { fit: 'inside', withoutEnlargement: true }), undefined, true);
+  }
+
+  private enqueue(load: () => Promise<Sharp>, mark?: FaceMark, measure = false) {
+    const next = this.queue.then(async () => {
+      const image = await load();
       const { data, info: { width, height } } = await image
         .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
       if (!mark && Math.min(width, height) < 32) return [];
@@ -37,7 +49,7 @@ export class FaceDetector {
           worker.once('exit', () => reject(new DetectorError('Face worker stopped')));
           worker.once('message', (result: { faces: Detection[] } | { error: string }) =>
             'error' in result ? reject(new Error(result.error)) : resolve(result.faces));
-          worker.postMessage({ data, width, height, mark });
+          worker.postMessage({ data, width, height, mark, measure });
         });
       } catch (err) {
         this.worker = undefined;

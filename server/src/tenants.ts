@@ -24,6 +24,8 @@ export interface Tenant {
   live: LiveHub;
   metadata: PhotoMetadata;
   people: People;
+  /** The shared face recognition worker; the same one for everybody. */
+  detector: FaceDetector;
   /** Visits to this person's share and file-request links. */
   stats: StatsStore;
 }
@@ -106,6 +108,7 @@ export class Tenants {
       search,
       metadata: this.metadata,
       people,
+      detector: this.detector,
       live: new LiveHub(config.filesDir, () => { search.markDirty(); people.schedule(); }),
       stats: new StatsStore(path.dirname(config.dbPath)),
     };
