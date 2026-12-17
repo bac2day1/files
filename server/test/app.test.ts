@@ -540,8 +540,14 @@ describe('photo tools', () => {
     }, { timeout: 10000, interval: 100 });
     const enhanced = await admin('GET', '/api/download?path=scene.png');
     expect(await sharp(enhanced.rawPayload).metadata()).toMatchObject({ format: 'png', hasAlpha: true });
-    const { result } = (await admin('GET', `/api/photos/jobs/${started.json().id}`)).json();
-    expect(result).toMatchObject({ path: 'scene.png', previous: expect.any(String) });
+    // History can show the saved photo while the job is still cleaning up.
+    const job = await vi.waitFor(async () => {
+      const poll = (await admin('GET', `/api/photos/jobs/${started.json().id}`)).json();
+      expect(poll.status).not.toBe('running');
+      return poll;
+    }, { timeout: 3000, interval: 50 });
+    expect(job).toMatchObject({ status: 'done', result: { path: 'scene.png', previous: expect.any(String) } });
+    const { result } = job;
     expect((await admin('GET', `/api/image?path=scene.png&version=${result.previous}`)).rawPayload.equals(original)).toBe(true);
     const restored = await admin('POST', '/api/versions/restore', { path: result.path, id: result.previous });
     expect(restored.json().path).toBe(edit.path);
