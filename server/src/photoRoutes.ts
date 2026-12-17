@@ -22,7 +22,7 @@ import { baseOf } from './tree.js';
 type Draft = { owner: string; file: string; rel: string; rev: string; ext: string; note: string; saving: boolean; expires: number };
 type DraftResult = {
   id: string; width: number; height: number; original: { width: number; height: number };
-  localScale?: number; warnings: string[]; captionModel?: string; name: string;
+  localScale?: number; protectedFaces?: number; warnings: string[]; captionModel?: string; name: string;
 };
 type PhotoJob =
   | { owner: string; status: 'running'; stage: string; expires: number }
@@ -255,6 +255,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
           source,
           { service, action, model, extras, instructions, cutout, upscale, quality },
           extOf(rel),
+          currentTenant().people.detector,
           {
             onStage,
             log,
@@ -282,6 +283,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       const note = `${ai || result.localScale ? 'AI · ' : ''}${tool}${cutout ? ' + transparent' : ''} · ${service} / ${model}${result.localScale ? ' · Local AI upscale' : ''} · ${width} × ${height}`;
       await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
       const warnings: string[] = [];
+      if (result.missedFaces) warnings.push('Some faces could not be aligned safely and may have changed. Zoom in to check before saving.');
       let caption: { description: string; model: string } | undefined;
       let describeMs = 0;
       if (describe) {
@@ -319,7 +321,8 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         ext, width, height, outputBytes: data.length, localScale: result.localScale,
         ...result.timings, describeMs, metaMs, totalMs: Date.now() - startedAt,
       }, 'Photo enhancement completed');
-      return { id, width, height, original: result.original, localScale: result.localScale, warnings, captionModel: caption?.model, name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
+      return { id, width, height, original: result.original, localScale: result.localScale, protectedFaces: result.protectedFaces,
+        warnings, captionModel: caption?.model, name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
     } catch (error) {
       const statusCode = error instanceof HttpError ? error.status : 500;
       const meta = {

@@ -6,6 +6,7 @@ import { HttpError } from './paths.js';
 
 export const enhancements = {
   family: 'Prioritize absolute facial identity preservation above all other enhancements.',
+  allowFaceEdits: 'Allow subtle natural portrait retouching while preserving recognizable features and authentic skin texture.',
   vacation: 'Bring out the beauty of the surroundings, sky, scenery, and natural light with premium travel photography quality.',
   night: 'Recover visibility and detail while preserving the authentic nighttime atmosphere and ambient lighting.',
   blurry: 'Apply maximum faithful detail recovery and intelligent deblurring without inventing facial features.',
@@ -114,10 +115,8 @@ CLARITY & DETAIL
 
 PORTRAIT ENHANCEMENT
 • Preserve the exact identity, facial features, expressions, age, and proportions of every person.
-• Improve facial lighting and eye clarity.
-• Reduce distracting glare, red-eye, and unflattering shadows.
-• Apply subtle, natural retouching while preserving authentic skin texture, freckles, wrinkles, and distinguishing characteristics.
-• Avoid artificial beautification or excessive smoothing.
+• Improve facial lighting and shadows while preserving gaze, eye shape, mouth, hairline, glasses, skin texture and distinguishing marks.
+• Keep heads in precisely the original position, size and orientation. Never reconstruct small, obscured or soft faces. Leave uncertain details soft.
 
 COMPOSITION & RESTORATION
 • Correct lens distortion, chromatic aberration, and unintended camera tilt.
@@ -146,9 +145,12 @@ OUTPUT
 Use your professional judgment. Make it beautiful, make it natural, and make it worthy of framing.`;
 
 function promptFor({ action, extras, instructions }: Settings) {
-  const prompt = action === 'transparent'
+  let prompt = action === 'transparent'
     ? 'Remove the background only. Keep every main subject, fine hair, edges, original colors and framing intact. Return a transparent PNG with real alpha, no checkerboard or shadow.'
     : [restoration, ...extras.map((key) => enhancements[key])].join('\n');
+  if (action !== 'transparent' && !extras.includes('allowFaceEdits')) {
+    prompt += '\nFor faces, adjust light, shadows and color only. Do not redraw, retouch or reshape any facial feature, even when sharpening or upscaling.';
+  }
   return instructions ? `${prompt}\n\nInstructions for this photo only:\n${instructions}` : prompt;
 }
 

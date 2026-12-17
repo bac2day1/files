@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import type { FastifyInstance } from 'fastify';
+import type { Sharp } from 'sharp';
 import type { Config } from './config.js';
 import { previewPicture } from './convert.js';
 import type { Detection, FaceMark } from './faceWorker.js';
@@ -22,22 +23,33 @@ export class FaceDetector {
   private idle?: NodeJS.Timeout;
 
   run(config: Config, rel: string, rev: string, mark?: FaceMark) {
-    const next = this.queue.then(async () => {
+    return this.enqueue(async () => {
       const { abs, stat } = await resolveSafe(config.filesDir, rel);
       if (!stat?.isFile() || revOf(stat) !== rev) throw new HttpError(409, 'Picture changed');
-      const image = await previewPicture(abs, stat, rel, 1280);
-      const { data, info: { width, height } } = await image
-        .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+      return previewPicture(abs, stat, rel, 1280);
+    }, false, mark);
+  }
+
+  locate(image: Sharp) {
+    return this.enqueue(async () => image.clone().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }), true);
+  }
+
+  private enqueue(load: () => Promise<Sharp>, positionsOnly: true): Promise<FaceMark[]>;
+  private enqueue(load: () => Promise<Sharp>, positionsOnly: false, mark?: FaceMark): Promise<Detection[]>;
+  private enqueue(load: () => Promise<Sharp>, positionsOnly: boolean, mark?: FaceMark) {
+    const next = this.queue.then(async () => {
+      const image = await load();
+      const { data, info: { width, height } } = await image.removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
       if (!mark && Math.min(width, height) < 32) return [];
       clearTimeout(this.idle);
       const worker = this.worker ??= new Worker(new URL(import.meta.url.endsWith('.ts') ? './faceWorker.ts' : './faceWorker.js', import.meta.url), { execArgv: [] });
       try {
-        return await new Promise<Detection[]>((resolve, reject) => {
+        return await new Promise<FaceMark[]>((resolve, reject) => {
           worker.once('error', (cause) => reject(new DetectorError('Cannot start face recognition', { cause })));
           worker.once('exit', () => reject(new DetectorError('Face worker stopped')));
-          worker.once('message', (result: { faces: Detection[] } | { error: string }) =>
+          worker.once('message', (result: { faces: FaceMark[] } | { error: string }) =>
             'error' in result ? reject(new Error(result.error)) : resolve(result.faces));
-          worker.postMessage({ data, width, height, mark });
+          worker.postMessage({ data, width, height, mark, positionsOnly });
         });
       } catch (err) {
         this.worker = undefined;
@@ -100,7 +112,7 @@ export class People {
   private rescanAll = false;
   private requested = new Set<string>();
 
-  constructor(private config: Config, private detector: FaceDetector, private changed: () => void) {
+  constructor(private config: Config, readonly detector: FaceDetector, private changed: () => void) {
     const file = path.join(path.dirname(config.dbPath), 'people.sqlite');
     fs.closeSync(fs.openSync(file, 'a', 0o600));
     this.db = new DatabaseSync(file);

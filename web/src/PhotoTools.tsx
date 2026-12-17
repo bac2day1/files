@@ -70,6 +70,7 @@ const basic = [
   ['wow', 'Add cinematic light', 'Deepen contrast and grade colors'],
 ] as const;
 const detailed = [
+  ['allowFaceEdits', 'Allow AI face edits', 'Turn off face protection and use the editor’s faces instead'],
   ['damage', 'Repair scratches', 'Remove dust, stains and creases'],
   ['faded', 'Restore colors', 'Recover faded colors and correct casts'],
   ['noise', 'Reduce noise', 'Smooth grain and compression artifacts'],
@@ -97,7 +98,7 @@ type Profile = Pick<Recipe, 'extras' | 'background'> & { id: string; name: strin
 type Model = { id: string; name: string };
 type Catalog = { models: Model[]; preferred?: string; error?: string };
 type Dimensions = { width: number; height: number };
-type Draft = Dimensions & { id: string; name: string; original?: Dimensions; localScale?: number; warnings?: string[]; captionModel?: string };
+type Draft = Dimensions & { id: string; name: string; original?: Dimensions; localScale?: number; protectedFaces?: number; warnings?: string[]; captionModel?: string };
 type Row = {
   path: string; recipe: Recipe; instructions: string; draft?: Draft; previewKey?: string; dimensions?: Dimensions;
   saved?: { path: string; previous: string }; error?: string; errorHint?: string; errorCode?: string; skipped?: boolean;
@@ -277,7 +278,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
   const only = recipe.background === 'only';
   const restoring = actionFor(recipe) === 'restore';
   const local = recipe.source.service === 'local';
-  const options = restoring ? [...basic, ...detailed] : basic;
+  const options = restoring ? [...basic.filter(([id]) => id !== 'family'), ...detailed] : basic;
   const input = (row: Row) => settings(row, catalogs[catalogKey(row.recipe)]);
   const dimensions = (row: Row) => row.draft?.original ?? row.dimensions;
   const original = dimensions(active);
@@ -555,6 +556,10 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
             </div>}
           </div>}
           {draft?.warnings?.map((warning) => <small className="error" role="alert" key={warning}>{warning}</small>)}
+          {draft?.protectedFaces !== undefined && <small className="muted">
+            {draft.protectedFaces ? `${draft.protectedFaces} ${draft.protectedFaces === 1 ? 'face' : 'faces'} protected · Original detail with enhanced lighting`
+              : 'No faces protected · Check any faces before saving'}
+          </small>}
           {draft?.captionModel && <small className="muted">Description by {draft.captionModel} · See image details</small>}
           {draft?.localScale && <small className="muted">Enhanced detail with local AI upscaling</small>}
         </section>
@@ -596,7 +601,7 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
           <div className="pf-defaults">
             <strong>{only ? 'Background only' : 'Included by default'}</strong>
             <span>{only ? 'Keep the subject. Remove the background.' : restoring
-              ? 'Balance light & color · Recover detail · Reduce noise · Repair damage'
+              ? `Balance light & color · Recover detail · Reduce noise · Repair damage${recipe.extras.includes('allowFaceEdits') ? '' : ' · Protect detected faces'}`
               : 'Exposure · Color · Contrast · Sharpening'}</span>
           </div>
           <label className="field pf-note">
@@ -681,7 +686,9 @@ export function PhotoTools({ paths, onClose, onChanged }: Props) {
             {!only && options.filter(([id]) => id !== 'print' || recipe.extras.includes(id)).map(([id, title, hint]) => (
               <label key={id} title={hint}>
                 <input type="checkbox" checked={recipe.extras.includes(id)}
-                  onChange={(e) => change({ extras: e.target.checked ? [...recipe.extras, id] : recipe.extras.filter((x) => x !== id) })} />
+                  onChange={(e) => change({ extras: e.target.checked
+                    ? [...recipe.extras.filter((x) => id !== 'allowFaceEdits' || x !== 'family'), id]
+                    : recipe.extras.filter((x) => x !== id) })} />
                 {title}
               </label>
             ))}

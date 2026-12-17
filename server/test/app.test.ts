@@ -611,6 +611,68 @@ describe('photo tools', () => {
     expect(maxDiff).toBeLessThan(8);
   }, 30000);
 
+  it('keeps original group facial detail at 2x with the editor’s lighting unless face edits are enabled', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    const sample = path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample4.jpg');
+    const photo = await sharp(sample).resize(480, 362).png().toBuffer();
+    await uploadAdmin('', 'group.png', photo);
+    // Simulate a brighter, slightly shifted edit with a fabricated red mark on a face.
+    const mark = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'red' } }).png().toBuffer();
+    const enlarged = sharp(photo).resize(960, 724);
+    const bright = await enlarged.clone().linear(1, 25).composite([{ input: mark, top: 85, left: 374 }]).png().toBuffer();
+    const edited = await sharp(bright).extract({ left: 0, top: 0, width: 950, height: 718 })
+      .extend({ left: 10, top: 6, background: 'white' }).png().toBuffer();
+    const body = { path: 'group.png', service: 'openai', action: 'restore', model: 'gpt-image-2.6-flare', upscale: 2 };
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: body.model }] }))
+      .mockImplementation(async () => Response.json({ data: [{ b64_json: edited.toString('base64') }] }));
+    try {
+      const draft = await admin('POST', '/api/photos', body);
+      expect(draft.json()).toMatchObject({ width: 960, height: 724, protectedFaces: 4, warnings: [] });
+      const preview = (await admin('GET', `/api/photos/${draft.json().id}`)).rawPayload;
+      const original = await enlarged.removeAlpha().raw().toBuffer();
+      const result = await sharp(preview).removeAlpha().raw().toBuffer();
+      const originalCenter = (90 * 960 + 379) * 3;
+      const center = (96 * 960 + 389) * 3;
+      for (let c = 0; c < 3; c++) {
+        expect(Math.abs(result[center + c]! - original[originalCenter + c]! - 25)).toBeLessThan(8);
+      }
+      const unprotected = (await admin('POST', '/api/photos', { ...body, extras: ['allowFaceEdits'] })).json();
+      expect(unprotected.protectedFaces).toBeUndefined();
+      const raw = await sharp((await admin('GET', `/api/photos/${unprotected.id}`)).rawPayload).removeAlpha().raw().toBuffer();
+      expect(raw[center]).toBe(255);
+      expect(result.subarray(-300)).toEqual(raw.subarray(-300));
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect((await admin('POST', `/api/photos/${draft.json().id}/save`)).statusCode).toBe(200);
+      expect(fs.readFileSync(path.join(dataDir, 'files', 'group.png')).equals(preview)).toBe(true);
+    } finally {
+      transport.mockRestore();
+    }
+  }, 20000);
+
+  it('warns rather than placing original faces over an unrelated edit', async () => {
+    await app.close();
+    await start({ photoKeys: { openai: 'test-only' } });
+    await enroll();
+    const sample = path.resolve('node_modules', '@vladmandic', 'face-api', 'demo', 'sample4.jpg');
+    await uploadAdmin('', 'group.png', await sharp(sample).resize(480, 362).png().toBuffer());
+    const blank = await sharp({ create: { width: 480, height: 362, channels: 3, background: '#808080' } }).png().toBuffer();
+    const body = { path: 'group.png', service: 'openai', action: 'restore', model: 'gpt-image-2.6-sunburst', upscale: 1 };
+    const transport = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: [{ id: body.model }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: blank.toString('base64') }] }));
+    try {
+      const draft = (await admin('POST', '/api/photos', body)).json();
+      expect(draft).toMatchObject({ protectedFaces: 0, warnings: [expect.stringContaining('could not be aligned')] });
+      const preview = (await admin('GET', `/api/photos/${draft.id}`)).rawPayload;
+      expect((await sharp(preview).raw().toBuffer()).every((pixel) => pixel === 128)).toBe(true);
+    } finally {
+      transport.mockRestore();
+    }
+  }, 15000);
+
   it('requests a balanced 2.5K Sunburst edit by default and supports Max 4K when requested', async () => {
     await app.close();
     await start({ photoKeys: { openai: 'test-only' } });
