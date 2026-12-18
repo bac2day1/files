@@ -5,9 +5,21 @@ import { ZoomFrame } from './ImageDetails';
 type Point = { x: number; y: number };
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-export function FacePicker({ path, rev, people, close, saved }: {
-  path: string; rev: string; people: { id: string; name: string }[];
-  close: () => void; saved: (message: string) => void;
+/** Options for choosing a person. The most recently tagged people sit in their own group on top. */
+export function PersonOptions({ people, recent = [], skip }: { people: { id: string; name: string }[]; recent?: string[]; skip?: string | null }) {
+  const choices = people.filter((p) => p.id !== skip);
+  const top = choices.filter((p) => recent.includes(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const option = (p: { id: string; name: string }) => <option key={p.id} value={p.id}>{p.name}</option>;
+  if (!top.length) return <>{choices.map(option)}</>;
+  return <>
+    <optgroup label="Recent">{top.map(option)}</optgroup>
+    <optgroup label="Everyone else">{choices.filter((p) => !top.includes(p)).map(option)}</optgroup>
+  </>;
+}
+
+export function FacePicker({ path, rev, people, recent, close, saved }: {
+  path: string; rev: string; people: { id: string; name: string }[]; recent?: string[];
+  close: () => void; saved: (message: string, more: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -16,8 +28,10 @@ export function FacePicker({ path, rev, people, close, saved }: {
   const [aspect, setAspect] = useState(0);
   const [center, setCenter] = useState<Point>();
   const [size, setSize] = useState(16);
-  const [person, setPerson] = useState(people.length ? '' : 'new');
+  const [chosen, setChosen] = useState('');
+  const person = people.length ? chosen : 'new';
   const [name, setName] = useState('');
+  const [added, setAdded] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const radius = size / 200 / Math.max(1, aspect);
@@ -44,7 +58,7 @@ export function FacePicker({ path, rev, people, close, saved }: {
     else return;
     e.preventDefault();
   };
-  const save = async () => {
+  const save = async (more: boolean) => {
     if (!center || !person || busy) return;
     setBusy(true);
     setError('');
@@ -53,8 +67,18 @@ export function FacePicker({ path, rev, people, close, saved }: {
         action: 'mark', path, rev, mark: { ...center, radius }, ...(person === 'new' ? { name } : { person }),
       });
       const label = person === 'new' ? name.trim() : people.find((p) => p.id === person)?.name;
-      saved(result.suggestions ? `${label} added. This face can help with local suggestions.`
-        : `${label} added to this photo only. No clear face found for suggestions.`);
+      const message = result.suggestions ? `${label} added. This face can help with local suggestions.`
+        : `${label} added to this photo only. No clear face found for suggestions.`;
+      saved(message, more);
+      if (more) {
+        // Start a fresh tag: clear the circle and the choice, keep the circle size and the photo.
+        setCenter(undefined);
+        setChosen('');
+        setName('');
+        setAdded(message);
+        setBusy(false);
+        image.current?.focus({ preventScroll: true });
+      }
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -104,21 +128,25 @@ export function FacePicker({ path, rev, people, close, saved }: {
         </div>
       </ZoomFrame>
     </div>
-    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <form onSubmit={(e) => { e.preventDefault(); void save(false); }}>
       <fieldset disabled={busy}>
         <label>Circle size<input type="range" min="2" max="100" value={size}
           onChange={(e) => setSize(e.currentTarget.valueAsNumber)} /></label>
-        {people.length > 0 && <select aria-label="Who is this?" required value={person} onChange={(e) => setPerson(e.target.value)}>
+        {people.length > 0 && <select aria-label="Who is this?" required value={person} onChange={(e) => setChosen(e.target.value)}>
           <option value="" disabled>Who is this?</option>
           <option value="new">+ New person</option>
-          {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <PersonOptions people={people} recent={recent} />
         </select>}
         {person === 'new' && <input aria-label="New person's name" required maxLength={80} placeholder="New person's name"
           value={name} onChange={(e) => setName(e.target.value)} />}
       </fieldset>
+      {added && !error && <div className="muted" role="status">{added}</div>}
       {error && <div className="error" role="alert">{error}</div>}
       <div className="modal-actions">
-        <button className="ghost" type="button" disabled={busy} onClick={close}>Cancel</button>
+        <button className="ghost" type="button" disabled={busy} onClick={close}>{added ? 'Done' : 'Cancel'}</button>
+        <button className="ghost" type="button" disabled={busy || !center || !person || (person === 'new' && !name.trim())} onClick={() => void save(true)}>
+          Tag more
+        </button>
         <button className="primary" disabled={busy || !center || !person || (person === 'new' && !name.trim())}>
           {busy ? 'Saving…' : 'Save person'}
         </button>

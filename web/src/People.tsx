@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useState, ViewTransition, type CSSProperties } from 'react';
 import { api, baseOf, parentOf } from './api';
-import { FacePicker } from './FacePicker';
+import { FacePicker, PersonOptions } from './FacePicker';
 import { pictureTitle } from './fileTypes';
 import { I } from './Icons';
 import { useFold, type Fold } from './ImageDetails';
@@ -27,7 +27,7 @@ function nextColor(selected: Selection[]) {
 }
 type Results = {
   rev?: string;
-  people: Person[]; faces: Face[]; photos?: Photo[]; total?: number; more: boolean; counts: { unknown: number; ignored: number; photos: number };
+  people: Person[]; recent: string[]; faces: Face[]; photos?: Photo[]; total?: number; more: boolean; counts: { unknown: number; ignored: number; photos: number };
   scanning: boolean; remaining: number; failed: number; error: string; unreadable?: boolean; unsupported?: boolean;
 };
 type Manage = 'rename' | 'forget' | 'merge';
@@ -35,7 +35,11 @@ type Change = { action: 'assign' | 'create' | 'reset' | 'ignore' | 'retry' | 'sc
 const endpoint = '/api/photos/people';
 const crop = (id: string) => `${endpoint}/${id}`;
 
-function FaceCard({ face, people, inline, update }: { face: Face; people: Person[]; inline: boolean; update: (change: Change) => void }) {
+/** In one photo: known people first, then likely matches, then unknown faces, then ignored ones. Otherwise as given. */
+const faceRank = (face: Face) => face.person ? 0 : face.ignored ? 3 : face.suggested ? 1 : 2;
+const faceOrder = (faces: Face[], inPhoto: boolean) => inPhoto ? [...faces].sort((a, b) => faceRank(a) - faceRank(b)) : faces;
+
+function FaceCard({ face, people, recent, inline, update }: { face: Face; people: Person[]; recent: string[]; inline: boolean; update: (change: Change) => void }) {
   const [editing, setEditing] = useState(false);
   const [choice, setChoice] = useState('');
   const [name, setName] = useState('');
@@ -55,7 +59,7 @@ function FaceCard({ face, people, inline, update }: { face: Face; people: Person
       }}>
         {people.length > 0 && <select aria-label="Assign to person" value={choice} onChange={(e) => setChoice(e.target.value)}>
           <option value="">New person</option>
-          {people.filter((p) => p.id !== face.person).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <PersonOptions people={people} recent={recent} skip={face.person} />
         </select>}
         {!choice && <input aria-label="New person's name" placeholder="Name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} required />}
         <div className="face-actions">
@@ -329,7 +333,7 @@ export function People({ path, onPreview }: PeopleProps) {
         </div>
         {!photos.length && !data.scanning && <p className="muted">{selected.length > 1 ? 'No photos with everyone selected.' : 'No linked photos yet.'}</p>}
       </> : <div className="face-grid">
-        {data.faces.map((face) => <FaceCard key={`${face.id}:${face.person}:${face.ignored}`} face={face} people={data.people} inline={!!path} update={update} />)}
+        {faceOrder(data.faces, !!path).map((face) => <FaceCard key={`${face.id}:${face.person}:${face.ignored}`} face={face} people={data.people} recent={data.recent} inline={!!path} update={update} />)}
       </div>}
       {!loading && view !== 'photos' && !data.faces.length && !data.scanning && !data.unreadable && <p className="muted">{path ? data.unsupported ? 'Face scanning isn’t available for this format.' : 'No faces detected.'
         : filter === 'ignored' ? 'No ignored faces.' : 'No faces waiting for review.'}</p>}
@@ -339,8 +343,12 @@ export function People({ path, onPreview }: PeopleProps) {
         <button className="ghost" disabled={!data.more} onClick={() => { setLoading(true); setOffset(offset + 60); }}>Next</button>
       </div>}
     </fieldset>}
-    {path && data && marking && <FacePicker path={path} rev={marking} people={data.people} close={() => setMarking(undefined)}
-      saved={(message) => { setMarking(undefined); setMarked(message); setRevision((n) => n + 1); }} />}
+    {path && data && marking && <FacePicker path={path} rev={marking} people={data.people} recent={data.recent} close={() => setMarking(undefined)}
+      saved={(message, more) => {
+        if (!more) setMarking(undefined);
+        setMarked(message);
+        setRevision((n) => n + 1);
+      }} />}
     {data && manage && chosen && <PersonDialog person={chosen} people={data.people} mode={manage.mode} busy={busy}
       update={update} error={error} close={() => { if (!busy) { setManage(undefined); setError(''); } }} />}
   </section>;

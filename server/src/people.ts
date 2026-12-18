@@ -149,7 +149,20 @@ export class People {
         DELETE FROM ignored_order WHERE face=NEW.id;
         INSERT INTO ignored_order(face) SELECT NEW.id WHERE NEW.ignored=1;
       END;
+      CREATE TABLE IF NOT EXISTS tag_log(
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL UNIQUE REFERENCES people(id) ON DELETE CASCADE
+      );
+      CREATE TRIGGER IF NOT EXISTS track_tagged_insert AFTER INSERT ON faces WHEN NEW.person IS NOT NULL BEGIN
+        INSERT OR REPLACE INTO tag_log(person) VALUES(NEW.person);
+      END;
+      CREATE TRIGGER IF NOT EXISTS track_tagged AFTER UPDATE OF person ON faces WHEN NEW.person IS NOT NULL BEGIN
+        INSERT OR REPLACE INTO tag_log(person) VALUES(NEW.person);
+      END;
     `);
+    // Libraries tagged before recents were tracked start with their latest tags.
+    if (!this.db.prepare('SELECT 1 FROM tag_log').get()) {
+      this.db.exec('INSERT INTO tag_log(person) SELECT person FROM faces WHERE person IS NOT NULL GROUP BY person ORDER BY MAX(rowid)');
+    }
     this.schedule();
   }
 
@@ -331,7 +344,8 @@ export class People {
       COUNT(*) FILTER (WHERE ignored=1) AS ignored, COUNT(DISTINCT path) FILTER (WHERE person IS NOT NULL) AS photos FROM faces`).get();
     const scanning = !!(this.running || this.timer);
     const failed = this.db.prepare('SELECT COUNT(*) AS count FROM images WHERE failed=1').get()!.count;
-    const status = { people, counts, scanning, remaining: this.remaining, failed, error: this.error };
+    const recent = this.db.prepare('SELECT person FROM tag_log ORDER BY sequence DESC LIMIT 5').all().map((r) => String(r.person));
+    const status = { people, recent, counts, scanning, remaining: this.remaining, failed, error: this.error };
     if (!rel && filter === 'overview') return { ...status, faces: [], more: false };
     if (!rel && filter === 'photos') {
       const rows = this.db.prepare(`SELECT path, rev, group_concat(DISTINCT person) AS ids, COUNT(*) OVER () AS total

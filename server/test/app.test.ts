@@ -2233,6 +2233,7 @@ describe('more than one person', () => {
     const birch = (await list()).people[1].id;
     await change({ action: 'assign', face: solo.id, person: ash });
     await change({ action: 'assign', face: other.id, person: ash });
+    expect((await list()).recent).toEqual([ash, birch]);
     expect((await gallery()).total).toBe(2);
     expect((await gallery()).photos[0].positions).toEqual([]);
     const single = (await gallery([ash])).photos;
@@ -2249,6 +2250,7 @@ describe('more than one person', () => {
     await change({ action: 'merge', person: ash, target: ash }, 400);
     await change({ action: 'merge', person: ash, target: 'missing' }, 404);
     await change({ action: 'merge', person: birch, target: ash });
+    expect((await list()).recent).toEqual([ash]);
     expect((await list()).people).toEqual([{ id: ash, name: 'Aster', cover: solo.id, photos: 2 }]);
     expect((await gallery()).photos[0].people).toEqual([ash]);
     expect((await gallery([ash])).photos[0].positions.map((p: { person: string }) => p.person)).toEqual([ash, ash, ash]);
