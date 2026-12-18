@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { ApiError, api, baseOf, formatSize, type SearchHit } from './api';
 import { downloadFile, downloadZip, openPublic } from './actions';
-import { COMPACT, useMedia } from './device';
+import { COMPACT, NO_HOVER, useMedia } from './device';
 import { ConfirmModal, MoveModal, RenameModal, type ToastData } from './Dialogs';
 import { HistoryModal } from './HistoryModal';
 import { useHitPeek } from './HitPeek';
 import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
-import { PassModal, ShareModal } from './Modals';
+import { PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks } from './Peek';
 import { isRasterName, pictureTitle, typeOf } from './fileTypes';
 import { PictureDownload } from './PictureDownload';
@@ -48,12 +48,13 @@ function Strength({ hit, compact }: { hit: SearchHit; compact?: boolean }) {
 type Dialog =
   | { kind: 'download'; path: string }
   | { kind: 'share'; path: string; isDir: boolean }
+  | { kind: 'share-selection'; paths: string[] }
   | { kind: 'pass'; path: string }
   | { kind: 'rename'; path: string; isDir: boolean }
   | { kind: 'move'; paths: string[] }
   | { kind: 'shared-move'; paths: string[]; dest: string }
   | { kind: 'versions'; path: string }
-  | { kind: 'delete'; path: string; closeLook?: boolean }
+  | { kind: 'delete'; paths: string[]; closeLook?: boolean }
   | null;
 
 export function SearchView({
@@ -85,7 +86,9 @@ export function SearchView({
   const setHere = onHere;
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [meaningUsed, setMeaningUsed] = useState(false);
-  const [look, setLook] = useState<{ items: { path: string; name: string; isDir: boolean }[]; index: number; enhance: boolean } | null>(null);
+  const [look, setLook] = useState<{ items: { path: string; name: string; isDir: boolean }[]; index: number; enhance: boolean; together?: boolean } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState('');
   const [status, setStatus] = useState<{ files: number; textFiles: number } | null>(null);
   const [menu, setMenu] = useState<{ hit: SearchHit; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -93,13 +96,20 @@ export function SearchView({
   const [treeVersion, setTreeVersion] = useState(0);
   const quiet = useRef(false);
   const compact = useMedia(COMPACT);
+  const touch = useMedia(NO_HOVER);
   const peek = useHitPeek(query);
+  const selbarEl = useRef<HTMLDivElement>(null);
+  const listEl = useRef<HTMLDivElement>(null);
+  const lastSel = useRef({ count: 0, allFav: false });
 
   useEffect(() => {
     let live = true;
     const refreshing = quiet.current;
     quiet.current = false;
-    if (!refreshing) setHits(null);
+    if (!refreshing) {
+      setHits(null);
+      setSelected(new Set());
+    }
     const t = window.setTimeout(async () => {
       try {
         const q = new URLSearchParams({ q: query, mode: 'smart', type });
@@ -126,6 +136,40 @@ export function SearchView({
   useEffect(() => {
     api<{ files: number; textFiles: number }>('GET', '/api/search/status').then(setStatus, () => {});
   }, [hits]);
+
+  // Drop picks that are no longer in the results (after a move, delete or refresh).
+  useEffect(() => {
+    if (!hits) return;
+    const present = new Set(hits.map((h) => h.path));
+    setSelected((s) => (s.size === 0 || [...s].every((p) => present.has(p)) ? s : new Set([...s].filter((p) => present.has(p)))));
+  }, [hits]);
+
+  // Tell the pinned header how tall the selection bar is, so it sticks just below it.
+  const picking = selected.size > 0;
+  useEffect(() => {
+    const bar = selbarEl.current;
+    const list = listEl.current;
+    if (!bar || !list) return;
+    if (!picking) {
+      list.style.removeProperty('--sel-off');
+      return;
+    }
+    const sync = () => list.style.setProperty('--sel-off', `${bar.offsetHeight}px`);
+    sync();
+    const watch = new ResizeObserver(sync);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [picking]);
+
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]') && !(t instanceof HTMLInputElement)) setSelected(new Set());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picking]);
 
   useEffect(() => {
     if (!menu) return;
@@ -165,23 +209,26 @@ export function SearchView({
     push((err as Error).message, { tone: 'error' });
   };
 
-  const toggleFavorite = async (h: SearchHit, favorite: boolean) => {
+  const toggleFavorite = async (paths: string[], favorite: boolean) => {
     try {
-      await api('POST', '/api/favorites', { path: h.path, favorite });
+      await Promise.all(paths.map((p) => api('POST', '/api/favorites', { path: p, favorite })));
       changed();
-      push(favorite ? `“${h.name}” added to favorites` : `“${h.name}” removed from favorites`);
+      const what = paths.length === 1 ? `“${baseOf(paths[0]!)}”` : `${paths.length} items`;
+      push(favorite ? `${what} added to favorites` : `${what} removed from favorites`);
     } catch (err) {
       fail(err);
     }
   };
 
-  const trash = async (path: string) => {
+  const trash = async (paths: string[]) => {
     try {
-      const r = await api<{ trashed: string[]; failed: { error: string }[] }>('POST', '/api/delete', { paths: [path] });
+      const r = await api<{ trashed: string[]; failed: { error: string }[] }>('POST', '/api/delete', { paths });
+      setSelected(new Set());
       changed();
       if (r.failed.length) push(r.failed[0]!.error, { tone: 'error' });
       if (r.trashed.length) {
-        push(`“${baseOf(path)}” moved to Trash`, {
+        const what = paths.length === 1 ? `“${baseOf(paths[0]!)}”` : `${r.trashed.length} items`;
+        push(`${what} moved to Trash`, {
           action: {
             label: 'Undo',
             run: () => {
@@ -204,12 +251,14 @@ export function SearchView({
       return;
     }
     setDialog(null);
+    setSelected(new Set());
     changed();
     if (r.failed.length) push(r.failed[0]!.error, { tone: 'error' });
-    else if (r.moved.length) push(`Moved “${baseOf(r.moved[0]!)}” to ${dest ? baseOf(dest) : 'Home'}`);
+    else if (r.moved.length) push(`Moved ${r.moved.length === 1 ? `“${baseOf(r.moved[0]!)}”` : `${r.moved.length} items`} to ${dest ? baseOf(dest) : 'Home'}`);
   };
 
-  const files = (hits ?? []).filter((h) => h.type === 'file');
+  const all = hits ?? [];
+  const files = all.filter((h) => h.type === 'file');
   const inFolder = here && !!scopePath;
   const lookItems = files.map((h) => ({ path: h.path, name: h.name, isDir: false }));
   const folderOf = (h: SearchHit) => (h.type === 'dir' ? h.path : h.dir);
@@ -217,6 +266,42 @@ export function SearchView({
     peek.hide();
     if (h.type === 'dir') onGoto(h.path);
     else setLook({ items: lookItems, index: files.indexOf(h), enhance: false });
+  };
+
+  const chosenHits = all.filter((h) => selected.has(h.path));
+  const selectedPaths = chosenHits.map((h) => h.path);
+  const selectedPictures = chosenHits.filter((h) => h.type === 'file' && isRasterName(h.name)).map((h) => h.path);
+  const allFav = chosenHits.length > 0 && chosenHits.every((h) => h.favorite);
+  if (selected.size > 0) lastSel.current = { count: selected.size, allFav };
+  const enhance = (paths: string[]) => setLook({ items: paths.map((p) => ({ path: p, name: baseOf(p), isDir: false })), index: 0, enhance: true, together: paths.length > 1 });
+
+  const toggleCheck = (path: string) => {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(path)) n.delete(path);
+      else n.add(path);
+      return n;
+    });
+    setAnchor(path);
+  };
+
+  // Click, Ctrl/⌘-click and Shift-click pick results the same way they pick files in a folder.
+  const pick = (e: ReactMouseEvent, path: string) => {
+    if (e.shiftKey && anchor) {
+      const a = all.findIndex((x) => x.path === anchor);
+      const b = all.findIndex((x) => x.path === path);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        setSelected(new Set(all.slice(lo, hi + 1).map((x) => x.path)));
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) toggleCheck(path);
+    else if (selected.has(path) && e.detail < 2) toggleCheck(path);
+    else {
+      setSelected(new Set([path]));
+      setAnchor(path);
+    }
   };
 
   return (
@@ -240,7 +325,40 @@ export function SearchView({
         </div>
       </div>
 
-      <div className="panel list">
+      <div ref={selbarEl} className={`selbar${selected.size > 0 ? '' : ' idle'}`} role="toolbar" aria-label="Selected items" inert={selected.size === 0} aria-hidden={selected.size === 0}>
+        <strong>{selected.size || lastSel.current.count} selected</strong>
+        {selectedPictures.length > 0 && (
+          <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => enhance(selectedPictures)}>
+            <I.magic /> <span className="lbl">Enhance</span>
+          </button>
+        )}
+        <button className="ghost icon-text" aria-label="Move" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
+          <I.move size={20} /> <span className="lbl">Move</span>
+        </button>
+        <button className="ghost icon-text" aria-label="Share" onClick={() => setDialog({ kind: 'share-selection', paths: selectedPaths })}>
+          <I.link size={20} /> <span className="lbl">Share</span>
+        </button>
+        {selected.size === 1 && selectedPictures.length === 1 ? (
+          <button className="ghost icon-text" aria-label="Download picture" onClick={() => download(selectedPictures[0]!)}>
+            <I.download size={20} /> <span className="lbl">Download</span>
+          </button>
+        ) : (
+          <button className="ghost icon-text" aria-label="Download ZIP" onClick={() => downloadZip(selectedPaths)}>
+            <I.zip size={20} /> <span className="lbl">Download ZIP</span>
+          </button>
+        )}
+        <button className="ghost icon-text" aria-label="Star or unstar" onClick={() => void toggleFavorite(selectedPaths, !allFav)}>
+          <I.star size={20} /> <span className="lbl">{(selected.size ? allFav : lastSel.current.allFav) ? 'Unstar' : 'Star'}</span>
+        </button>
+        <button className="danger icon-text" aria-label="Delete" onClick={() => selectedPaths.length > 0 && setDialog({ kind: 'delete', paths: selectedPaths })}>
+          <I.trash size={20} /> <span className="lbl">Delete</span>
+        </button>
+        <button className="icon-btn" aria-label="Clear selection" onClick={() => setSelected(new Set())}>
+          <I.close size={20} />
+        </button>
+      </div>
+
+      <div ref={listEl} className="panel list hits">
         {hits === null && <div className="empty muted">Searching…</div>}
         {hits?.length === 0 && (
           <div className="empty">
@@ -249,10 +367,39 @@ export function SearchView({
             <span className="muted">Try fewer or different words. Only file names and text inside text files are searched.</span>
           </div>
         )}
-        {hits?.map((h) => {
+        {all.length > 0 && (
+          <div className="hit-head">
+            <input
+              type="checkbox"
+              aria-label="Select all results"
+              checked={selected.size === all.length}
+              onChange={(e) => setSelected(e.target.checked ? new Set(all.map((x) => x.path)) : new Set())}
+            />
+            <span className="muted">{all.length} {all.length === 1 ? 'result' : 'results'}</span>
+          </div>
+        )}
+        {all.map((h) => {
           const isDir = h.type === 'dir';
+          const on = selected.has(h.path);
           return (
-            <div className="hit" key={h.path} onMouseMove={(e) => peek.over(e, h)} onMouseLeave={peek.hide}>
+            <div
+              className={`hit${on ? ' sel' : ''}`}
+              key={h.path}
+              onMouseMove={(e) => peek.over(e, h)}
+              onMouseLeave={peek.hide}
+              onClick={(ev) => {
+                if ((ev.target as HTMLElement).closest('button, input, a')) return;
+                if (touch) {
+                  if (selected.size > 0) toggleCheck(h.path);
+                } else pick(ev, h.path);
+              }}
+              onDoubleClick={(ev) => {
+                if (!touch && !(ev.target as HTMLElement).closest('button, input, a')) openHit(h);
+              }}
+            >
+              <span className="hit-check">
+                <input type="checkbox" aria-label={`Select ${h.name}`} checked={on} onChange={() => toggleCheck(h.path)} />
+              </span>
               <FileTile name={h.name} isDir={isDir} size={44} />
               <div className="hit-main">
                 <span className="hit-title">
@@ -342,7 +489,7 @@ export function SearchView({
                 <button role="menuitem" onClick={run(() => onGoto(folderOf(m)))}>
                   <I.folder size={20} /> Go to folder
                 </button>
-                <button role="menuitem" onClick={run(() => void toggleFavorite(m, !m.favorite))}>
+                <button role="menuitem" onClick={run(() => void toggleFavorite([m.path], !m.favorite))}>
                   {m.favorite ? <StarFilled size={20} /> : <I.star size={20} />} {m.favorite ? 'Remove from favorites' : 'Add to favorites'}
                 </button>
                 <button role="menuitem" onClick={run(() => setDialog({ kind: 'share', path: m.path, isDir }))}>
@@ -375,7 +522,7 @@ export function SearchView({
                   </>
                 )}
                 <hr />
-                <button role="menuitem" className="danger-item" onClick={run(() => setDialog({ kind: 'delete', path: m.path }))}>
+                <button role="menuitem" className="danger-item" onClick={run(() => setDialog({ kind: 'delete', paths: [m.path] }))}>
                   <I.trash size={20} /> Move to Trash
                 </button>
               </>
@@ -389,19 +536,20 @@ export function SearchView({
           items={look.items}
           index={look.index}
           startEnhance={look.enhance}
+          together={look.together}
           onPathChange={(i, to) => setLook((l) => l && { ...l, items: l.items.map((it, n) => n === i ? { ...it, path: to, name: baseOf(to) } : it) })}
           onIndex={(i) => setLook((l) => l && { ...l, index: i })}
           onClose={() => setLook(null)}
           onOpenTab={(it) => void openPublic(it.path).catch((e: Error) => onError(e.message))}
           onDownload={(it) => download(it.path)}
-          onDelete={(it) => setDialog({ kind: 'delete', path: it.path, closeLook: true })}
+          onDelete={(it) => setDialog({ kind: 'delete', paths: [it.path], closeLook: true })}
           onRename={(it) => {
             setLook(null);
             setDialog({ kind: 'rename', path: it.path, isDir: it.isDir });
           }}
           onFavorite={(it) => {
             const h = files.find((f) => f.path === it.path);
-            if (h) void toggleFavorite(h, !h.favorite);
+            if (h) void toggleFavorite([h.path], !h.favorite);
           }}
           onChanged={changed}
         />
@@ -409,6 +557,7 @@ export function SearchView({
 
       {dialog?.kind === 'download' && <PictureDownload path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'share-selection' && <ShareSelectionModal paths={dialog.paths} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'pass' && <PassModal path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'rename' && (
         <RenameModal
@@ -435,15 +584,15 @@ export function SearchView({
       )}
       {dialog?.kind === 'delete' && (
         <ConfirmModal
-          title={`Move “${baseOf(dialog.path)}” to Trash?`}
+          title={dialog.paths.length === 1 ? `Move “${baseOf(dialog.paths[0]!)}” to Trash?` : `Move ${dialog.paths.length} items to Trash?`}
           confirm="Move to Trash"
           danger
           onClose={() => setDialog(null)}
           onConfirm={() => {
-            const { path, closeLook } = dialog;
+            const { paths, closeLook } = dialog;
             setDialog(null);
             if (closeLook) setLook(null);
-            void trash(path);
+            void trash(paths);
           }}
         >
           It will wait in the Trash, where you can bring it back. Share and upload links to it are turned off for good, so you would make new ones after a restore.

@@ -268,9 +268,13 @@ input:focus, select:focus { border-color: var(--accent); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
 .seg button { border-radius: 0; min-height: 40px; color: var(--muted); }
 .seg button.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); font-weight: 600; }
-.hit { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); }
+.hit { display: grid; grid-template-columns: 28px 44px minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); }
 .hit:first-child { border-top: 0; }
 .hit:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.hit.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.hit-check { display: grid; place-items: center; }
+.hit-head { display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 0 16px; background: var(--panel2); font-size: 13px; position: sticky; top: calc(66px + var(--sel-off, 0px)); z-index: 3; border-bottom: 1px solid var(--line); }
+.hit-head input { width: 28px; margin: 0; }
 .hit-name { padding: 2px 0; font-weight: 600; justify-content: flex-start; }
 .hit-name:hover { color: var(--accent); text-decoration: underline; }
 .hit-main { min-width: 0; }
@@ -785,7 +789,7 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
   .act-bar .act-search { flex: 1 1 100%; max-width: none; }
   .act-select { flex: 1 1 0; min-width: 0; }
   .feed-time { font-size: 12px; }
-  .hit { grid-template-columns: 44px minmax(0, 1fr) auto; }
+  .hit { grid-template-columns: 28px 44px minmax(0, 1fr) auto; }
   .hit > .strength { display: none; }
   .hit .strength.compact { display: inline-flex; }
   .look-body { padding: 16px 8px; }
@@ -999,6 +1003,8 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 
   .selbar { top: 60px; gap: 6px; padding: 6px 8px; }
   .files .row.head { top: calc(60px + var(--sel-off, 0px)); }
+  .hit-head { top: calc(60px + var(--sel-off, 0px)); }
+  .hit-check input { width: 20px; height: 20px; }
   .selbar .lbl { display: none; }
   .selbar .icon-text { min-width: 46px; min-height: 46px; }
   .selbar strong { margin-right: 4px; font-size: 14px; }
