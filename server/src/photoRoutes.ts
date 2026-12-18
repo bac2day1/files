@@ -234,15 +234,30 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     const rel = target.segments.join('/');
     if (busy.has(owner)) throw new HttpError(409, 'Finish the current photo first.');
     let reference: { abs: string; stat: import('node:fs').Stats; name: string } | undefined;
+    // Any generative edit judges faces against the oldest saved copy (v1), not the current picture, which may already have swapped faces.
+    let faceBase: typeof reference;
     if (repairing) {
       const archived = await library.versionPath(rel, repairFrom);
       reference = {
         abs: archived.abs, stat: await fs.stat(archived.abs),
         name: archived.record.photoExt ? withExtension(rel, archived.record.photoExt) : rel,
       };
+    } else if (action !== 'transparent' && (action === 'restore' || service === 'openai')) {
+      const oldest = library.versionsFor(rel).at(-1);
+      if (oldest) {
+        try {
+          const archived = await library.versionPath(rel, oldest.id);
+          faceBase = {
+            abs: archived.abs, stat: await fs.stat(archived.abs),
+            name: archived.record.photoExt ? withExtension(rel, archived.record.photoExt) : rel,
+          };
+        } catch {
+          // The first copy is gone; the face check falls back to the current picture.
+        }
+      }
     }
     return {
-      owner, config, metadata, detector, reference, target: { abs: target.abs, stat: target.stat }, rel,
+      owner, config, metadata, detector, reference, faceBase, target: { abs: target.abs, stat: target.stat }, rel,
       options: { service, action, model, extras: extras as Enhancement[], instructions: instructions.trim(), cutout, describe, upscale, quality },
     };
   }
@@ -252,7 +267,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     log: FastifyBaseLogger,
     onStage?: (stage: string) => void,
   ): Promise<DraftResult> {
-    const { owner, config, metadata, detector, reference, target, rel, options } = prepared;
+    const { owner, config, metadata, detector, reference, faceBase, target, rel, options } = prepared;
     const { service, action, model, extras, instructions, cutout, describe, upscale, quality } = options;
     const startedAt = Date.now();
     let captionTask: Promise<{ caption?: { description: string; model: string }; err?: unknown; durationMs: number }> | undefined;
@@ -295,7 +310,8 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         onStage?.('Checking faces…');
         const checkStart = Date.now();
         try {
-          faces = await checkFaces(detector, original, sharp(data));
+          const baseline = !reference && faceBase ? await picture(faceBase.abs, faceBase.stat, faceBase.name) : original;
+          faces = await checkFaces(detector, baseline, sharp(data));
           log.info({ checked: faces.checked, drifted: faces.drifted.length, ms: Date.now() - checkStart }, 'Photo face check completed');
         } catch (err) {
           log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Photo face check failed');

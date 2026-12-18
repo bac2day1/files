@@ -838,6 +838,25 @@ describe('photo tools', () => {
       }
     });
 
+    it('judges faces of a later enhancement against the first saved version, not the latest one', async () => {
+      const transport = await setup();
+      const inspect = vi.spyOn(FaceDetector.prototype, 'inspect').mockResolvedValue([]);
+      try {
+        const original = await sharp(scene).metadata();
+        const first = await admin('POST', '/api/photos', restore);
+        expect((await admin('POST', `/api/photos/${first.json().id}/save`)).statusCode).toBe(200);
+        const current = await sharp(path.join(dataDir, 'files', edit.path)).metadata();
+        expect(current.width).not.toBe(original.width);
+        inspect.mockClear();
+        expect((await admin('POST', '/api/photos', restore)).statusCode).toBe(200);
+        const [baseline] = inspect.mock.calls[0]! as unknown as [sharp.Sharp];
+        expect((await baseline.metadata()).width).toBe(original.width);
+      } finally {
+        inspect.mockRestore();
+        transport.mockRestore();
+      }
+    });
+
     it('rejects repairs that cannot work and sends both pictures to the same provider with a dedicated prompt', async () => {
       const transport = await setup();
       const inspect = vi.spyOn(FaceDetector.prototype, 'inspect').mockResolvedValue([]);
