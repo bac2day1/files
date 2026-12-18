@@ -71,7 +71,7 @@ function Fold({ id, title, section, setSection, children }: {
 /** The files open in this viewer, in a column on the left. Files being enhanced together show how far along they are. */
 function FileColumn({ items, index, batch, e, onIndex }: { items: LookItem[]; index: number; batch: LookItem[]; e: Enhancer; onIndex: (i: number) => void }) {
   const on = useRef<HTMLButtonElement>(null);
-  useEffect(() => on.current?.scrollIntoView({ block: 'nearest' }), []);
+  useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, []);
   return (
     <nav className="photo-files" aria-label="Files in this preview">
       <ul>

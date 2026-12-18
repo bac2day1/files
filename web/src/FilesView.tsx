@@ -454,6 +454,25 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   const lastSel = useRef({ count: 0, allFav: false });
   if (selected.size > 0) lastSel.current = { count: selected.size, allFav };
 
+  // Tell the pinned column header how tall the selection bar is, so it sticks just below it.
+  const selbarEl = useRef<HTMLDivElement>(null);
+  const listEl = useRef<HTMLDivElement>(null);
+  const picking = selected.size > 0;
+  useEffect(() => {
+    const bar = selbarEl.current;
+    const list = listEl.current;
+    if (!bar || !list) return;
+    if (!picking) {
+      list.style.removeProperty('--sel-off');
+      return;
+    }
+    const sync = () => list.style.setProperty('--sel-off', `${bar.offsetHeight}px`);
+    sync();
+    const watch = new ResizeObserver(sync);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [picking]);
+
   // Shortcuts act on the selection, or on the row under the mouse when nothing is selected.
   const actingTargets = () => {
     if (selected.size > 0) {
@@ -630,7 +649,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
 
         {error && <div className="error banner">{error}</div>}
 
-        <div className={`selbar${selected.size > 0 ? '' : ' idle'}`} role="toolbar" aria-label="Selected items" inert={selected.size === 0} aria-hidden={selected.size === 0}>
+        <div ref={selbarEl} className={`selbar${selected.size > 0 ? '' : ' idle'}`} role="toolbar" aria-label="Selected items" inert={selected.size === 0} aria-hidden={selected.size === 0}>
           <strong>{selected.size || lastSel.current.count} selected</strong>
           {selectedPictures.length > 0 && (
             <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => enhance(selectedPictures)}>
@@ -663,7 +682,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
           </button>
         </div>
 
-        <div className="panel list files" role="table" aria-label={`Files in ${folderName}`}>
+        <div ref={listEl} className="panel list files" role="table" aria-label={`Files in ${folderName}`}>
           <div className="row head" role="row">
             <span className="c-check">
               <input

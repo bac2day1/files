@@ -156,10 +156,12 @@ input:focus, select:focus { border-color: var(--accent); }
 .tile-folder { background: color-mix(in srgb, var(--tile) 20%, transparent); }
 
 /* rows */
-.list { overflow: hidden; }
+.list { overflow: clip; }
 .row, .item { display: grid; align-items: center; gap: 12px; padding: 8px 16px; border-top: 1px solid var(--line); }
 .row { grid-template-columns: 28px 44px minmax(0, 1fr) 130px 84px 112px auto; min-height: var(--row); user-select: none; transition: background 0.1s; }
 .row.head { min-height: 44px; border-top: 0; background: var(--panel2); font-size: 13px; color: var(--muted); user-select: none; }
+/* Column headers stay pinned under the top bar (and the selection bar when it is showing). */
+.files .row.head { position: sticky; top: calc(66px + var(--sel-off, 0px)); z-index: 3; border-bottom: 1px solid var(--line); }
 .row:first-child, .item:first-child { border-top: 0; }
 .row:not(.head):hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .row.sel { background: color-mix(in srgb, var(--accent) 14%, transparent) !important; box-shadow: inset 3px 0 0 var(--accent); }
@@ -813,6 +815,9 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .hit-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .hit-title .hit-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; text-align: left; }
 .pic-tags { display: flex; gap: 6px; margin-top: 8px; }
+.peek-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.peek-tags span { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-tags .more { background: transparent; color: var(--muted); padding-inline: 2px; }
 .peek-page { position: relative; overflow: hidden; border-radius: 8px; background: #fff; border: 1px solid var(--line); }
 .peek-page iframe { position: absolute; top: 0; left: 0; width: 1100px; height: 720px; border: 0; transform-origin: 0 0; background: #fff; pointer-events: none; }
 .look-pic { display: grid; justify-items: center; width: 100%; grid-template-columns: minmax(0, 1fr); }
@@ -992,6 +997,7 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
   .actions button { min-height: 46px; }
 
   .selbar { top: 60px; gap: 6px; padding: 6px 8px; }
+  .files .row.head { top: calc(60px + var(--sel-off, 0px)); }
   .selbar .lbl { display: none; }
   .selbar .icon-text { min-width: 46px; min-height: 46px; }
   .selbar strong { margin-right: 4px; font-size: 14px; }

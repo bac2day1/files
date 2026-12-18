@@ -28,6 +28,24 @@ export function loadPeek(path: string, full = false): Promise<Peek> {
 
 export function forgetPeeks() {
   cache.clear();
+  tagCache.clear();
+}
+
+// Embedded keywords can only be read from these picture formats; anything else has no tags to show.
+const TAGGABLE = new Set(['jpeg', 'jpg', 'png', 'webp', 'avif', 'heic', 'heif', 'gif']);
+const TAG_FRESH_MS = 15_000;
+const tagCache = new Map<string, { at: number; tags: Promise<string[]> }>();
+
+function loadTags(path: string): Promise<string[]> {
+  const hit = tagCache.get(path);
+  if (hit && Date.now() - hit.at < TAG_FRESH_MS) return hit.tags;
+  const tags = api<{ tags: string[] }>('GET', `/api/photos/tags?path=${encodeURIComponent(path)}`).then(
+    (r) => r.tags,
+    () => [],
+  );
+  tagCache.set(path, { at: Date.now(), tags });
+  if (tagCache.size > 80) tagCache.delete(tagCache.keys().next().value as string);
+  return tags;
 }
 
 interface Target {
@@ -95,6 +113,15 @@ export function useHoverPeek() {
 function PeekCard({ target }: { target: Target }) {
   const [peek, setPeek] = useState<Peek | null>(null);
   const [failed, setFailed] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    setTags([]);
+    if (!target.isDir && TAGGABLE.has(extOf(target.name))) void loadTags(target.path).then((t) => live && setTags(t));
+    return () => {
+      live = false;
+    };
+  }, [target.path, target.name, target.isDir]);
   useEffect(() => {
     let live = true;
     setPeek(null);
@@ -146,6 +173,12 @@ function PeekCard({ target }: { target: Target }) {
         <>
           <img className={`peek-img${isSvgName(target.name) ? ' svg' : ''}`} alt="" src={`/api/image?path=${encodeURIComponent(target.path)}&v=${Math.round(peek.mtime)}`} />
           <PicTags peek={peek} svg={isSvgName(target.name)} />
+          {tags.length > 0 && (
+            <div className="peek-tags" aria-label="Tags">
+              {tags.slice(0, 12).map((t) => <span key={t}>{t}</span>)}
+              {tags.length > 12 && <span className="more">+{tags.length - 12}</span>}
+            </div>
+          )}
         </>
       )}
       {peek?.kind === 'folder' && (
