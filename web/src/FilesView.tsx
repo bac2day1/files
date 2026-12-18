@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as Re
 import { ApiError, DRAG_TYPE, api, baseOf, formatAgo, formatSize, formatWhen, join, parentOf, type Entry, type Listing } from './api';
 import { downloadFile, downloadZip, openPublic } from './actions';
 import { COMPACT, NO_HOVER, useMedia } from './device';
-import { ConfirmModal, ConflictModal, FolderModal, MoveModal, RenameModal, Toasts, useToasts } from './Dialogs';
+import { ConfirmModal, ConflictModal, FolderModal, MergeModal, MoveModal, RenameModal, Toasts, useToasts, type MergeChoice } from './Dialogs';
 import { HistoryModal } from './HistoryModal';
 import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
@@ -15,7 +15,8 @@ import { Modal, PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks, useHoverPeek, type LookItem } from './Peek';
 import { StatsModal, compactCount } from './StatsView';
 import { BUNDLE_AT, UploadTray, useUploads } from './UploadTray';
-import type { Conflict } from './upload';
+import type { Conflict, MergeOptions } from './upload';
+import { matchPhotos, type PhotoMatch } from './photoMatch';
 import { readDrop, readInput, topOf, type PickResult, type Picked } from './pickFiles';
 import { goTo, navigate } from './route';
 
@@ -72,6 +73,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   const [sideOpen, setSideOpen] = useState(false);
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ files: Picked[]; names: string[]; total: number; dir: string; emptyFolders: string[]; hasFolders: boolean } | null>(null);
+  const [merging, setMerging] = useState<{ picked: Picked[]; matches: PhotoMatch[]; dir: string; emptyFolders: string[]; hasFolders: boolean } | null>(null);
   const pathRef = useRef(path);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -174,6 +176,21 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   }, []);
 
   // Uploads: ask first if a file or folder with that name is already in the folder.
+  const proceed = useCallback(
+    (picked: Picked[], dir: string, emptyFolders: string[], hasFolders: boolean) => {
+      if (picked.length === 0 && emptyFolders.length === 0) return;
+      const existing = dir === pathRef.current ? new Set((listing?.entries ?? []).map((e) => e.name.toLowerCase())) : new Set<string>();
+      const tops = [...new Set(picked.map(topOf))];
+      const names = tops.filter((n) => existing.has(n.toLowerCase()));
+      if (names.length > 0) setConflict({ files: picked, names, total: tops.length, dir, emptyFolders, hasFolders });
+      else {
+        uploads.add(picked, dir, 'rename', picked.length >= BUNDLE_AT ? uploads.newGroup() : undefined);
+        void makeFolders(dir, emptyFolders).then(changed);
+      }
+    },
+    [listing, uploads, makeFolders, changed],
+  );
+
   const startUpload = useCallback(
     (found: PickResult, dir = pathRef.current) => {
       const allowed = new Set(listing?.allowed ?? []);
@@ -182,18 +199,27 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
       const skipped = found.picked.length - picked.length + found.hidden;
       if (skipped > 0) toasts.push(`${skipped} file${skipped === 1 ? '' : 's'} in the folder left out (hidden or not an allowed type)`);
       if (picked.length === 0 && found.emptyFolders.length === 0) return;
-      const existing = dir === pathRef.current ? new Set((listing?.entries ?? []).map((e) => e.name.toLowerCase())) : new Set<string>();
-      const tops = [...new Set(picked.map(topOf))];
-      const names = tops.filter((n) => existing.has(n.toLowerCase()));
       const hasFolders = picked.some((p) => p.folder) || found.emptyFolders.length > 0;
-      if (names.length > 0) setConflict({ files: picked, names, total: tops.length, dir, emptyFolders: found.emptyFolders, hasFolders });
-      else {
-        uploads.add(picked, dir, 'rename', picked.length >= BUNDLE_AT ? uploads.newGroup() : undefined);
-        void makeFolders(dir, found.emptyFolders).then(changed);
-      }
+      // Photos with the same name as one already here (even as another file type) can be merged in as its newest version.
+      const matches = dir === pathRef.current ? matchPhotos(picked, listing?.entries ?? []) : [];
+      if (matches.length > 0) setMerging({ picked, matches, dir, emptyFolders: found.emptyFolders, hasFolders });
+      else proceed(picked, dir, found.emptyFolders, hasFolders);
     },
-    [listing, uploads, toasts, makeFolders, changed],
+    [listing, toasts, proceed],
   );
+
+  const chooseMerge = (choice: MergeChoice | 'skip') => {
+    if (!merging) return;
+    const { picked, matches, dir, emptyFolders, hasFolders } = merging;
+    setMerging(null);
+    const matched = new Set(matches.map((m) => m.upload));
+    if (choice !== 'skip') {
+      const merges = new Map<File, MergeOptions>();
+      for (const m of matches) if (choice.merge || choice.inherit) merges.set(m.upload.file, { mergeInto: m.existing, inherit: choice.inherit });
+      uploads.add(matches.map((m) => m.upload), dir, choice.merge ? 'merge' : 'rename', matches.length >= BUNDLE_AT ? uploads.newGroup() : undefined, merges);
+    }
+    proceed(picked.filter((p) => !matched.has(p)), dir, emptyFolders, hasFolders);
+  };
 
   const chooseConflict = (c: Conflict) => {
     if (!conflict) return;
@@ -493,7 +519,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       const typing = t instanceof HTMLInputElement ? !['checkbox', 'radio', 'button'].includes(t.type) : /^(TEXTAREA|SELECT)$/.test(t.tagName);
-      if (typing || t.isContentEditable || dialog || look || conflict) return;
+      if (typing || t.isContentEditable || dialog || look || conflict || merging) return;
       if (e.key === ' ' && t instanceof HTMLInputElement) return;
       const targets = actingTargets();
       const one = targets.length === 1 ? targets[0] : undefined;
@@ -1021,6 +1047,14 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
       )}
 
       {conflict && <ConflictModal names={conflict.names} total={conflict.total} hasFolders={conflict.hasFolders} onClose={() => setConflict(null)} onChoose={chooseConflict} />}
+      {merging && (
+        <MergeModal
+          pairs={merging.matches.map((m) => ({ upload: m.upload.file.name, existing: m.existing }))}
+          onClose={() => setMerging(null)}
+          onSkip={() => chooseMerge('skip')}
+          onChoose={chooseMerge}
+        />
+      )}
 
       {dialog?.kind === 'download' && <PictureDownload path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'share' && <ShareModal path={dialog.path} isFolder={dialog.isDir} onClose={() => setDialog(null)} />}

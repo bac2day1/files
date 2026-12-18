@@ -12,6 +12,7 @@ import type { Config } from './config.js';
 import type { Pass, Share, Store } from './db.js';
 import { revOf, withExtension, type Library } from './library.js';
 import { isTextual } from './kinds.js';
+import { checkPhotoMatch, photoMergeHooks } from './photoMerge.js';
 import type { DocNode } from './docx.js';
 import { HttpError, allowedExtensions, cleanName, cleanSegments, isAllowedUpload, resolveSafe } from './paths.js';
 import { sendFile } from './sendFile.js';
@@ -765,6 +766,10 @@ export function registerAdminApi(
       name?: unknown;
       size?: unknown;
       conflict?: unknown;
+      /** Name of the existing photo this upload matches (same name, any picture type). */
+      mergeInto?: unknown;
+      /** Copy that photo's details onto the new file. */
+      inherit?: unknown;
     }
 
     async function startUpload(body: UploadRequest) {
@@ -775,7 +780,14 @@ export function registerAdminApi(
       if (!inside) throw new HttpError(400, 'Invalid folder');
       const dir = inside.length ? await resolveSafe(root, [...base.segments, ...inside].join('/')) : base;
       const conflict = (body.conflict ?? 'rename') as Conflict;
-      if (!['rename', 'replace', 'skip'].includes(conflict)) throw new HttpError(400, 'Invalid choice');
+      if (!['rename', 'replace', 'skip', 'merge'].includes(conflict)) throw new HttpError(400, 'Invalid choice');
+      const mergeInto = typeof body.mergeInto === 'string' && body.mergeInto ? body.mergeInto : undefined;
+      if (conflict === 'merge' && !mergeInto) throw new HttpError(400, 'Choose the photo to merge into');
+      if (mergeInto) {
+        const uploadName = cleanName(body.name);
+        if (!uploadName || mergeInto !== cleanName(mergeInto)) throw new HttpError(400, 'Invalid name');
+        checkPhotoMatch(uploadName, mergeInto);
+      }
       return uploads.init(
         {
           owner: mine(),
@@ -784,6 +796,9 @@ export function registerAdminApi(
           createDir: inside.length > 0 && !dir.stat,
           maxFileBytes: config.maxAdminFileBytes,
           conflict,
+          mergeInto,
+          inherit: body.inherit === true,
+          ...photoMergeHooks({ dirAbs: dir.abs, dirSegments: dir.segments, library, metadata: currentTenant().metadata }),
           onReplace: async (existingAbs, name) => {
             const rel = [...dir.segments, name].join('/');
             await library.archiveVersion(rel, existingAbs);
@@ -824,16 +839,16 @@ export function registerAdminApi(
       const sizes = files.map((f) => (Number.isInteger(f?.size) && f.size! >= 0 ? f.size! : -1));
       if (sizes.some((s) => s < 0) || offset + sizes.reduce((a, b) => a + b, 0) !== body.length) throw new HttpError(400, 'Invalid batch');
 
-      const results: ({ name: string; replaced: boolean; skipped: boolean } | { error: string })[] = [];
+      const results: ({ name: string; replaced: boolean; skipped: boolean; merged?: boolean; inherited?: boolean } | { error: string })[] = [];
       for (const [i, f] of files.entries()) {
         const data = body.subarray(offset, offset + sizes[i]!);
         offset += sizes[i]!;
         let id: string | undefined;
         try {
-          id = (await startUpload({ dir: manifest.dir, folder: f.folder, name: f.name, size: sizes[i], conflict: f.conflict })).id;
+          id = (await startUpload({ dir: manifest.dir, folder: f.folder, name: f.name, size: sizes[i], conflict: f.conflict, mergeInto: f.mergeInto, inherit: f.inherit })).id;
           if (data.length > 0) await uploads.append(id, mine(), 0, Readable.from([data]));
           const out = await uploads.complete(id, mine());
-          if (!out.skipped) store.log('upload', out.name);
+          if (!out.skipped && !out.merged) store.log('upload', out.name);
           results.push(out);
         } catch (err) {
           if (id) await uploads.abort(id, mine()).catch(() => {});
@@ -854,7 +869,7 @@ export function registerAdminApi(
 
     api.post<{ Params: { id: string } }>('/api/uploads/:id/complete', async (req) => {
       const out = await uploads.complete(req.params.id, mine());
-      if (!out.skipped) store.log('upload', out.name);
+      if (!out.skipped && !out.merged) store.log('upload', out.name);
       changed();
       return out;
     });

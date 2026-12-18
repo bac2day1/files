@@ -30,15 +30,23 @@ function sendChunk(url: string, blob: Blob, onProgress: (loaded: number) => void
   });
 }
 
-export type Conflict = 'rename' | 'replace' | 'skip';
+export type Conflict = 'rename' | 'replace' | 'skip' | 'merge';
+
+/** For a photo that matches one already in the folder: the existing file's name, and whether to copy its details onto the new file. */
+export interface MergeOptions {
+  mergeInto?: string;
+  inherit?: boolean;
+}
 
 export interface UploadResult {
   name: string;
   replaced: boolean;
   skipped: boolean;
+  merged?: boolean;
+  inherited?: boolean;
 }
 
-export interface BatchEntry {
+export interface BatchEntry extends MergeOptions {
   file: File;
   folder: string;
   conflict: Conflict;
@@ -48,7 +56,9 @@ export type BatchResult = UploadResult | { error: string };
 
 /** How a batch is laid out on the wire, and where each file's bytes start (so progress can be shared out per file). */
 export function encodeBatch(dir: string, entries: BatchEntry[]): { body: Blob; starts: number[] } {
-  const head = new TextEncoder().encode(JSON.stringify({ dir, files: entries.map((e) => ({ folder: e.folder, name: e.file.name, size: e.file.size, conflict: e.conflict })) }));
+  const head = new TextEncoder().encode(
+    JSON.stringify({ dir, files: entries.map((e) => ({ folder: e.folder, name: e.file.name, size: e.file.size, conflict: e.conflict, mergeInto: e.mergeInto, inherit: e.inherit })) }),
+  );
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, head.length);
   const starts: number[] = [];
@@ -77,8 +87,9 @@ export async function uploadFile(
   signal: AbortSignal,
   conflict: Conflict = 'rename',
   folder = '',
+  merge: MergeOptions = {},
 ): Promise<UploadResult> {
-  const created = await api<InitResponse>('POST', '/api/uploads', { dir, folder, name: file.name, size: file.size, conflict });
+  const created = await api<InitResponse>('POST', '/api/uploads', { dir, folder, name: file.name, size: file.size, conflict, ...merge });
   const base = `/api/uploads/${created.id}`;
   let offset = 0;
   let retries = 0;

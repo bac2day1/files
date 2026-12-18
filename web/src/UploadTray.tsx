@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatSize } from './api';
 import { I } from './Icons';
-import { uploadBatch, uploadFile, type Conflict } from './upload';
+import { uploadBatch, uploadFile, type Conflict, type MergeOptions } from './upload';
 import type { Picked } from './pickFiles';
 
 export interface UploadItem {
@@ -22,6 +22,11 @@ export interface UploadItem {
   startedAt?: number;
   savedAs?: string;
   replaced?: boolean;
+  /** Set when this photo matches one already in the folder, and what to do with it. */
+  mergeInto?: string;
+  inherit?: boolean;
+  merged?: boolean;
+  inherited?: boolean;
 }
 
 const SETTLED = new Set(['done', 'skipped', 'cancelled']);
@@ -90,7 +95,7 @@ export function useUploads(onFinished: (dir: string) => void) {
   /** Starts a new bundle, so the files of one drop share a single combined row. */
   const newGroup = useCallback(() => nextGroup.current++, []);
 
-  const add = useCallback((files: Picked[], dir: string, conflict: Conflict = 'rename', group?: number) => {
+  const add = useCallback((files: Picked[], dir: string, conflict: Conflict = 'rename', group?: number, merges?: Map<File, MergeOptions>) => {
     const added: UploadItem[] = files.map(({ file, folder }) => ({
       id: nextId.current++,
       name: folder ? `${folder}/${file.name}` : file.name,
@@ -98,6 +103,7 @@ export function useUploads(onFinished: (dir: string) => void) {
       folder,
       file,
       conflict,
+      ...merges?.get(file),
       // Only small files are bundled; big ones keep their own row and progress bar.
       group: group !== undefined && file.size <= SMALL_FILE ? group : undefined,
       progress: 0,
@@ -125,9 +131,9 @@ export function useUploads(onFinished: (dir: string) => void) {
       };
       if (first.group === undefined && first.file.size > DIRECT_FILE) {
         const report = throttle((p: number) => patch(first.id, { progress: p }));
-        uploadFile(first.file, first.dir, report, ctrl.signal, first.conflict, first.folder)
+        uploadFile(first.file, first.dir, report, ctrl.signal, first.conflict, first.folder, { mergeInto: first.mergeInto, inherit: first.inherit })
           .then((r) => {
-            patch(first.id, { status: r.skipped ? 'skipped' : 'done', progress: 1, savedAs: r.name, replaced: r.replaced });
+            patch(first.id, { status: r.skipped ? 'skipped' : 'done', progress: 1, savedAs: r.name, replaced: r.replaced, merged: r.merged, inherited: r.inherited });
             refresh(first.dir);
           })
           .catch((err: Error) => {
@@ -142,7 +148,7 @@ export function useUploads(onFinished: (dir: string) => void) {
         patchMany(new Map(batch.map((i, k) => [i.id, { progress: i.file.size ? Math.min(1, Math.max(0, (loaded - starts[k]!) / i.file.size)) : 0 }]))),
       );
       uploadBatch(
-        batch.map((i) => ({ file: i.file, folder: i.folder, conflict: i.conflict })),
+        batch.map((i) => ({ file: i.file, folder: i.folder, conflict: i.conflict, mergeInto: i.mergeInto, inherit: i.inherit })),
         first.dir,
         report,
         ctrl.signal,
@@ -153,7 +159,7 @@ export function useUploads(onFinished: (dir: string) => void) {
               batch.map((i, k): [number, Partial<UploadItem>] => {
                 const r = results[k]!;
                 if ('error' in r) return [i.id, { status: 'error' as const, error: r.error }];
-                return [i.id, { status: r.skipped ? ('skipped' as const) : ('done' as const), progress: 1, savedAs: r.name, replaced: r.replaced }];
+                return [i.id, { status: r.skipped ? ('skipped' as const) : ('done' as const), progress: 1, savedAs: r.name, replaced: r.replaced, merged: r.merged, inherited: r.inherited }];
               }),
             ),
           );
@@ -383,8 +389,11 @@ function stateText(i: UploadItem): string {
       return 'Waiting';
     case 'uploading':
       return `${Math.round(i.progress * 100)}%`;
-    case 'done':
-      return i.replaced ? 'Replaced' : i.savedAs && i.savedAs !== i.file.name ? `Saved as ${i.savedAs}` : 'Done';
+    case 'done': {
+      const details = i.inherit ? (i.inherited ? ' · details copied' : ' · details not copied') : '';
+      if (i.merged) return `Merged into ${i.savedAs ?? 'photo'} as newest version${details}`;
+      return (i.replaced ? 'Replaced' : i.savedAs && i.savedAs !== i.file.name ? `Saved as ${i.savedAs}` : 'Done') + details;
+    }
     case 'skipped':
       return 'Skipped (already there)';
     case 'cancelled':

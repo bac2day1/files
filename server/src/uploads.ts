@@ -6,7 +6,17 @@ import { Transform, type Readable } from 'node:stream';
 import { HttpError, cleanName, dirSize, extOf, isAllowedUpload } from './paths.js';
 import { sameBytes, uniqueName } from './tree.js';
 
-export type Conflict = 'rename' | 'replace' | 'skip';
+export type Conflict = 'rename' | 'replace' | 'skip' | 'merge';
+
+export interface UploadOutcome {
+  name: string;
+  replaced: boolean;
+  skipped: boolean;
+  /** The upload became the newest version of an existing photo. */
+  merged?: boolean;
+  /** The existing photo's details (date, location, camera) were copied onto the new file. */
+  inherited?: boolean;
+}
 
 export interface UploadContext {
   /** Who is uploading: 'admin' or a pass id. Sessions can only be touched by their owner. */
@@ -24,6 +34,14 @@ export interface UploadContext {
   conflict?: Conflict;
   /** Called with the existing file just before it is replaced, so its old version can be kept. */
   onReplace?: (existingAbs: string, name: string) => Promise<void>;
+  /** The existing photo this upload matches by name (any file type). Used by the 'merge' choice and by copying details. */
+  mergeInto?: string;
+  /** Copy the matching photo's details (date taken, location, camera) onto the new file. */
+  inherit?: boolean;
+  /** Makes the finished upload the newest version of `mergeInto`. Returns the photo's name afterwards, which may have a new extension. */
+  onMerge?: (tmp: string, existing: string, uploadName: string, inherit: boolean) => Promise<{ name: string; inherited: boolean }>;
+  /** Copies details from `existing` onto a separately saved new file. Returns whether it worked. */
+  onInherit?: (existing: string, saved: string) => Promise<boolean>;
 }
 
 interface Session {
@@ -39,6 +57,10 @@ interface Session {
   kind: 'admin' | 'pass';
   conflict: Conflict;
   onReplace?: UploadContext['onReplace'];
+  mergeInto?: string;
+  inherit: boolean;
+  onMerge?: UploadContext['onMerge'];
+  onInherit?: UploadContext['onInherit'];
 }
 
 const MAX_CHUNK = 32 * 1024 * 1024;
@@ -126,6 +148,10 @@ export class UploadManager {
       kind: ctx.kind,
       conflict: ctx.conflict ?? 'rename',
       onReplace: ctx.onReplace,
+      mergeInto: ctx.mergeInto,
+      inherit: !!ctx.inherit,
+      onMerge: ctx.onMerge,
+      onInherit: ctx.onInherit,
     });
     return { id, name };
   }
@@ -166,8 +192,19 @@ export class UploadManager {
     const s = this.get(id, owner);
     if (s.busy) throw new HttpError(409, 'Upload still in progress');
     if (s.received !== s.size) throw new HttpError(400, 'Upload is incomplete');
-    const run = this.placeLock.then(async () => {
+    const run = this.placeLock.then(async (): Promise<UploadOutcome> => {
       const wanted = path.join(s.dirAbs, s.name);
+      const into = s.mergeInto ? path.join(s.dirAbs, s.mergeInto) : undefined;
+      const intoStat = into ? await fs.promises.lstat(into).catch(() => null) : null;
+      if (s.conflict === 'merge' && s.onMerge && s.mergeInto && into && intoStat?.isFile()) {
+        if (await sameBytes(s.tmp, into)) {
+          await this.drop(s);
+          return { name: s.mergeInto, replaced: false, skipped: true };
+        }
+        const merged = await s.onMerge(s.tmp, s.mergeInto, s.name, s.inherit);
+        await this.drop(s);
+        return { name: merged.name, replaced: true, skipped: false, merged: true, inherited: s.inherit ? merged.inherited : undefined };
+      }
       const clash = await fs.promises.lstat(wanted).catch(() => null);
       if (clash && s.conflict === 'skip') {
         await this.drop(s);
@@ -188,7 +225,8 @@ export class UploadManager {
         await fs.promises.rm(s.tmp, { force: true });
       });
       this.sessions.delete(s.id);
-      return { name: finalName, replaced: replacing, skipped: false };
+      const inherited = s.inherit && s.mergeInto && intoStat?.isFile() && s.onInherit ? await s.onInherit(s.mergeInto, finalName) : undefined;
+      return { name: finalName, replaced: replacing, skipped: false, inherited };
     });
     this.placeLock = run.catch(() => {});
     return run;

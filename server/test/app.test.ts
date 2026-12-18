@@ -224,6 +224,52 @@ describe('photo tools', () => {
     expect((await sharp(png.rawPayload).metadata()).orientation ?? 1).toBe(1);
   }, 20000);
 
+  it('merges upscaled photos of another file type into the originals as the newest version, copying details only when asked', async () => {
+    await enroll();
+    const tool = new ExifTool();
+    try {
+      for (const name of ['IMG_1', 'IMG_2', 'IMG_3']) {
+        const file = path.join(dataDir, 'files', `${name}.jpg`);
+        await sharp(scene).jpeg().toFile(file);
+        await tool.write(file, { Make: 'Pocket', DateTimeOriginal: '2011:08:07 23:35:01', GPSLatitude: 12.345, GPSLongitude: -56.78 }, { writeArgs: ['-overwrite_original'] });
+      }
+    } finally {
+      await tool.end();
+    }
+    const png = await sharp(scene).png().toBuffer();
+    const files = [
+      { name: 'IMG_1.png', conflict: 'merge', mergeInto: 'IMG_1.jpg', inherit: true },
+      { name: 'img_2.png', conflict: 'merge', mergeInto: 'IMG_2.jpg', inherit: false },
+      { name: 'IMG_3.png', conflict: 'rename', mergeInto: 'IMG_3.jpg', inherit: true },
+      { name: 'IMG_4.png', conflict: 'merge', mergeInto: 'IMG_1.jpg', inherit: true },
+    ];
+    const head = Buffer.from(JSON.stringify({ dir: '', files: files.map((f) => ({ folder: '', size: png.length, ...f })) }));
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(head.length);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/uploads/batch',
+      headers: { host: ADMIN, origin: `https://${ADMIN}`, cookie, 'content-type': 'application/octet-stream' },
+      payload: Buffer.concat([len, head, ...files.map(() => png)]),
+    });
+    const results = res.json().results;
+    expect(results[0]).toMatchObject({ name: 'IMG_1.png', merged: true, inherited: true });
+    expect(results[1]).toMatchObject({ name: 'IMG_2.png', merged: true });
+    expect(results[1].inherited).toBeUndefined();
+    expect(results[2]).toMatchObject({ name: 'IMG_3.png', inherited: true });
+    expect(results[3].error).toBeTruthy();
+
+    const dir = path.join(dataDir, 'files');
+    expect(fs.readdirSync(dir).filter((n) => !n.startsWith('.')).sort()).toEqual(['IMG_1.png', 'IMG_2.png', 'IMG_3.jpg', 'IMG_3.png']);
+    const gps = (name: string) => admin('GET', `/api/photos/metadata?path=${name}`).then((r) => r.json().GPS);
+    expect(await gps('IMG_1.png')).toBe('12.345000, -56.780000');
+    expect(await gps('IMG_3.png')).toBe('12.345000, -56.780000');
+    expect(await gps('IMG_2.png')).toBeUndefined();
+    const history = (await admin('GET', '/api/versions?path=IMG_1.png')).json();
+    expect(history.versions).toHaveLength(1);
+    expect(history.versions[0]).toMatchObject({ photoExt: 'jpg', reason: 'upload' });
+  }, 30000);
+
   it('embeds a caption from the newest enabled Luna with no tools and keeps the edited preview if captioning fails', async () => {
     await app.close();
     await start({ photoKeys: { copilot: 'test-only' } });

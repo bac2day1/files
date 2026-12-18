@@ -201,6 +201,71 @@ export function ConflictModal({
   );
 }
 
+export interface MergeChoice {
+  /** Save each upload as the newest version of the photo it matches. */
+  merge: boolean;
+  /** Copy the matching photo's details (date taken, location, camera) onto the new file. */
+  inherit: boolean;
+}
+
+export function MergeModal({
+  pairs,
+  onClose,
+  onSkip,
+  onChoose,
+}: {
+  pairs: { upload: string; existing: string }[];
+  onClose: () => void;
+  onSkip: () => void;
+  onChoose: (c: MergeChoice) => void;
+}) {
+  const [merge, setMerge] = useState(true);
+  const [inherit, setInherit] = useState(true);
+  const many = pairs.length > 1;
+  const kept = merge ? '' : ' It is saved as a separate file, with a number added if the name is taken.';
+  return (
+    <Modal title={many ? `${pairs.length} photos match photos already here` : `“${pairs[0]!.upload}” matches a photo already here`} onClose={onClose}>
+      <p className="muted">Same name, maybe a different file type. Choose what to do with {many ? 'them' : 'it'}.</p>
+      <ul className="merge-pairs">
+        {pairs.map((p) => (
+          <li key={p.upload}>
+            <span title={p.upload}>{p.upload}</span>
+            <i aria-hidden>→</i>
+            <span title={p.existing}>{p.existing}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="choice">
+        <label>
+          <input type="checkbox" checked={merge} onChange={(e) => setMerge(e.target.checked)} />
+          <span>
+            <strong>Merge as the newest version</strong>
+            <small>The photo already here is kept in Version history, and the file type can change to match the new one.{kept}</small>
+          </span>
+        </label>
+        <label>
+          <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
+          <span>
+            <strong>Copy the original’s details</strong>
+            <small>Date taken, location, camera settings, tags and descriptions come from the photo already here.</small>
+          </span>
+        </label>
+      </div>
+      <div className="modal-actions">
+        <button className="ghost" onClick={onClose}>
+          Cancel upload
+        </button>
+        <button className="ghost" onClick={onSkip}>
+          Skip {many ? 'these' : 'it'}
+        </button>
+        <button className="primary" onClick={() => onChoose({ merge, inherit })}>
+          {merge ? 'Merge' : inherit ? 'Keep both and copy details' : 'Keep both'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export interface ToastData {
   id: number;
   text: string;

@@ -426,6 +426,13 @@ export class Library {
     return { ...saved, previous: saved.previous! };
   }
 
+  /** Makes an uploaded picture the newest version of an existing photo. The file type may change, and the history follows the photo. */
+  async mergeUpload(rel: string, source: string, ext: string) {
+    const target = await resolveSafe(this.root, rel);
+    if (!target.stat?.isFile()) throw new HttpError(404, 'The photo to merge into is gone');
+    return this.installVersion(target, rel, source, 'upload', ext);
+  }
+
   /**
    * Goes back to an earlier version: it becomes the current file and the history is cut off there.
    * The file it replaces and every version newer than the one restored are deleted, and no new version is made.
@@ -448,7 +455,7 @@ export class Library {
     if (gone.length) await this.store.save();
   }
 
-  private async installVersion(target: Resolved, rel: string, source: string, reason: 'photo' | 'restore', ext?: string, note?: string, rewind?: VersionRecord[]) {
+  private async installVersion(target: Resolved, rel: string, source: string, reason: 'photo' | 'restore' | 'upload', ext?: string, note?: string, rewind?: VersionRecord[]) {
     const to = ext && extOf(rel) !== ext.toLowerCase() ? withExtension(rel, ext) : rel;
     const dest = await resolveSafe(this.root, to);
     if (to !== rel && (dest.stat || this.versionsFor(to).length)) {
@@ -498,7 +505,7 @@ export class Library {
     } finally {
       await fs.promises.rm(tmp, { force: true });
     }
-    this.store.log(reason === 'photo' ? 'edit' : 'restore-version', to, note);
+    this.store.log(reason === 'photo' ? 'edit' : reason === 'upload' ? 'replace' : 'restore-version', to, note);
     await this.store.save();
     await this.dropOrphans();
     return { path: to, previous: previous?.id, rev: previous?.nextPhoto?.rev };
