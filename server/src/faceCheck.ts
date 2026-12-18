@@ -1,7 +1,7 @@
 import type { Sharp } from 'sharp';
 import type { Detection, FaceMark } from './faceWorker.js';
 
-export type DriftedFace = FaceMark & { distance: number; kind: 'changed' | 'missing' };
+export type DriftedFace = FaceMark & { distance: number; kind: 'changed' | 'missing' | 'resized' };
 export type FaceReport = { checked: number; drifted: DriftedFace[] };
 type Image = { width: number; height: number };
 type Pt = [number, number];

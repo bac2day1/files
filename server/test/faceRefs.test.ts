@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { blendFaces, blurRatio, levelOf, referenceGuidance, type FacePlan, type Shot } from '../src/faceRefs.js';
+import { blendFaces, blurRatio, canReframe, headSizeOff, levelOf, referenceGuidance, type FacePlan, type Shot } from '../src/faceRefs.js';
 
 const noise = (size: number) => {
   const data = Buffer.alloc(size * size * 3);
@@ -39,6 +39,8 @@ describe('face reference shots', () => {
     expect(blurry).toBe(1);
     expect(text).toContain('images 2 to 3');
     expect(text).toContain('Leave it exactly as in image 1');
+    expect(text).toContain('HEAD SIZE IS LOCKED');
+    expect(text).toContain('head about 16% of the image width');
     expect(text).not.toContain('Ash');
     expect(text).not.toContain('Birch');
   });
@@ -55,5 +57,23 @@ describe('face reference shots', () => {
     expect(px(100, 100)[0]).toBeGreaterThan(px(100, 100)[1]!);
     expect(px(5, 5)[1]).toBeGreaterThan(px(5, 5)[0]!);
     expect(await blendFaces(result, baseline, [], 'jpg')).toBe(result);
+  });
+
+  it('puts a shrunken head back to its original size and leaves a close one alone', async () => {
+    const disc = (r: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#000"/><circle cx="100" cy="100" r="${r}" fill="#fff"/></svg>`);
+    const result = await sharp(disc(16)).png().toBuffer();
+    const target = { x: 0.5, y: 0.5, radius: 0.124 };
+    const fixed = { target, current: { ...target, radius: 0.1 } };
+    expect(headSizeOff(fixed)).toBe(true);
+    expect(canReframe(fixed, { width: 200, height: 200 })).toBe(true);
+    const out = await blendFaces(result, sharp(result), [], 'png', [fixed]);
+    const red = async (buf: Buffer, x: number) => (await sharp(buf).extract({ left: x, top: 100, width: 1, height: 1 }).raw().toBuffer())[0]!;
+    expect(await red(result, 100 + 18)).toBe(0);
+    expect(await red(out, 100 + 18)).toBeGreaterThan(200);
+    expect(await red(out, 100 + 26)).toBeLessThan(60);
+
+    const near = { target, current: { ...target, radius: 0.12 } };
+    expect(headSizeOff(near)).toBe(false);
+    expect(canReframe({ target, current: { ...target, radius: 0.06 } }, { width: 200, height: 200 })).toBe(false);
   });
 });

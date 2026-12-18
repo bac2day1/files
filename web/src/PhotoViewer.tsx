@@ -222,7 +222,7 @@ export function PhotoViewer({ item, items, index, peek, stale, e, batch, section
           onSize={(size) => { if (!saved && (!chosen || chosen.key === CURRENT) && !comparing) e.update(path, { dimensions: size }); }}>
           {faces && drifted.length > 0 && chosen?.key === CURRENT && !e.running && (
             <div className="pf-faces" aria-hidden="true">
-              {drifted.map((d, i) => <span key={i} className={`pf-face ${d.kind}`} title={d.kind === 'missing' ? 'Face missing' : 'Face changed'}
+              {drifted.map((d, i) => <span key={i} className={`pf-face ${d.kind}`} title={d.kind === 'missing' ? 'Face missing' : d.kind === 'resized' ? 'Head size changed' : 'Face changed'}
                 style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: `${d.radius * 200}%` }} />)}
             </div>
           )}

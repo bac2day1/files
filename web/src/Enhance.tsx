@@ -40,11 +40,11 @@ type Model = { id: string; name: string };
 type Catalog = { models: Model[]; preferred?: string; error?: string };
 export type Dimensions = { width: number; height: number };
 /** A face the AI changed (or lost) compared with the original. Positions are 0..1 of the saved picture. */
-export type FaceDrift = { x: number; y: number; radius: number; distance: number; kind: 'changed' | 'missing' };
+export type FaceDrift = { x: number; y: number; radius: number; distance: number; kind: 'changed' | 'missing' | 'resized' };
 export type SavedPhoto = Dimensions & {
   path: string; previous: string; original: Dimensions; localScale?: number; warnings: string[]; captionModel?: string;
   faces?: { checked: number; drifted: FaceDrift[] };
-  faceHelp?: { people: number; shots: number; blurry: number };
+  faceHelp?: { people: number; shots: number; blurry: number; resized: number };
 };
 export type Row = {
   path: string; recipe: Recipe; instructions: string; dimensions?: Dimensions; saved?: SavedPhoto;
@@ -524,6 +524,9 @@ export function EnhanceSection({ e, reference }: { e: Enhancer; reference?: stri
         </small>
         : <small className="pf-success"><I.check size={14} /> {saved.faces.checked === 1 ? 'The face matches' : `All ${saved.faces.checked} faces match`} the original.</small>)}
       {saved.faceHelp && saved.faceHelp.shots > 0 && <small className="muted">Used {saved.faceHelp.shots} other {saved.faceHelp.shots === 1 ? 'photo' : 'photos'} to guide the faces.</small>}
+      {saved.faceHelp && saved.faceHelp.resized > 0 && <small className="muted">
+        {saved.faceHelp.resized === 1 ? '1 head came back a different size, so it was resized to match the original.' : `${saved.faceHelp.resized} heads came back a different size, so they were resized to match the original.`}
+      </small>}
       {saved.faceHelp && saved.faceHelp.blurry > 0 && <small className="muted">
         {saved.faceHelp.blurry === 1 ? '1 face was too blurry to improve, so it was blended back from the original.' : `${saved.faceHelp.blurry} faces were too blurry to improve, so they were blended back from the original.`}
       </small>}

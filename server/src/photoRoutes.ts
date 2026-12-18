@@ -26,7 +26,7 @@ type DraftResult = {
   id: string; width: number; height: number; original: { width: number; height: number };
   localScale?: number; warnings: string[]; captionModel?: string; name: string; faces?: FaceReport;
   /** What the face helpers did: people with reference shots, shots sent, blurry faces kept from the original. */
-  faceHelp?: { people: number; shots: number; blurry: number };
+  faceHelp?: { people: number; shots: number; blurry: number; resized: number };
 };
 type PhotoJob =
   | { owner: string; status: 'running'; stage: string; expires: number }
@@ -342,7 +342,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
             const finished = await finishFaces(detector, plan, baseline ?? source, data, ext);
             data = finished.data;
             faces = finished.report;
-            faceHelp = { people: plan.people.filter((p) => p.shots.length).length, shots: references.length, blurry: finished.blended };
+            faceHelp = { people: plan.people.filter((p) => p.shots.length).length, shots: references.length, blurry: finished.blended, resized: finished.resized };
           } else faces = await checkFaces(detector, baseline ?? source, sharp(data));
           log.info({ checked: faces.checked, drifted: faces.drifted.length, shots: references.length, ms: Date.now() - checkStart }, 'Photo face check completed');
         } catch (err) {
