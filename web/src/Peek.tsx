@@ -317,6 +317,7 @@ export function QuickLook({
 }) {
   const item = items[index];
   const [peek, setPeek] = useState<Peek | null>(null);
+  const [peekPath, setPeekPath] = useState('');
   const [failed, setFailed] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
@@ -374,13 +375,21 @@ export function QuickLook({
     else if (item?.path !== workPath) setFollowing(false);
   }, [item?.path, workPath]);
 
+  // Flipping between pictures keeps the viewer on screen; its own picture and details swap in when they arrive.
+  const loadedName = useRef('');
   useEffect(() => {
     if (!item) return;
     let live = true;
-    setPeek(null);
+    const still = (n: string) => isRasterName(n) && !isSvgName(n);
+    if (!(still(loadedName.current) && still(item.name))) setPeek(null);
     setFailed(false);
     loadPeek(item.path, true).then(
-      (p) => live && setPeek(p),
+      (p) => {
+        if (!live) return;
+        loadedName.current = item.name;
+        setPeek(p);
+        setPeekPath(item.path);
+      },
       () => live && setFailed(true),
     );
     return () => {
@@ -571,11 +580,11 @@ export function QuickLook({
           )}
           {photo && peek && (
             <PhotoViewer
-              key={item.path}
               item={item}
               items={items}
               index={index}
               peek={peek}
+              stale={peekPath !== item.path}
               e={enhancer}
               batch={batch}
               section={section}

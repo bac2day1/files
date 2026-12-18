@@ -71,7 +71,7 @@ function Fold({ id, title, section, setSection, children }: {
 /** The files open in this viewer, in a column on the left. Files being enhanced together show how far along they are. */
 function FileColumn({ items, index, batch, e, onIndex }: { items: LookItem[]; index: number; batch: LookItem[]; e: Enhancer; onIndex: (i: number) => void }) {
   const on = useRef<HTMLButtonElement>(null);
-  useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, []);
+  useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [index]);
   return (
     <nav className="photo-files" aria-label="Files in this preview">
       <ul>
@@ -97,11 +97,13 @@ function FileColumn({ items, index, batch, e, onIndex }: { items: LookItem[]; in
   );
 }
 
-export function PhotoViewer({ item, items, index, peek, e, batch, section, setSection, sidebar, following, onFollow, onIndex, onChanged, onHistory }: {
+export function PhotoViewer({ item, items, index, peek, stale, e, batch, section, setSection, sidebar, following, onFollow, onIndex, onChanged, onHistory }: {
   item: LookItem;
   items: LookItem[];
   index: number;
   peek: Peek;
+  /** The details above still belong to the previous photo; the next ones are on their way. */
+  stale?: boolean;
   e: Enhancer;
   /** The photos open together for enhancing. */
   batch: LookItem[];
@@ -123,6 +125,17 @@ export function PhotoViewer({ item, items, index, peek, e, batch, section, setSe
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [askDelete, setAskDelete] = useState<VersionEntry | null>(null);
+  // Per-photo choices start over when you move to another photo, without rebuilding the whole viewer.
+  const [shownPath, setShownPath] = useState(path);
+  if (shownPath !== path) {
+    setShownPath(path);
+    setPicked(CURRENT);
+    setCompare(false);
+    setFaces(true);
+    setBusy(false);
+    setProblem('');
+    setAskDelete(null);
+  }
   const mtime = history?.current.mtime ?? peek.mtime;
   const pos = Math.max(0, entries.findIndex((v) => v.key === picked));
   const chosen = entries[pos];
@@ -200,7 +213,7 @@ export function PhotoViewer({ item, items, index, peek, e, batch, section, setSe
           const i = items.findIndex((it) => it.path === p);
           if (i >= 0) onIndex(i);
         }} />
-        <Stage key={`${chosen?.key}:${comparing}:${mtime}`} name={pictureTitle(baseOf(path))}
+        {stale ? <div className="photo-stage-wait" aria-hidden="true" /> : <Stage key={`${path}:${chosen?.key}:${comparing}:${mtime}`} name={pictureTitle(baseOf(path))}
           before={comparing && older ? url(older.key) : chosen ? url(chosen.key) : url(CURRENT)}
           after={comparing ? url(CURRENT) : undefined} beforeTag={tag(older)} afterTag={tag(current)}
           processing={e.running} stage={e.work?.stage}
@@ -211,8 +224,8 @@ export function PhotoViewer({ item, items, index, peek, e, batch, section, setSe
                 style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: `${d.radius * 200}%` }} />)}
             </div>
           )}
-        </Stage>
-        {(peek.animated || peek.converted) && <div className="pic-tags">
+        </Stage>}
+        {!stale && (peek.animated || peek.converted) && <div className="pic-tags">
           {peek.animated && <span className="pic-tag">Animated</span>}
           {peek.converted && <span className="pic-tag">Converted preview</span>}
         </div>}
