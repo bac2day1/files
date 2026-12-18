@@ -91,6 +91,8 @@ export interface VersionRecord {
   photoExt?: string;
   photoNote?: string;
   nextPhoto?: { rev: string; note: string };
+  /** Set by a restore that went back past this copy. Hidden at once and removed with its stored bytes. */
+  orphaned?: boolean;
 }
 
 export interface ActivityItem {

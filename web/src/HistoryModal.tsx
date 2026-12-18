@@ -108,6 +108,7 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
   const [after, setAfter] = useState<string | null>(null);
   const [diffNote, setDiffNote] = useState('');
   const [askDelete, setAskDelete] = useState<Version | null>(null);
+  const [askRestore, setAskRestore] = useState<Version | null>(null);
   const q = encodeURIComponent(path);
 
   const load = useCallback(async () => {
@@ -158,6 +159,7 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
 
   const restore = async (v: Version) => {
     setBusy(true);
+    setAskRestore(null);
     try {
       const result = await api<{ path: string }>('POST', '/api/versions/restore', { path, id: v.id });
       onChanged();
@@ -236,8 +238,8 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
                     <a className="btn ghost small" href={`/api/versions/download?path=${q}&id=${chosen.id}`}>
                       Download
                     </a>
-                    <button className="primary small" disabled={busy} onClick={() => void restore(chosen)} title="Make this copy the current file. The current one is kept in history.">
-                      Restore this copy
+                    <button className="primary small" disabled={busy} onClick={() => setAskRestore(chosen)} title="Go back to this copy. Everything newer is deleted.">
+                      Go back to this copy
                     </button>
                     <button className="icon-btn" aria-label="Delete this copy" title="Delete this copy" onClick={() => setAskDelete(chosen)}>
                       <I.trash size={18} />
@@ -265,6 +267,17 @@ export function HistoryModal({ path, onClose, onChanged }: { path: string; onClo
           Close
         </button>
       </div>
+      {askRestore && (
+        <ConfirmModal
+          title="Go back to this copy?"
+          confirm="Go back"
+          danger
+          onConfirm={() => void restore(askRestore)}
+          onClose={() => setAskRestore(null)}
+        >
+          It becomes the current file. The current file and every newer copy are deleted for good.
+        </ConfirmModal>
+      )}
       {askDelete && (
         <ConfirmModal
           title="Delete this copy?"

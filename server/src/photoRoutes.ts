@@ -11,6 +11,7 @@ import { revOf, withExtension } from './library.js';
 import { HttpError, extOf, mimeFor, resolveSafe } from './paths.js';
 import { editPhoto } from './photoEdit.js';
 import { checkFaces, type FaceReport } from './faceCheck.js';
+import { faceQuality, finishFaces, planFaces, referenceGuidance, type FacePlan } from './faceRefs.js';
 import { canTag, type PhotoMetadata } from './photoMetadata.js';
 import {
   PhotoProviderError, describePhoto, enhancements, models,
@@ -24,12 +25,17 @@ type Draft = { owner: string; file: string; rel: string; rev: string; ext: strin
 type DraftResult = {
   id: string; width: number; height: number; original: { width: number; height: number };
   localScale?: number; warnings: string[]; captionModel?: string; name: string; faces?: FaceReport;
+  /** What the face helpers did: people with reference shots, shots sent, blurry faces kept from the original. */
+  faceHelp?: { people: number; shots: number; blurry: number };
 };
 type PhotoJob =
   | { owner: string; status: 'running'; stage: string; expires: number }
   | { owner: string; status: 'done'; result: DraftResult & { path: string; previous: string }; expires: number }
   | { owner: string; status: 'error'; statusCode: number; error: string; code?: PhotoErrorCode; hint?: string; retryable?: boolean; downloadId?: string; expires: number };
-type PhotoBody = Partial<Settings> & { path?: string; describe?: boolean; repairFrom?: string };
+type PhotoBody = Partial<Settings> & { path?: string; describe?: boolean; repairFrom?: string; faceRefs?: boolean };
+
+/** Added to the instructions when a photo is redone from its first version, where the faces are the source of truth. */
+const faceLock = `FACES ARE LOCKED. This picture is the untouched original. Improve each face with the same exposure, color, noise and sharpening as the rest of the photo, but never replace, redraw or reshape it. Every person keeps the exact face, expression, eyes, gaze, teeth, smile, skin marks and age shown here. If detail is missing, leave it soft rather than inventing it.`;
 
 function validExtras(extras: unknown): extras is string[] {
   return Array.isArray(extras) && extras.length <= Object.keys(enhancements).length && new Set(extras).size === extras.length &&
@@ -210,8 +216,10 @@ export function registerPhotoRoutes(api: FastifyInstance) {
   });
 
   async function preparePhoto(body: PhotoBody | undefined) {
-    const { id: owner, config, metadata, library, detector } = currentTenant();
+    const { id: owner, config, metadata, library, detector, people } = currentTenant();
     const { service, action } = selection(body ?? {});
+    const faceRefs = body?.faceRefs ?? true;
+    if (typeof faceRefs !== 'boolean') throw new HttpError(400, 'Invalid photo options');
     const repairFrom = body?.repairFrom;
     const repairing = repairFrom !== undefined;
     if (repairing && (typeof repairFrom !== 'string' || !repairFrom)) throw new HttpError(400, 'Choose the original version to repair faces from.');
@@ -219,9 +227,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       throw new HttpError(400, 'Face repair needs Image Enhancement with OpenAI or Copilot.');
     }
     const { model, extras = [], instructions = '', describe = false, quality } = body ?? {};
-    // Repair keeps the dimensions of the photo it starts from and never cuts the background out.
-    const cutout = repairing ? false : body?.cutout ?? false;
-    const upscale = repairing ? 1 : body?.upscale;
+    const { cutout = false, upscale } = body ?? {};
     if (typeof describe !== 'boolean' || (describe && service === 'local')) throw new HttpError(400, 'Choose a cloud service for descriptions.');
     if (!validExtras(extras) || typeof cutout !== 'boolean' ||
       (action === 'transparent' && (extras.length || cutout))) throw new HttpError(400, 'Invalid photo options');
@@ -233,33 +239,38 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     if (!target.stat?.isFile()) throw new HttpError(404, 'Picture not found');
     const rel = target.segments.join('/');
     if (busy.has(owner)) throw new HttpError(409, 'Finish the current photo first.');
-    let reference: { abs: string; stat: import('node:fs').Stats; name: string } | undefined;
-    // Any generative edit judges faces against the oldest saved copy (v1), not the current picture, which may already have swapped faces.
-    let faceBase: typeof reference;
-    if (repairing) {
-      const archived = await library.versionPath(rel, repairFrom);
-      reference = {
+    const versionFile = async (id: string) => {
+      const archived = await library.versionPath(rel, id);
+      return {
         abs: archived.abs, stat: await fs.stat(archived.abs),
         name: archived.record.photoExt ? withExtension(rel, archived.record.photoExt) : rel,
       };
-    } else if (action !== 'transparent' && (action === 'restore' || service === 'openai')) {
+    };
+    // Faces are judged against the oldest saved copy (v1), not the current picture, which may already have swapped faces.
+    // A face repair also starts the edit from that copy instead of the current picture.
+    let faceBase: Awaited<ReturnType<typeof versionFile>> | undefined;
+    if (repairing) faceBase = await versionFile(repairFrom);
+    else if (action !== 'transparent' && (action === 'restore' || service === 'openai')) {
       const oldest = library.versionsFor(rel).at(-1);
-      if (oldest) {
-        try {
-          const archived = await library.versionPath(rel, oldest.id);
-          faceBase = {
-            abs: archived.abs, stat: await fs.stat(archived.abs),
-            name: archived.record.photoExt ? withExtension(rel, archived.record.photoExt) : rel,
-          };
-        } catch {
-          // The first copy is gone; the face check falls back to the current picture.
-        }
-      }
+      // If the first copy is gone, the face check falls back to the current picture.
+      if (oldest) faceBase = await versionFile(oldest.id).catch(() => undefined);
     }
     return {
-      owner, config, metadata, detector, reference, faceBase, target: { abs: target.abs, stat: target.stat }, rel,
+      owner, config, metadata, detector, people, faceBase, restart: repairing, target: { abs: target.abs, stat: target.stat }, rel,
+      faceRefs: faceRefs && action !== 'transparent' && (action === 'restore' || service === 'openai') && service !== 'local',
+      sourceOf: (path: string) => firstCopy(library, config.filesDir, path),
       options: { service, action, model, extras: extras as Enhancement[], instructions: instructions.trim(), cutout, describe, upscale, quality },
     };
+  }
+
+  async function firstCopy(library: ReturnType<typeof currentTenant>['library'], root: string, rel: string) {
+    const oldest = library.versionsFor(rel).at(-1);
+    if (oldest) {
+      const archived = await library.versionPath(rel, oldest.id);
+      return { abs: archived.abs, stat: await fs.stat(archived.abs), name: archived.record.photoExt ? withExtension(rel, archived.record.photoExt) : rel };
+    }
+    const current = await resolveSafe(root, rel);
+    return current.stat?.isFile() ? { abs: current.abs, stat: current.stat, name: rel } : undefined;
   }
 
   async function processPhoto(
@@ -267,8 +278,9 @@ export function registerPhotoRoutes(api: FastifyInstance) {
     log: FastifyBaseLogger,
     onStage?: (stage: string) => void,
   ): Promise<DraftResult> {
-    const { owner, config, metadata, detector, reference, faceBase, target, rel, options } = prepared;
-    const { service, action, model, extras, instructions, cutout, describe, upscale, quality } = options;
+    const { owner, config, metadata, detector, people, faceBase, restart, faceRefs, sourceOf, target, rel, options } = prepared;
+    const { service, action, model, extras, cutout, describe, upscale, quality } = options;
+    let instructions = restart ? `${options.instructions}\n\n${faceLock}`.trim() : options.instructions;
     const startedAt = Date.now();
     let captionTask: Promise<{ caption?: { description: string; model: string }; err?: unknown; durationMs: number }> | undefined;
     try {
@@ -276,10 +288,24 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       const rev = revOf(target.stat);
       let result;
       let source: Sharp;
-      let original: Sharp;
+      let baseline: Sharp | undefined;
+      let plan: FacePlan | undefined;
+      let references: Buffer[] = [];
       try {
-        source = await picture(target.abs, target.stat, rel);
-        original = reference ? await picture(reference.abs, reference.stat, reference.name) : source;
+        baseline = faceBase && await picture(faceBase.abs, faceBase.stat, faceBase.name);
+        source = restart && baseline ? baseline : await picture(target.abs, target.stat, rel);
+        if (faceRefs) {
+          onStage?.('Finding the best photos of the people…');
+          try {
+            plan = await planFaces(detector, people, rel, baseline ?? source, sourceOf, (s) => picture(s.abs, s.stat, s.name));
+            const help = referenceGuidance(plan);
+            references = help.images;
+            if (help.text) instructions = `${instructions}\n\n${help.text}`.trim();
+          } catch (err) {
+            plan = undefined;
+            log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Photo face planning failed');
+          }
+        }
         result = await editPhoto(
           config,
           source,
@@ -288,6 +314,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
           {
             onStage,
             log,
+            references,
             onEdited: describe ? (previewJpeg) => {
               const descStart = Date.now();
               captionTask = describePhoto(config, previewJpeg, { log }).then(
@@ -296,23 +323,28 @@ export function registerPhotoRoutes(api: FastifyInstance) {
               );
             } : undefined,
           },
-          reference ? original : undefined,
         );
       } catch (error) {
         if (error instanceof HttpError) throw error;
         log.error(error);
         throw new HttpError(422, 'Unable to process this image. Check its size and format or try another model.');
       }
-      const { data, ext, width, height } = result;
+      let data: Buffer = result.data;
+      const { ext, width, height } = result;
       // Only generative edits can swap faces. A failed check never fails the enhancement.
       let faces: FaceReport | undefined;
+      let faceHelp: DraftResult['faceHelp'];
       if (action !== 'transparent' && (action === 'restore' || service === 'openai')) {
         onStage?.('Checking faces…');
         const checkStart = Date.now();
         try {
-          const baseline = !reference && faceBase ? await picture(faceBase.abs, faceBase.stat, faceBase.name) : original;
-          faces = await checkFaces(detector, baseline, sharp(data));
-          log.info({ checked: faces.checked, drifted: faces.drifted.length, ms: Date.now() - checkStart }, 'Photo face check completed');
+          if (plan) {
+            const finished = await finishFaces(detector, plan, baseline ?? source, data, ext);
+            data = finished.data;
+            faces = finished.report;
+            faceHelp = { people: plan.people.filter((p) => p.shots.length).length, shots: references.length, blurry: finished.blended };
+          } else faces = await checkFaces(detector, baseline ?? source, sharp(data));
+          log.info({ checked: faces.checked, drifted: faces.drifted.length, shots: references.length, ms: Date.now() - checkStart }, 'Photo face check completed');
         } catch (err) {
           log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Photo face check failed');
         }
@@ -322,7 +354,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       const id = crypto.randomUUID();
       const file = path.join(config.tmpDir, `${id}.${ext}`);
       const ai = service !== 'local' || action === 'transparent' || cutout;
-      const tool = reference ? 'Face repair' : action === 'transparent' ? 'Make transparent' : action === 'restore' || service === 'openai' ? 'Image Enhancement' : 'Quick adjustments';
+      const tool = restart ? 'Face repair' : action === 'transparent' ? 'Make transparent' : action === 'restore' || service === 'openai' ? 'Image Enhancement' : 'Quick adjustments';
       const note = `${ai || result.localScale ? 'AI · ' : ''}${tool}${cutout ? ' + transparent' : ''} · ${service} / ${model}${result.localScale ? ' · Local AI upscale' : ''} · ${width} × ${height}`;
       await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
       const warnings: string[] = [];
@@ -364,7 +396,7 @@ export function registerPhotoRoutes(api: FastifyInstance) {
         ...result.timings, describeMs, metaMs, totalMs: Date.now() - startedAt,
       }, 'Photo enhancement completed');
       return { id, width, height, original: result.original, localScale: result.localScale,
-        warnings, captionModel: caption?.model, ...(faces && { faces }),
+        warnings, captionModel: caption?.model, ...(faces && { faces }), ...(faceHelp && { faceHelp }),
         name: ext === extOf(rel) ? baseOf(rel) : withExtension(baseOf(rel), ext) };
     } catch (error) {
       const statusCode = error instanceof HttpError ? error.status : 500;
@@ -468,6 +500,28 @@ export function registerPhotoRoutes(api: FastifyInstance) {
       ...(job.hint && { hint: job.hint }),
       ...(job.retryable !== undefined && { retryable: job.retryable }),
     };
+  });
+
+  // Who is in a photo, how sharp each face is, and which other photos of them would be sent as references.
+  api.get<{ Querystring: { path?: string } }>('/api/photos/face-plan', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { config, library, people, detector } = currentTenant();
+    const target = await resolveSafe(config.filesDir, req.query.path);
+    if (!target.stat?.isFile() || kindOf(target.segments.at(-1)!) !== 'image') throw new HttpError(404, 'Picture not found');
+    const rel = target.segments.join('/');
+    const first = await firstCopy(library, config.filesDir, rel);
+    if (!first) throw new HttpError(404, 'Picture not found');
+    const plan = await planFaces(detector, people, rel, await picture(first.abs, first.stat, first.name), (p) => firstCopy(library, config.filesDir, p), (s) => picture(s.abs, s.stat, s.name));
+    const strip = ({ jpeg: _jpeg, ...shot }: FacePlan['people'][number]['shots'][number]) => shot;
+    return {
+      faces: plan.faces,
+      people: plan.people.map((p) => ({ id: p.id, name: p.name, shots: p.shots.map(strip), options: p.options.map(strip) })),
+      limits: { perPerson: faceQuality.perPerson },
+    };
+  });
+  api.post<{ Body: { face?: string; pref?: string } }>('/api/photos/face-ref', async (req) => {
+    currentTenant().people.setReferencePref(req.body?.face, req.body?.pref);
+    return { ok: true };
   });
 
   api.get<{ Params: { id: string }; Querystring: { download?: string } }>('/api/photos/:id', async (req, reply) => {

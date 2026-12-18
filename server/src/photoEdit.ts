@@ -94,7 +94,7 @@ export const ESRGAN_MIN_RATIO = 1.35;
 
 const maxPixels = MAX_OUTPUT_PIXELS;
 type Dimensions = { width: number; height: number };
-export type EditHooks = ProviderHooks & { onEdited?: (previewJpeg: Buffer) => void };
+export type EditHooks = ProviderHooks & { onEdited?: (previewJpeg: Buffer) => void; references?: Buffer[] };
 let upscaleQueue = Promise.resolve();
 
 function clampToMaxPixels(dim: Dimensions): Dimensions {
@@ -209,7 +209,7 @@ async function sizePhoto(image: Sharp, target: Dimensions, keepLarger: boolean, 
   return { image: enlarged, localScale: scale };
 }
 
-export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, hooks?: EditHooks, reference?: Sharp) {
+export async function editPhoto(config: Config, image: Sharp, settings: Settings, ext: string, hooks?: EditHooks) {
   const onStage = hooks?.onStage;
   const transparent = settings.action === 'transparent';
   const print = settings.extras.includes('print');
@@ -222,10 +222,7 @@ export async function editPhoto(config: Config, image: Sharp, settings: Settings
   if (settings.action === 'restore' || settings.service === 'openai') {
     onStage?.(settings.service === 'openai' ? 'Enhancing with OpenAI…' : 'Enhancing with Copilot…');
     const editorInput = await prepareEditorInput(image, settings, ext, print);
-    if (reference) {
-      const { data, mime } = await prepareEditorInput(reference, settings, 'jpg', false);
-      editorInput.reference = { data, mime };
-    }
+    if (hooks?.references?.length) editorInput.references = hooks.references;
     inputBytes = editorInput.data.length;
     const bytes = await generate(config, settings, editorInput, hooks);
     edited = sharp(bytes, { limitInputPixels: maxPixels });

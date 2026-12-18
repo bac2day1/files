@@ -332,9 +332,8 @@ describe('photo tools', () => {
     const restore = await admin('POST', '/api/versions/restore', { path: 'scene.png', id: history.versions[0].id });
     expect(restore.json().path).toBe('scene.jpg');
     expect((await content(link)).rawPayload).toEqual(bytes);
-    const previous = (await admin('GET', '/api/versions?path=scene.jpg')).json().versions[0];
-    expect(previous.photoNote).toContain('AI');
-    expect((await admin('GET', `/api/image?path=scene.jpg&version=${previous.id}`)).rawPayload).toEqual(preview.rawPayload);
+    expect((await admin('GET', '/api/versions?path=scene.jpg')).json().versions).toHaveLength(0);
+    expect(fs.readdirSync(path.join(dataDir, 'versions'))).toEqual([]);
   });
 
   it('uses small queue thumbnails and can cut out a corrected photo without modifying its original', async () => {
@@ -857,7 +856,7 @@ describe('photo tools', () => {
       }
     });
 
-    it('rejects repairs that cannot work and sends both pictures to the same provider with a dedicated prompt', async () => {
+    it('rejects repairs that cannot work and redoes the photo from the first version with faces locked', async () => {
       const transport = await setup();
       const inspect = vi.spyOn(FaceDetector.prototype, 'inspect').mockResolvedValue([]);
       try {
@@ -874,18 +873,73 @@ describe('photo tools', () => {
         expect(unknown.statusCode).toBe(404);
         expect(transport.mock.calls.length).toBe(calls);
 
-        const repaired = await admin('POST', '/api/photos', { ...restore, repairFrom, upscale: 4, cutout: true });
+        const repaired = await admin('POST', '/api/photos', { ...restore, repairFrom, instructions: 'Warmer tones' });
         expect(repaired.statusCode, repaired.body).toBe(200);
         const form = transport.mock.calls.at(-1)![1]!.body as FormData;
-        expect(form.getAll('image[]')).toHaveLength(2);
-        expect(form.getAll('image')).toHaveLength(0);
-        expect(form.get('prompt')).toContain('image 2');
-        expect(repaired.json()).toMatchObject({ width: first.json().width, height: first.json().height, faces: { checked: 0, drifted: [] } });
+        expect(form.getAll('image')).toHaveLength(1);
+        expect(form.getAll('image[]')).toHaveLength(0);
+        expect(form.get('prompt')).toContain('Warmer tones');
+        expect(form.get('prompt')).toContain('FACES ARE LOCKED');
+        expect(repaired.json()).toMatchObject({ faces: { checked: 0, drifted: [] } });
         const saved = await admin('POST', `/api/photos/${repaired.json().id}/save`);
         expect(saved.statusCode).toBe(200);
         expect((await admin('GET', `/api/versions?path=${edit.path}`)).json().versions.length).toBe(versions.length + 1);
         expect(JSON.stringify((await admin('GET', `/api/versions?path=${edit.path}`)).json())).toContain('Face repair');
       } finally {
+        inspect.mockRestore();
+        transport.mockRestore();
+      }
+    });
+
+    it('sends other photos of a tagged person as references unless switched off or skipped', async () => {
+      const transport = await setup();
+      const texture = Buffer.alloc(400 * 400 * 3);
+      for (let i = 0; i < texture.length; i++) texture[i] = (i * 2654435761) >>> 24;
+      await uploadAdmin('', 'other.jpg', await sharp(texture, { raw: { width: 400, height: 400, channels: 3 } }).jpeg({ quality: 95 }).toBuffer());
+      const crop = await sharp(scene).resize(64, 64).webp().toBuffer();
+      const spot = { x: 0.5, y: 0.5, radius: 0.2 };
+      const run = vi.spyOn(FaceDetector.prototype, 'run').mockImplementation(async () => [{ descriptor: new Float32Array(128), crop, ...spot }]);
+      const inspect = vi.spyOn(FaceDetector.prototype, 'inspect').mockResolvedValue([{ descriptor: new Float32Array(128), ...spot }] as never);
+      try {
+        expect((await admin('POST', '/api/photos/people', { action: 'scan' })).statusCode).toBe(200);
+        let faces: { id: string; path: string }[] = [];
+        await vi.waitFor(async () => {
+          faces = (await admin('GET', '/api/photos/people')).json().faces;
+          expect(faces).toHaveLength(2);
+        });
+        const [target, other] = [faces.find((f) => f.path === edit.path)!, faces.find((f) => f.path === 'other.jpg')!];
+        expect((await admin('POST', '/api/photos/people', { action: 'create', face: target.id, name: 'Ash' })).statusCode).toBe(200);
+        const person = (await admin('GET', '/api/photos/people')).json().people[0].id;
+        expect((await admin('POST', '/api/photos/people', { action: 'assign', face: other.id, person })).statusCode).toBe(200);
+
+        const sent = async (extra: object = {}) => {
+          const response = await admin('POST', '/api/photos', { ...restore, ...extra });
+          expect(response.statusCode, response.body).toBe(200);
+          const form = transport.mock.calls.at(-1)![1]!.body as FormData;
+          return { form, body: response.json() };
+        };
+        const withShots = await sent();
+        expect(withShots.form.getAll('image[]')).toHaveLength(2);
+        expect(withShots.form.get('prompt')).toContain('REFERENCE PHOTOS');
+        expect(withShots.form.get('prompt')).not.toContain('Ash');
+        expect(withShots.body.faceHelp).toMatchObject({ people: 1, shots: 1 });
+
+        const plan = (await admin('GET', `/api/photos/face-plan?path=${edit.path}`)).json();
+        expect(plan.people).toMatchObject([{ id: person, name: 'Ash', shots: [{ face: other.id, level: 'sharp' }] }]);
+        expect(JSON.stringify(plan)).not.toContain('"jpeg"');
+
+        const off = await sent({ faceRefs: false });
+        expect(off.form.getAll('image[]')).toHaveLength(0);
+        expect(off.body).not.toHaveProperty('faceHelp');
+        expect((await admin('POST', '/api/photos', { ...restore, faceRefs: 'yes' })).statusCode).toBe(400);
+
+        expect((await admin('POST', '/api/photos/face-ref', { face: other.id, pref: 'ban' })).statusCode).toBe(200);
+        expect((await sent()).form.getAll('image[]')).toHaveLength(0);
+        expect((await admin('POST', '/api/photos/face-ref', { face: other.id, pref: 'maybe' })).statusCode).toBe(400);
+        expect((await admin('POST', '/api/photos/face-ref', { face: other.id, pref: 'pin' })).statusCode).toBe(200);
+        expect((await sent()).form.getAll('image[]')).toHaveLength(2);
+      } finally {
+        run.mockRestore();
         inspect.mockRestore();
         transport.mockRestore();
       }
@@ -1403,8 +1457,41 @@ describe('trash and versions', () => {
     const one = bodies.find((b) => b.body === 'one')!;
     expect((await admin('POST', '/api/versions/restore', { path: 'note.txt', id: one.id })).statusCode).toBe(200);
     expect(fs.readFileSync(path.join(dataDir, 'files', 'note.txt'), 'utf8')).toBe('one');
-    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions.length).toBeGreaterThanOrEqual(2);
-    expect((await admin('DELETE', `/api/versions?path=note.txt&id=${one.id}`)).statusCode).toBe(200);
+    // Going back cuts the history off: nothing new is saved and the newer copies are gone at once.
+    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions).toHaveLength(0);
+    expect(fs.readdirSync(path.join(dataDir, 'versions'))).toEqual([]);
+  });
+
+  it('going back to a middle copy keeps only the older ones', async () => {
+    await enroll();
+    await putFile('', 'note.txt', 'one');
+    await putFile('', 'note.txt', 'two', 'replace');
+    await putFile('', 'note.txt', 'three', 'replace');
+    await putFile('', 'note.txt', 'four', 'replace');
+    const list = (await admin('GET', '/api/versions?path=note.txt')).json().versions as { id: string }[];
+    expect(list).toHaveLength(3);
+    const two = list[1]!;
+    expect((await admin('GET', `/api/versions/download?path=note.txt&id=${two.id}`)).body).toBe('two');
+    expect((await admin('POST', '/api/versions/restore', { path: 'note.txt', id: two.id })).statusCode).toBe(200);
+    expect(fs.readFileSync(path.join(dataDir, 'files', 'note.txt'), 'utf8')).toBe('two');
+    const left = (await admin('GET', '/api/versions?path=note.txt')).json().versions as { id: string }[];
+    expect(left).toHaveLength(1);
+    expect((await admin('GET', `/api/versions/download?path=note.txt&id=${left[0]!.id}`)).body).toBe('one');
+    expect(fs.readdirSync(path.join(dataDir, 'versions'))).toEqual([left[0]!.id]);
+  });
+
+  it('tidy removes copies a go-back left behind', async () => {
+    await enroll();
+    await putFile('', 'note.txt', 'one');
+    await putFile('', 'note.txt', 'two', 'replace');
+    await app.close();
+    const dbFile = path.join(dataDir, 'db.json');
+    const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
+    db.versions[0].orphaned = true;
+    fs.writeFileSync(dbFile, JSON.stringify(db));
+    await start();
+    await vi.waitFor(() => expect(fs.readdirSync(path.join(dataDir, 'versions'))).toEqual([]));
+    expect((await admin('GET', '/api/versions?path=note.txt')).json().versions).toHaveLength(0);
   });
 
   it('keeps earlier copies with a deleted file, so a new file with the same name starts fresh', async () => {
@@ -1452,7 +1539,7 @@ describe('trash and versions', () => {
     expect((await admin('GET', '/api/trash')).json().items).toHaveLength(1);
     const back = (await admin('POST', `/api/trash/${item.id}/restore`, { version: oldest.id })).json().path as string;
     expect(fs.readFileSync(path.join(dataDir, 'files', back), 'utf8')).toBe('one');
-    expect((await admin('GET', `/api/versions?path=${encodeURIComponent(back)}`)).json().versions).toHaveLength(3);
+    expect((await admin('GET', `/api/versions?path=${encodeURIComponent(back)}`)).json().versions).toHaveLength(0);
 
     await admin('DELETE', `/api/files?path=${encodeURIComponent(back)}`);
     await putFile('', 'note.txt', 'other');

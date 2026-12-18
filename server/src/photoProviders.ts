@@ -40,8 +40,8 @@ export type Settings = {
 };
 export type EditorInput = {
   data: Buffer; mime: 'image/jpeg' | 'image/png'; width: number; height: number;
-  /** An untouched original attached as a second image, used only to repair faces in `data`. */
-  reference?: { data: Buffer; mime: 'image/jpeg' | 'image/png' };
+  /** Extra close-ups of the people in the photo, sent after the photo itself. Always JPEG. */
+  references?: Buffer[];
 };
 export type ProviderLog = {
   warn: (obj: Record<string, unknown>, msg: string) => void;
@@ -148,22 +148,8 @@ OUTPUT
 • Deliver the finished image directly without asking me to specify individual adjustments.
 Use your professional judgment. Make it beautiful, make it natural, and make it worthy of framing.`;
 
-const faceRepair = `You are given two images of the same moment.
-
-IMAGE 1 is an enhanced photograph. Keep it exactly as it is: its composition, framing, aspect ratio, lighting, color, tonality, resolution, sharpness and every non-face detail.
-IMAGE 2 is the untouched original photograph. Use it ONLY as the identity and expression reference for faces. Never take lighting, color, framing or anything else from it.
-
-TASK: every face in image 1 must be the same person, with the same expression, as the matching face in image 2, while keeping the sharpness and level of detail of image 1.
-• Compare the faces person by person. Check face shape, eyes and eyelids, gaze, eyebrows, nose, mouth, lip contours, visible teeth, smile, skin marks, facial hair, glasses, age and hairline.
-• If a face in image 1 already matches image 2, leave it untouched.
-• If a face in image 1 differs from image 2, redraw ONLY that face. Rebuild it from the detail visible in image 2, upscaled and cleaned, with image 1's lighting, color, sharpness and grain so it blends invisibly. Do not blur it, do not make it softer than image 1, and do not beautify or idealize it.
-• If a feature is hidden, blurry or in deep shadow in image 2, leave it soft or hidden instead of guessing. Never invent eyes behind sunglasses, new teeth or a different expression.
-• Do not change bodies, hair outside the face, clothing, background, objects or pose.
-
-OUTPUT: return only the corrected version of image 1, with the same framing and aspect ratio. No borders, watermarks, text, collages or before-and-after comparisons.`;
-
-function promptFor({ action, extras, instructions }: Settings, repair = false) {
-  const prompt = repair ? faceRepair : action === 'transparent'
+function promptFor({ action, extras, instructions }: Settings) {
+  const prompt = action === 'transparent'
     ? 'Remove the background only. Keep every main subject, fine hair, edges, original colors and framing intact. Return a transparent PNG with real alpha, no checkerboard or shadow.'
     : [restoration, ...extras.map((key) => enhancements[key])].join('\n');
   return instructions ? `${prompt}\n\nInstructions for this photo only:\n${instructions}` : prompt;
@@ -552,14 +538,19 @@ async function restoreWithCopilot(config: Config, settings: Settings, input: Edi
         const fileName = input.mime === 'image/jpeg' ? 'photo.jpg' : 'photo.png';
         const filePath = path.join(dir, fileName);
         await fs.writeFile(filePath, input.data, { flag: 'wx', mode: 0o600 });
-        const referencePath = input.reference && path.join(dir, input.reference.mime === 'image/jpeg' ? 'original.jpg' : 'original.png');
-        if (input.reference && referencePath) await fs.writeFile(referencePath, input.reference.data, { flag: 'wx', mode: 0o600 });
+        const extra: string[] = [];
+        for (const [i, bytes] of (input.references ?? []).entries()) {
+          const file = path.join(dir, `reference-${i + 1}.jpg`);
+          await fs.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+          extra.push(file);
+        }
+        const readable = new Set([filePath, ...extra]);
         const session = await client.createSession({
           tools: { availableTools: ['builtin:image_generation'], imageGeneration: { enabled: true, saveToDisk: false } },
           execution: { maxToolTurns: 0 },
           permissions: { onRequest: (req) => {
             if (req.managedApprovalRequired) return { kind: 'reject' };
-            if (req.kind === 'read' && !req.requestSandboxBypass && (req.path === filePath || req.path === referencePath)) return { kind: 'approve-once' };
+            if (req.kind === 'read' && !req.requestSandboxBypass && req.path && readable.has(req.path)) return { kind: 'approve-once' };
             if (req.kind === 'custom-tool' && req.toolName === 'image_generation') return { kind: 'approve-once' };
             return { kind: 'reject' };
           } },
@@ -569,8 +560,8 @@ async function restoreWithCopilot(config: Config, settings: Settings, input: Edi
         const size = width === height ? '1024x1024' : width * 2 === height * 3 ? '1536x1024' : width * 3 === height * 2 ? '1024x1536' : 'auto';
         const result = await session.rpc.tools.execute({
           name: 'image_generation', arguments: {
-            prompt: promptFor(settings, !!input.reference),
-            input_images: [{ path: filePath }, ...(referencePath ? [{ path: referencePath }] : [])],
+            prompt: promptFor(settings),
+            input_images: [filePath, ...extra].map((file) => ({ path: file })),
             quality: 'high', size,
           },
         });
@@ -634,19 +625,19 @@ export async function generate(config: Config, settings: Settings, input: Editor
       });
     }
   }
-  const prompt = promptFor(settings, !!input.reference);
+  const prompt = promptFor(settings);
   const quality = maxDetail && /^gpt-image-2\.[56]-/.test(settings.model) ? 'max' : 'high';
   const transparent = settings.action === 'transparent';
   const fileName = input.mime === 'image/jpeg' ? 'photo.jpg' : 'photo.png';
   const buildBody = () => {
     const body = new FormData();
     body.set('model', settings.model);
-    const file = new Blob([new Uint8Array(input.data)], { type: input.mime });
-    if (input.reference) {
-      // Multiple images go in image[]; the first one is the photo to edit.
-      body.append('image[]', file, fileName);
-      body.append('image[]', new Blob([new Uint8Array(input.reference.data)], { type: input.reference.mime }), input.reference.mime === 'image/jpeg' ? 'original.jpg' : 'original.png');
-    } else body.set('image', file, fileName);
+    const extras = input.references ?? [];
+    // OpenAI takes several pictures under image[]; a lone picture keeps the plain field.
+    if (extras.length) {
+      body.append('image[]', new Blob([new Uint8Array(input.data)], { type: input.mime }), fileName);
+      extras.forEach((bytes, i) => body.append('image[]', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), `reference-${i + 1}.jpg`));
+    } else body.set('image', new Blob([new Uint8Array(input.data)], { type: input.mime }), fileName);
     body.set('prompt', prompt);
     body.set('quality', quality);
     body.set('moderation', 'low');

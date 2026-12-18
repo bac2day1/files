@@ -139,6 +139,9 @@ export class People {
       CREATE TABLE IF NOT EXISTS manual_faces(
         face TEXT PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE, aspect REAL NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS face_ref_pref(
+        face TEXT PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE, pref TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS ignored_order(
         sequence INTEGER PRIMARY KEY, face TEXT NOT NULL UNIQUE REFERENCES faces(id) ON DELETE CASCADE
       );
@@ -370,6 +373,34 @@ export class People {
     }));
     return { ...status, faces, more: rows.length > 60,
       unsupported: rel && !supported(rel), unreadable: rel && !!this.db.prepare('SELECT failed FROM images WHERE path=?').get(rel)?.failed };
+  }
+
+  /** Tagged faces of one photo that have a position. */
+  facesIn(rel: string) {
+    return this.db.prepare(`SELECT f.id, f.person, p.name, s.x, s.y, s.radius FROM faces f
+      JOIN face_positions s ON s.face=f.id LEFT JOIN people p ON p.id=f.person
+      WHERE f.path=? AND f.ignored=0 AND s.radius IS NOT NULL`).all(rel).map((r) => ({
+      id: String(r.id), person: r.person ? String(r.person) : undefined, name: r.name ? String(r.name) : undefined,
+      x: Number(r.x), y: Number(r.y), radius: Number(r.radius),
+    }));
+  }
+
+  /** Faces of one person in other photos, largest first. Pinned ones lead and banned ones come last. */
+  referenceCandidates(person: string, except: string) {
+    return this.db.prepare(`SELECT f.id, f.path, s.x, s.y, s.radius, COALESCE(r.pref,'') AS pref FROM faces f
+      JOIN face_positions s ON s.face=f.id LEFT JOIN face_ref_pref r ON r.face=f.id
+      WHERE f.person=? AND f.ignored=0 AND f.path<>? AND s.radius IS NOT NULL
+      ORDER BY (r.pref='pin') DESC, (r.pref='ban') ASC, s.radius DESC LIMIT 16`).all(person, except).map((r) => ({
+      id: String(r.id), path: String(r.path), x: Number(r.x), y: Number(r.y), radius: Number(r.radius),
+      pref: r.pref === 'pin' ? 'pin' as const : r.pref === 'ban' ? 'ban' as const : '' as const,
+    }));
+  }
+
+  setReferencePref(face: unknown, pref: unknown) {
+    if (typeof face !== 'string' || !this.db.prepare('SELECT 1 FROM faces WHERE id=? AND person IS NOT NULL').get(face)) throw new HttpError(404, 'Face not found');
+    if (pref === 'auto') this.db.prepare('DELETE FROM face_ref_pref WHERE face=?').run(face);
+    else if (pref === 'pin' || pref === 'ban') this.db.prepare('INSERT OR REPLACE INTO face_ref_pref VALUES(?,?)').run(face, pref);
+    else throw new HttpError(400, 'Choose Use, Skip or Automatic.');
   }
 
   crop(id: string) {

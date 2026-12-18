@@ -34,7 +34,7 @@ const sources = [
 type Source = typeof sources[number];
 type Scale = 'auto' | 1 | 2 | 4;
 type Quality = 'high' | 'max';
-type Recipe = { source: Source; model?: string; extras: string[]; background: 'keep' | 'after' | 'only'; describe: boolean; profile?: string; upscale: Scale; quality: Quality };
+type Recipe = { source: Source; model?: string; extras: string[]; background: 'keep' | 'after' | 'only'; describe: boolean; faceRefs: boolean; profile?: string; upscale: Scale; quality: Quality };
 type Profile = Pick<Recipe, 'extras' | 'background'> & { id: string; name: string; upscale?: Scale };
 type Model = { id: string; name: string };
 type Catalog = { models: Model[]; preferred?: string; error?: string };
@@ -44,6 +44,7 @@ export type FaceDrift = { x: number; y: number; radius: number; distance: number
 export type SavedPhoto = Dimensions & {
   path: string; previous: string; original: Dimensions; localScale?: number; warnings: string[]; captionModel?: string;
   faces?: { checked: number; drifted: FaceDrift[] };
+  faceHelp?: { people: number; shots: number; blurry: number };
 };
 export type Row = {
   path: string; recipe: Recipe; instructions: string; dimensions?: Dimensions; saved?: SavedPhoto;
@@ -133,7 +134,7 @@ function settings(row: Row, catalog?: Catalog) {
     ...(supportsMaxQuality(source.service, chosenModel) && !extras.includes('print') && action !== 'transparent' ? { quality } : {}),
     extras: action === 'transparent' ? [] : extras.filter((id) => action === 'restore' || basic.some(([key]) => id === key)).sort(),
     instructions: source.service === 'local' ? '' : row.instructions.trim(), cutout: background === 'after',
-    describe: source.service !== 'local' && row.recipe.describe,
+    describe: source.service !== 'local' && row.recipe.describe, faceRefs: row.recipe.faceRefs,
   };
 }
 
@@ -171,7 +172,7 @@ export function useEnhancer({ active: activePath, batch, enabled, onChanged, onP
     return sources.find((s) => s.id === last) ?? sources[0];
   });
   const blank = (path: string): Row => ({
-    path, instructions: '', recipe: { source: firstSource, extras: [], background: 'keep', describe: true, upscale: 'auto', quality: 'high' },
+    path, instructions: '', recipe: { source: firstSource, extras: [], background: 'keep', describe: true, faceRefs: true, upscale: 'auto', quality: 'high' },
   });
   const [store, setStore] = useState<Record<string, Row>>({});
   const rowOf = (path: string) => store[path] ?? blank(path);
@@ -313,7 +314,7 @@ export function useEnhancer({ active: activePath, batch, enabled, onChanged, onP
     setApplied(scope);
   };
 
-  /** Runs the selection one photo at a time. `repairFrom` instead asks the AI to put the original's faces back into the current picture. */
+  /** Runs the selection one photo at a time. `repairFrom` instead redoes the enhancement starting from that earlier version, with faces locked. */
   const run = async (selection: Row[], repairFrom?: string) => {
     stop.current = false;
     setApplied(false);
@@ -333,9 +334,7 @@ export function useEnhancer({ active: activePath, batch, enabled, onChanged, onP
       }
       setWork({ path: row.path, done: i, total: selection.length, started: Date.now(), repair: !!repairFrom });
       update(row.path, { ...clearError, saved: undefined });
-      const body = repairFrom
-        ? { path: row.path, ...input(row), upscale: 1, extras: [], instructions: '', describe: false, cutout: false, repairFrom }
-        : { path: row.path, ...input(row) };
+      const body = repairFrom ? { path: row.path, ...input(row), repairFrom } : { path: row.path, ...input(row) };
       try {
         const result = await enhanceViaJob(
           body,
@@ -411,6 +410,68 @@ export function EnhanceStatus({ e, onFollow, onGo, following }: { e: Enhancer; o
   </>;
 }
 
+type PlanShot = { face: string; path: string; level: 'sharp' | 'soft' | 'blurry'; pinned: boolean; banned: boolean; px: number };
+type PlanInfo = { faces: { level: PlanShot['level'] }[]; people: { id: string; name: string; shots: PlanShot[]; options: PlanShot[] }[] };
+const levelWord = { sharp: 'Sharp', soft: 'Soft', blurry: 'Blurry' } as const;
+
+/** Which other photos of each tagged person will guide the faces, with a way to pick or skip them. */
+function FaceShots({ path, refresh, locked }: { path: string; refresh?: string; locked: boolean }) {
+  const [plan, setPlan] = useState<PlanInfo>();
+  const [error, setError] = useState('');
+  const [more, setMore] = useState<string>();
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setPlan(undefined);
+    setError('');
+    api<PlanInfo>('GET', `/api/photos/face-plan?path=${encodeURIComponent(path)}`)
+      .then((next) => { if (live) setPlan(next); })
+      .catch((err: Error) => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, [path, refresh, version]);
+  const choose = async (face: string, pref: 'auto' | 'pin' | 'ban') => {
+    try {
+      await api('POST', '/api/photos/face-ref', { face, pref });
+      setVersion((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  if (error) return <small className="error" role="alert">{error}</small>;
+  if (!plan) return <small className="muted">Looking for faces…</small>;
+  const blurry = plan.faces.filter((f) => f.level === 'blurry').length;
+  const tile = (shot: PlanShot, used: boolean) => (
+    <figure className={`pf-shot${used ? '' : ' off'}`} key={shot.face}>
+      <img src={`/api/photos/people/${shot.face}`} alt="" loading="lazy" />
+      <figcaption>
+        <span className={`pf-level ${shot.level}`}>{levelWord[shot.level]}</span>
+        {shot.pinned || shot.banned
+          ? <button type="button" className="ghost small" disabled={locked} onClick={() => void choose(shot.face, 'auto')}>{shot.pinned ? 'Pinned' : 'Skipped'} · Undo</button>
+          : used
+            ? <button type="button" className="ghost small" disabled={locked} onClick={() => void choose(shot.face, 'ban')}>Skip</button>
+            : <button type="button" className="ghost small" disabled={locked} onClick={() => void choose(shot.face, 'pin')}>Use</button>}
+      </figcaption>
+    </figure>
+  );
+  return <>
+    {plan.people.length === 0 && <small className="muted">Tag the people in this photo, with clear pictures of them elsewhere, to guide the faces.</small>}
+    {plan.people.map((person) => <div className="pf-person" key={person.id}>
+      <div className="pf-line">
+        <strong>{person.name}</strong>
+        <small className="muted">{person.shots.length ? `Using ${person.shots.length} ${person.shots.length === 1 ? 'photo' : 'photos'}` : 'No clear photos yet'}</small>
+      </div>
+      {person.shots.length > 0 && <div className="pf-shots">{person.shots.map((s) => tile(s, true))}</div>}
+      {person.options.length > 0 && <>
+        <button type="button" className="ghost small" onClick={() => setMore(more === person.id ? undefined : person.id)}>
+          {more === person.id ? 'Hide other photos' : `Other photos (${person.options.length})`}
+        </button>
+        {more === person.id && <div className="pf-shots">{person.options.map((s) => tile(s, false))}</div>}
+      </>}
+    </div>)}
+    {blurry > 0 && <small className="muted">{blurry === 1 ? '1 face is' : `${blurry} faces are`} too blurry to improve and will be blended back from the original.</small>}
+  </>;
+}
+
 /** The "Enhance" accordion section. `reference` is the oldest saved copy: the source of truth for faces. */
 export function EnhanceSection({ e, reference }: { e: Enhancer; reference?: string }) {
   const { active, recipe, saved, catalog, only, restoring, local, options, original, profile, profiles, work, locked } = e;
@@ -462,13 +523,31 @@ export function EnhanceSection({ e, reference }: { e: Enhancer; reference?: stri
           {drifted === 1 ? '1 face looks different from the original.' : `${drifted} faces look different from the original.`} Marked on the picture.
         </small>
         : <small className="pf-success"><I.check size={14} /> {saved.faces.checked === 1 ? 'The face matches' : `All ${saved.faces.checked} faces match`} the original.</small>)}
+      {saved.faceHelp && saved.faceHelp.shots > 0 && <small className="muted">Used {saved.faceHelp.shots} other {saved.faceHelp.shots === 1 ? 'photo' : 'photos'} to guide the faces.</small>}
+      {saved.faceHelp && saved.faceHelp.blurry > 0 && <small className="muted">
+        {saved.faceHelp.blurry === 1 ? '1 face was too blurry to improve, so it was blended back from the original.' : `${saved.faceHelp.blurry} faces were too blurry to improve, so they were blended back from the original.`}
+      </small>}
     </div>}
-    {reference && !only && <div className="pf-faces-box">
+    {!only && aiEditor && <div className="pf-faces-box">
       <strong>Faces</strong>
-      <small className="muted">Looks at the original photo and asks the AI to put each person’s real face back.</small>
-      <button type="button" className={drifted ? 'primary small' : 'ghost small'} disabled={locked || (aiEditor && !e.valid(active))}
-        onClick={() => aiEditor ? void e.run([active], reference) : e.switchSource('openai')}>
-        <I.users size={16} />{aiEditor ? 'Fix faces from the original' : 'Use OpenAI to fix faces'}
+      <label className="caption-choice">
+        <input type="checkbox" checked={recipe.faceRefs} disabled={locked} onChange={(ev) => e.change({ faceRefs: ev.target.checked })} />
+        <span>Use other photos of the people<small className="muted">Sends close-ups of tagged people to {recipe.source.service === 'copilot' ? 'Copilot' : 'OpenAI'}. Names are never sent.</small></span>
+      </label>
+      {recipe.faceRefs && <FaceShots path={active.path} refresh={saved?.previous} locked={locked} />}
+      {reference && <>
+        <small className="muted">Redoes the enhancement from the first version, so faces are improved but never replaced.</small>
+        <button type="button" className={drifted ? 'primary small' : 'ghost small'} disabled={locked || !e.valid(active)}
+          onClick={() => void e.run([active], reference)}>
+          <I.users size={16} />Fix faces from the original
+        </button>
+      </>}
+    </div>}
+    {reference && !only && !aiEditor && <div className="pf-faces-box">
+      <strong>Faces</strong>
+      <small className="muted">Redoes the enhancement from the first version, so faces are improved but never replaced.</small>
+      <button type="button" className="ghost small" disabled={locked} onClick={() => e.switchSource('openai')}>
+        <I.users size={16} />Use OpenAI to fix faces
       </button>
     </div>}
     <fieldset aria-label="Enhancements" disabled={locked}>

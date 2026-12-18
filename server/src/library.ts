@@ -40,7 +40,7 @@ export interface TidyReport {
   bytes: number;
   /** Saved copies that stay. */
   kept: number;
-  reasons: { trash: number; fileGone: number; missing: number; same: number };
+  reasons: { trash: number; fileGone: number; missing: number; same: number; orphaned: number };
 }
 
 /**
@@ -210,10 +210,12 @@ export class Library {
     }
 
     const trashIds = new Set(d.trash.map((t) => t.id));
-    const doomed = new Map<string, 'trash' | 'missing' | 'file gone' | 'same'>();
+    const doomed = new Map<string, 'trash' | 'missing' | 'file gone' | 'same' | 'orphaned'>();
     for (const v of d.versions) {
       const owner = v.trashId ?? adopted.get(v.id);
-      if (owner) {
+      // Left behind by a restore that went back past it and was interrupted before the cleanup finished.
+      if (v.orphaned) doomed.set(v.id, 'orphaned');
+      else if (owner) {
         if (!trashIds.has(owner)) doomed.set(v.id, 'trash');
       } else if (rootThere && v.replacedAt <= now - graceMs && !(await onDisk(v.path))) {
         // Only trusted when the files folder itself is there.
@@ -242,7 +244,7 @@ export class Library {
       strays: strays.length,
       bytes,
       kept: d.versions.length - doomed.size,
-      reasons: { trash: 0, fileGone: 0, missing: 0, same: 0 },
+      reasons: { trash: 0, fileGone: 0, missing: 0, same: 0, orphaned: 0 },
     };
     for (const why of doomed.values()) report.reasons[why === 'file gone' ? 'fileGone' : why]++;
     if (dryRun) return report;
@@ -400,12 +402,13 @@ export class Library {
     return buf.toString('utf8');
   }
 
+  /** Version history of a file, newest first. Copies being removed by a restore are already hidden. */
   versionsFor(rel: string): VersionRecord[] {
-    return this.store.data.versions.filter((v) => !v.trashId && v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
+    return this.store.data.versions.filter((v) => !v.trashId && !v.orphaned && v.path === rel).sort((a, b) => b.replacedAt - a.replacedAt);
   }
 
   async versionPath(rel: string, id: string): Promise<{ abs: string; record: VersionRecord }> {
-    const record = this.store.data.versions.find((v) => v.id === id && v.path === rel && !v.trashId);
+    const record = this.store.data.versions.find((v) => v.id === id && v.path === rel && !v.trashId && !v.orphaned);
     if (!record || !(await exists(this.versionFile(id)))) throw new HttpError(404, 'That version is no longer available');
     return { abs: this.versionFile(id), record };
   }
@@ -418,17 +421,34 @@ export class Library {
   async savePhoto(rel: string, draft: string, rev: string, ext: string, note: string) {
     const target = await resolveSafe(this.root, rel);
     if (!target.stat?.isFile() || revOf(target.stat) !== rev) throw new HttpError(409, 'The photo changed. Your newer file was not overwritten.');
-    return this.installVersion(target, rel, draft, 'photo', ext, note);
+    const saved = await this.installVersion(target, rel, draft, 'photo', ext, note);
+    // A saved edit always keeps the file it replaced.
+    return { ...saved, previous: saved.previous! };
   }
 
+  /**
+   * Goes back to an earlier version: it becomes the current file and the history is cut off there.
+   * The file it replaces and every version newer than the one restored are deleted, and no new version is made.
+   */
   async restoreVersion(rel: string, id: string) {
     const target = await resolveSafe(this.root, rel);
     if (!target.stat?.isFile()) throw new HttpError(404, 'File not found');
     const { abs, record } = await this.versionPath(rel, id);
-    return (await this.installVersion(target, rel, abs, 'restore', record.photoExt, record.photoNote)).path;
+    const history = this.versionsFor(rel);
+    const orphans = history.slice(0, history.findIndex((v) => v.id === id) + 1);
+    return (await this.installVersion(target, rel, abs, 'restore', record.photoExt, record.photoNote, orphans)).path;
   }
 
-  private async installVersion(target: Resolved, rel: string, source: string, reason: 'photo' | 'restore', ext?: string, note?: string) {
+  /** Removes the records (and stored copies) that a restore has marked as no longer part of any history. */
+  private async dropOrphans() {
+    const d = this.store.data;
+    const gone = d.versions.filter((v) => v.orphaned);
+    for (const v of gone) await this.dropVersionFile(v.id);
+    d.versions = d.versions.filter((v) => !v.orphaned);
+    if (gone.length) await this.store.save();
+  }
+
+  private async installVersion(target: Resolved, rel: string, source: string, reason: 'photo' | 'restore', ext?: string, note?: string, rewind?: VersionRecord[]) {
     const to = ext && extOf(rel) !== ext.toLowerCase() ? withExtension(rel, ext) : rel;
     const dest = await resolveSafe(this.root, to);
     if (to !== rel && (dest.stat || this.versionsFor(to).length)) {
@@ -437,13 +457,13 @@ export class Library {
     // Copy first: archiving the current file may push the oldest version out, which could be this one.
     const tmp = path.join(path.dirname(target.abs), `.restore-${newId()}`);
     await fs.promises.copyFile(source, tmp);
-    let previous: VersionRecord;
+    let previous: VersionRecord | undefined;
     try {
       const current = await resolveSafe(this.root, rel);
       if (!current.stat?.isFile() || !target.stat || revOf(current.stat) !== revOf(target.stat)) {
         throw new HttpError(409, 'This file changed. Open it again to continue.');
       }
-      previous = await this.archiveVersion(rel, target.abs, reason);
+      if (!rewind) previous = await this.archiveVersion(rel, target.abs, reason);
       try {
         if (to === rel) await fs.promises.rename(tmp, target.abs);
         else {
@@ -461,16 +481,27 @@ export class Library {
           this.followMove(rel, to);
         }
       } catch (error) {
-        await this.deleteVersion(rel, previous.id);
+        if (previous) await this.deleteVersion(rel, previous.id);
         throw error;
       }
-      if (note) previous.nextPhoto = { rev: revOf(await fs.promises.stat(dest.abs)), note };
+      if (note) {
+        const photo = { rev: revOf(await fs.promises.stat(dest.abs)), note };
+        if (previous) previous.nextPhoto = photo;
+        // Going back: the note that described the restored copy now describes the current file.
+        else if (rewind) {
+          const doomed = new Set(rewind);
+          const kept = this.versionsFor(to).find((v) => !doomed.has(v));
+          if (kept) kept.nextPhoto = photo;
+        }
+      }
+      for (const v of rewind ?? []) v.orphaned = true;
     } finally {
       await fs.promises.rm(tmp, { force: true });
     }
     this.store.log(reason === 'photo' ? 'edit' : 'restore-version', to, note);
     await this.store.save();
-    return { path: to, previous: previous.id, rev: previous.nextPhoto?.rev };
+    await this.dropOrphans();
+    return { path: to, previous: previous?.id, rev: previous?.nextPhoto?.rev };
   }
 
   async deleteVersion(rel: string, id: string): Promise<void> {

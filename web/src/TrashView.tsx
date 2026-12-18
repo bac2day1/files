@@ -46,7 +46,7 @@ function EarlierCopies({ item, onClose, onPick }: { item: TrashEntry; onClose: (
       {!copies && !error && <p className="muted">Loading…</p>}
       {copies && (
         <>
-          <p className="muted tiny">Putting back the last copy is the “Put back” button. Pick an older one here and it comes back as the file; the last copy stays in its history.</p>
+          <p className="muted tiny">Putting back the last copy is the “Put back” button. Pick an older one here and it comes back as the file, with the last copy and anything newer removed from its history.</p>
           <div className="list">
             {copies.map((c, i) => (
               <div className="item" key={c.id}>
@@ -244,7 +244,7 @@ export function TrashView({ onExpired, onChanged, notify }: { onExpired: () => v
       </div>
       {tidy && (
         <ConfirmModal title="Clean up old copies?" confirm="Clean up" danger onClose={() => setTidy(null)} onConfirm={() => void cleanVersions()}>
-          Found {tidy.records + tidy.strays} saved earlier {tidy.records + tidy.strays === 1 ? 'copy' : 'copies'} ({formatSize(tidy.bytes)}) whose file is gone and isn’t in Trash, or that are identical to the current file. Removing them can’t be undone. Files and Trash are not touched.
+          Found {tidy.records + tidy.strays} saved earlier {tidy.records + tidy.strays === 1 ? 'copy' : 'copies'} ({formatSize(tidy.bytes)}) whose file is gone and isn’t in Trash, that a “go back” left behind, or that are identical to the current file. Removing them can’t be undone. Files and Trash are not touched.
         </ConfirmModal>
       )}
       {copies && <EarlierCopies item={copies} onClose={() => setCopies(null)} onPick={(id) => void restore(copies, id)} />}

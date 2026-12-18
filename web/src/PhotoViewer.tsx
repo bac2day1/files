@@ -125,6 +125,7 @@ export function PhotoViewer({ item, items, index, peek, stale, e, batch, section
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [askDelete, setAskDelete] = useState<VersionEntry | null>(null);
+  const [askRestore, setAskRestore] = useState<VersionEntry | null>(null);
   // Per-photo choices start over when you move to another photo, without rebuilding the whole viewer.
   const [shownPath, setShownPath] = useState(path);
   if (shownPath !== path) {
@@ -182,6 +183,7 @@ export function PhotoViewer({ item, items, index, peek, stale, e, batch, section
 
   const restore = async (v: VersionEntry) => {
     setBusy(true);
+    setAskRestore(null);
     setProblem('');
     try {
       const result = await api<{ path: string }>('POST', '/api/versions/restore', { path, id: v.key });
@@ -278,8 +280,8 @@ export function PhotoViewer({ item, items, index, peek, stale, e, batch, section
                 <div className="ver-actions">
                   {chosen.key === CURRENT
                     ? <span className="muted">Current version</span>
-                    : <button className="primary small" disabled={busy} onClick={() => void restore(chosen)}
-                      title="Make this the current photo. The current one is kept."><I.restore size={16} />Restore v{chosen.no}</button>}
+                    : <button className="primary small" disabled={busy} onClick={() => setAskRestore(chosen)}
+                      title="Go back to this version. Everything newer is deleted."><I.restore size={16} />Go back to v{chosen.no}</button>}
                   {chosen.key === CURRENT
                     ? <button className="ghost icon-btn" aria-label="Download this version" title="Download" onClick={() => downloadFile(path)}><I.download size={18} /></button>
                     : <a className="btn ghost icon-btn" aria-label="Download this version" title="Download" href={`/api/versions/download?path=${encodeURIComponent(path)}&id=${chosen.key}`}><I.download size={18} /></a>}
@@ -294,6 +296,11 @@ export function PhotoViewer({ item, items, index, peek, stale, e, batch, section
             <div className="pf-body"><EnhanceSection e={e} reference={oldest} /></div>
           </Fold>
         </aside>
+      )}
+      {askRestore && (
+        <ConfirmModal title={`Go back to v${askRestore.no}?`} confirm={`Go back to v${askRestore.no}`} danger onConfirm={() => void restore(askRestore)} onClose={() => setAskRestore(null)}>
+          v{askRestore.no} becomes the current photo. {entries.filter((v) => v.no > askRestore.no).length === 1 ? 'The newer version is' : `The ${entries.filter((v) => v.no > askRestore.no).length} newer versions are`} deleted for good.
+        </ConfirmModal>
       )}
       {askDelete && (
         <ConfirmModal title="Delete this version?" confirm="Delete version" danger onConfirm={() => void remove(askDelete)} onClose={() => setAskDelete(null)}>
