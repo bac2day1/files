@@ -76,6 +76,107 @@ export function RenameModal({ path, isDir, onClose, onRename }: { path: string; 
   );
 }
 
+type DateRenameRow = { path: string; name: string; rev: string } | { path: string; reason: string };
+
+const DATE_BATCH_SIZE = 50;
+
+async function dateRenameBatch(items: { path: string }[], apply: boolean) {
+  const result = await api<{ rows: DateRenameRow[] }>('POST', '/api/rename-by-date', { items, apply });
+  return result.rows;
+}
+
+export function DateRenameModal({ paths, onClose, onRenamed }: {
+  paths: string[];
+  onClose: () => void;
+  onRenamed: (message: string) => void;
+}) {
+  const [rows, setRows] = useState<DateRenameRow[]>([]);
+  const [phase, setPhase] = useState<'reading' | 'ready' | 'applying' | 'done'>('reading');
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState('');
+  const ready = rows.filter((row) => 'name' in row);
+  const busy = phase === 'applying';
+
+  useEffect(() => {
+    let live = true;
+    const preview = async () => {
+      const result: DateRenameRow[] = [];
+      for (let i = 0; i < paths.length; i += DATE_BATCH_SIZE) {
+        const items = paths.slice(i, i + DATE_BATCH_SIZE).map((path) => ({ path }));
+        const batch = await dateRenameBatch(items, false);
+        if (!live) return;
+        result.push(...batch);
+        setProgress(result.length);
+      }
+      setRows(result);
+      setPhase('ready');
+    };
+    const timer = window.setTimeout(() => void preview().catch((err: Error) => {
+      if (live) setError(err.message);
+    }), 0);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [paths]);
+
+  const apply = async () => {
+    setPhase('applying');
+    setProgress(0);
+    const failed: DateRenameRow[] = [];
+    let renamed = 0;
+    try {
+      for (let i = 0; i < ready.length; i += DATE_BATCH_SIZE) {
+        const batch = await dateRenameBatch(ready.slice(i, i + DATE_BATCH_SIZE), true);
+        for (const row of batch) {
+          if ('reason' in row) failed.push(row);
+          else renamed++;
+        }
+        setProgress(renamed + failed.length);
+      }
+      if (!failed.length) onClose();
+      else {
+        setRows(failed);
+        setError(`${renamed} renamed. ${failed.length} could not be renamed:`);
+      }
+    } catch (err) {
+      setError(`${(err as Error).message}. Check the file list before trying again.`);
+      setRows([]);
+    } finally {
+      setPhase('done');
+      if (renamed) onRenamed(`Renamed ${renamed} file${renamed === 1 ? '' : 's'}`);
+    }
+  };
+
+  return (
+    <Modal title="Rename by date" wide onClose={() => { if (!busy) onClose(); }}>
+      {error ? <p className="error" role="alert">{error}</p> : (
+        <p role="status" className="muted">
+          {phase === 'reading' ? `Reading Date Taken… ${progress} of ${paths.length}` :
+            busy ? `Renaming… ${progress} of ${ready.length}` :
+              `${ready.length} ready · ${rows.length - ready.length} skipped. Only Date Taken is used.`}
+        </p>
+      )}
+      {rows.length > 0 && (
+        <ul className="merge-pairs date-pairs" aria-label="Rename preview">
+          {rows.map((row) => (
+            <li key={row.path}>
+              <span>{row.path}</span>
+              <i aria-hidden>→</i>
+              {'name' in row ? <span><b>{row.name.slice(0, 10)}</b>{row.name.slice(10)}</span> : <span className="muted">{row.reason}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="modal-actions">
+        <button className="ghost" autoFocus disabled={busy} onClick={onClose}>
+          {error || (phase === 'ready' && !ready.length) ? 'Close' : 'Cancel'}
+        </button>
+        {ready.length > 0 && <button className="primary" disabled={busy} onClick={apply}>
+          {busy ? 'Renaming…' : `Rename ${ready.length} file${ready.length === 1 ? '' : 's'}`}
+        </button>}
+      </div>
+    </Modal>
+  );
+}
+
 export function MoveModal({
   paths,
   version,

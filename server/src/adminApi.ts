@@ -20,7 +20,7 @@ import type { SearchIndex } from './search.js';
 import type { Geo } from './geo.js';
 import { RANGES, type RangeKey } from './stats.js';
 import { currentTenant } from './tenants.js';
-import { baseOf, isInside, moveAcross, parentOf, uniqueName } from './tree.js';
+import { baseOf, exists, isInside, moveAcross, parentOf, uniqueName } from './tree.js';
 import { CHUNK_BODY_LIMIT, type Conflict, type UploadManager } from './uploads.js';
 
 const MAX_SHARE_SECONDS = 365 * 24 * 3600;
@@ -206,6 +206,12 @@ export function registerAdminApi(
       currentTenant().stats.followMove(from, to);
     };
 
+    const recordRename = (from: string, to: string, stat: fs.Stats) => {
+      followMove(from, to);
+      if (stat.isFile()) photos.renamed(from, to, revOf(stat));
+      store.log('rename', to, `from ${from}`);
+    };
+
     api.post<{ Body: { path?: string; name?: string; quickPhoto?: boolean; draft?: string } }>('/api/rename', async (req) => {
       const target = await resolveSafe(root, req.body?.path);
       if (target.segments.length === 0) throw new HttpError(400, 'Cannot rename the top folder');
@@ -230,12 +236,64 @@ export function registerAdminApi(
         if (!current.stat || revOf(current.stat) !== revOf(target.stat)) throw new HttpError(409, 'Picture changed. Reopen it to rename.');
       }
       await fs.promises.rename(target.abs, dest);
-      followMove(from, to);
-      if (target.stat.isFile()) photos.renamed(from, to, revOf(target.stat));
-      store.log('rename', to, `from ${from}`);
+      recordRename(from, to, target.stat);
       await store.save();
       changed();
       return { ok: true, path: to };
+    });
+
+    type DateItem = { path: string; rev?: string; name?: string };
+    api.post<{ Body: { items?: DateItem[]; apply?: boolean } }>('/api/rename-by-date', { bodyLimit: 512 * 1024 }, async (req) => {
+      const items = req.body?.items;
+      const apply = req.body?.apply === true;
+      if (!Array.isArray(items) || !items.length || items.length > MAX_BATCH_FILES ||
+          items.some((item) => typeof item?.path !== 'string' || (apply && (typeof item.rev !== 'string' || typeof item.name !== 'string')))) {
+        throw new HttpError(400, 'Choose up to 500 files and preview their names first.');
+      }
+      const { metadata } = currentTenant();
+      const rows: ({ path: string; name: string; rev: string } | { path: string; reason: string })[] = [];
+      for (const item of items) {
+        try {
+          const target = await resolveSafe(root, item.path);
+          if (!target.stat) throw new HttpError(404, 'Not found');
+          if (!target.stat.isFile()) throw new HttpError(400, 'Folder');
+          const from = target.segments.join('/');
+          const original = baseOf(from);
+          if (/^\d{4}\.\d\d\.\d\d - /.test(original)) throw new HttpError(409, 'Already dated');
+          const rev = revOf(target.stat);
+          if (apply && item.rev !== rev) throw new HttpError(409, 'File changed since preview');
+          const date = await metadata.dateTaken(target.abs);
+          if (!date) throw new HttpError(422, 'No Date Taken');
+          const name = `${date} - ${original}`;
+          const to = [...target.segments.slice(0, -1), name].join('/');
+          if (!cleanSegments(to) || Buffer.byteLength(name) > 255) throw new HttpError(400, 'Name too long');
+          const dest = path.join(path.dirname(target.abs), name);
+          if (await exists(dest)) throw new HttpError(409, 'Name already taken');
+          if (apply) {
+            const current = await resolveSafe(root, from);
+            if (item.name !== name || !current.stat?.isFile() || revOf(current.stat) !== rev) throw new HttpError(409, 'File changed since preview');
+            // Claim the new name exclusively, even if another upload races the preview.
+            await fs.promises.link(target.abs, dest);
+            try {
+              await fs.promises.unlink(target.abs);
+            } catch (err) {
+              await fs.promises.unlink(dest);
+              throw err;
+            }
+            recordRename(from, to, target.stat);
+          }
+          rows.push({ path: from, name, rev });
+        } catch (err) {
+          const reason = err instanceof HttpError ? err.message : (err as NodeJS.ErrnoException).code === 'EEXIST'
+            ? 'Name already taken' : apply ? 'Could not rename this file' : 'Could not read Date Taken';
+          rows.push({ path: item.path, reason });
+        }
+      }
+      if (apply && rows.some((row) => 'name' in row)) {
+        await store.save();
+        changed();
+      }
+      return { rows };
     });
 
     api.post<{ Body: { paths?: string[]; dest?: string; confirmShared?: boolean } }>('/api/move', async (req) => {

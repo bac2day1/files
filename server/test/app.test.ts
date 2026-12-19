@@ -164,6 +164,64 @@ describe('photo tools', () => {
     expect((await admin('GET', `${url}?path=export.gif`)).json().tags).toEqual(tags);
   }, 20000);
 
+  it('previews then prefixes the local Date Taken, preserving names and skipping undated or already dated files', async () => {
+    await enroll();
+    const dir = path.join(dataDir, 'files', 'Trip');
+    fs.mkdirSync(dir);
+    const name = 'IMG_1234.final.JPG';
+    const file = path.join(dir, name);
+    const original = await sharp(scene).withExif({ IFD2: { DateTimeOriginal: '2026:03:20 23:45:00', OffsetTimeOriginal: '-07:00' } }).jpeg().toBuffer();
+    fs.writeFileSync(file, original);
+    fs.writeFileSync(path.join(dir, 'second.jpg'), original);
+    await sharp(scene).withExif({ IFD2: { DateTimeDigitized: '2025:01:01 12:00:00' } }).jpeg().toFile(path.join(dir, 'scan.jpg'));
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'notes');
+    const url = '/api/rename-by-date';
+    const paths = [`Trip/${name}`, 'Trip/second.jpg', 'Trip/scan.jpg', 'Trip/notes.txt', 'Trip'];
+    await admin('POST', '/api/favorites', { path: paths[0] });
+    const preview = await admin('POST', url, { items: paths.map((path) => ({ path })) });
+    const dated = `2026.03.20 - ${name}`;
+    expect(preview.json().rows).toMatchObject([
+      { path: paths[0], name: dated, rev: expect.any(String) },
+      { path: paths[1], name: '2026.03.20 - second.jpg' },
+      { path: paths[2], reason: 'No Date Taken' },
+      { path: paths[3], reason: 'No Date Taken' },
+      { path: paths[4], reason: 'Folder' },
+    ]);
+    expect(fs.existsSync(file)).toBe(true);
+    expect(fs.existsSync(path.join(dir, dated))).toBe(false);
+    const items = preview.json().rows.slice(0, 2);
+    const result = await admin('POST', url, { items, apply: true });
+    expect(result.json().rows).toEqual(items);
+    expect(fs.readFileSync(path.join(dir, dated))).toEqual(original);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fs.existsSync(path.join(dir, '2026.03.20 - second.jpg'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'scan.jpg'))).toBe(true);
+    expect((await admin('GET', '/api/files')).json().favorites).toContainEqual(expect.objectContaining({ path: `Trip/${dated}` }));
+    const again = await admin('POST', url, { items: [{ path: `Trip/${dated}` }] });
+    expect(again.json().rows[0].reason).toBe('Already dated');
+  });
+
+  it('skips changed files and name conflicts after the preview without blocking the remaining renames', async () => {
+    await enroll();
+    const dir = path.join(dataDir, 'files');
+    const photo = await sharp(scene).withExif({ IFD2: { DateTimeOriginal: '2024:02:29 10:00:00' } }).jpeg().toBuffer();
+    const paths = ['a.jpg', 'b.jpg', 'c.jpg'];
+    for (const name of paths) fs.writeFileSync(path.join(dir, name), photo);
+    const url = '/api/rename-by-date';
+    const items = (await admin('POST', url, { items: paths.map((path) => ({ path })) })).json().rows;
+    fs.writeFileSync(path.join(dir, 'a.jpg'), 'replacement');
+    const clash = path.join(dir, '2024.02.29 - b.jpg');
+    fs.writeFileSync(clash, 'keep');
+    const result = await admin('POST', url, { items, apply: true });
+    expect(result.json().rows).toMatchObject([
+      { reason: 'File changed since preview' }, { reason: 'Name already taken' }, { name: '2024.02.29 - c.jpg' },
+    ]);
+    expect(fs.readFileSync(clash, 'utf8')).toBe('keep');
+    expect(fs.readFileSync(path.join(dir, 'a.jpg'), 'utf8')).toBe('replacement');
+    expect(fs.readFileSync(path.join(dir, 'b.jpg'))).toEqual(photo);
+    expect(fs.readFileSync(path.join(dir, '2024.02.29 - c.jpg'))).toEqual(photo);
+  });
+
   it('quick renames using the local capture date, nearest offline city and under seven words, retaining an open draft', async () => {
     await enroll();
     const file = path.join(dataDir, 'files', edit.path);

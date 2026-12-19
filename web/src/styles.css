@@ -384,7 +384,8 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .backdrop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #0008; padding: 20px; animation: fade 0.12s; }
 .modal { width: 100%; max-width: 480px; max-height: calc(100vh - 40px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px; box-shadow: 0 24px 60px #0008; animation: pop 0.14s; }
 .modal.wide { max-width: 640px; }
-.selbar:has([aria-label="Enhance"]) { flex-wrap: wrap; overflow: visible; }
+.selbar:has([aria-label="Rename by date"]) { flex-wrap: wrap; overflow: visible; gap: 6px; }
+.selbar:has([aria-label="Rename by date"]) .icon-text { padding-inline: 8px; gap: 6px; }
 .menu:has(.photo-action) { max-height: calc(100dvh - 16px); overflow-y: auto; }
 .pf-progress, .pf-line, .pf-footer { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pf-progress { justify-content: flex-end; flex-wrap: wrap; padding: 8px 18px; color: var(--muted); font-size: 13px; }
@@ -738,6 +739,10 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inhe
 .merge-pairs li + li { border-top: 1px solid var(--line); }
 .merge-pairs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .merge-pairs i { font-style: normal; color: var(--muted); }
+.date-pairs { max-height: 45vh; }
+.date-pairs li { grid-template-columns: minmax(0, 2fr) auto minmax(0, 3fr); padding-block: 10px; }
+.date-pairs span { white-space: normal; overflow-wrap: anywhere; }
+.date-pairs b { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chips-pick { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip-pick { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; cursor: pointer; min-height: 40px; }
 .chip-pick input { position: absolute; opacity: 0; pointer-events: none; }

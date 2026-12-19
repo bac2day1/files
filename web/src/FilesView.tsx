@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as Re
 import { ApiError, DRAG_TYPE, api, baseOf, formatAgo, formatSize, formatWhen, join, parentOf, type Entry, type Listing } from './api';
 import { downloadFile, downloadZip, openPublic } from './actions';
 import { COMPACT, NO_HOVER, useMedia } from './device';
-import { ConfirmModal, ConflictModal, FolderModal, MergeModal, MoveModal, RenameModal, Toasts, useToasts, type MergeChoice } from './Dialogs';
+import { ConfirmModal, ConflictModal, DateRenameModal, FolderModal, MergeModal, MoveModal, RenameModal, Toasts, useToasts, type MergeChoice } from './Dialogs';
 import { HistoryModal } from './HistoryModal';
 import { FavoritesPanel } from './Favorites';
 import { FolderTree } from './FolderTree';
-import { extOf, isRasterName, pictureTitle, sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
+import { extOf, isRasterName, isVideoName, pictureTitle, sortEntries, typeOf, type SortDir, type SortKey } from './fileTypes';
 import { PictureDownload } from './PictureDownload';
 import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
@@ -26,6 +26,7 @@ type Dialog =
   | { kind: 'pass'; path: string }
   | { kind: 'folder' }
   | { kind: 'rename'; path: string; isDir: boolean }
+  | { kind: 'date-rename'; paths: string[] }
   | { kind: 'move'; paths: string[] }
   | { kind: 'versions'; path: string }
   | { kind: 'shared-move'; paths: string[]; dest: string }
@@ -50,7 +51,7 @@ const SHORTCUTS: [string, string][] = [
   ['Space', 'Quick Look at the selected (or pointed-at) file'],
   ['Enter', 'Open'],
   ['F', 'Add to or remove from favorites'],
-  ['F2', 'Rename'],
+  ['F2', 'Rename one item, or rename selected photos by date'],
   ['Delete', 'Move to Trash (asks first)'],
   ['Ctrl / ⌘ + A', 'Select everything'],
   ['Esc', 'Clear selection or close'],
@@ -475,6 +476,8 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
   const selectedPaths = [...selected].map((n) => join(path, n));
   const pictures = (names: string[]) => names.filter((n) => entryOf(n)?.type === 'file' && isRasterName(n)).map((n) => join(path, n));
   const selectedPictures = pictures([...selected]);
+  const hasVideo = (names: string[]) => names.some((n) => isVideoName(n) && entryOf(n)?.type === 'file');
+  const canDateRename = selectedPictures.length > 0 || hasVideo([...selected]);
   const download = (file: string) => isRasterName(file) ? setDialog({ kind: 'download', path: file }) : downloadFile(file);
   const allFav = selectedPaths.length > 0 && [...selected].every((n) => entryOf(n)?.favorite);
   const lastSel = useRef({ count: 0, allFav: false });
@@ -538,6 +541,9 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
       } else if (e.key === 'F2' && one) {
         e.preventDefault();
         setDialog({ kind: 'rename', path: one.path, isDir: one.isDir });
+      } else if (e.key === 'F2' && targets.length > 1 && canDateRename) {
+        e.preventDefault();
+        setDialog({ kind: 'date-rename', paths: selectedPaths });
       } else if (plain && e.key.toLowerCase() === 'f' && targets.length > 0) {
         e.preventDefault();
         void toggleFavorite(
@@ -680,6 +686,11 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
           {selectedPictures.length > 0 && (
             <button className="ghost icon-text" aria-label="Enhance" title="Enhance" onClick={() => enhance(selectedPictures)}>
               <I.magic /> <span className="lbl">Enhance</span>
+            </button>
+          )}
+          {canDateRename && (
+            <button className="ghost icon-text" aria-label="Rename by date" title="Rename by date" onClick={() => setDialog({ kind: 'date-rename', paths: selectedPaths })}>
+              <I.calendar size={20} /> <span className="lbl">Rename by date</span>
             </button>
           )}
           <button className="ghost icon-text" aria-label="Move" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
@@ -892,7 +903,7 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
           role="menu"
           style={
             menu.ctx
-              ? { top: Math.max(8, Math.min(menu.y, window.innerHeight - ((menu.names?.length ?? 1) > 1 ? 340 : 534))), left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)) }
+              ? { top: Math.max(8, Math.min(menu.y, window.innerHeight - ((menu.names?.length ?? 1) > 1 ? 410 : 534))), left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)) }
               : { top: Math.min(menu.y + 4, window.innerHeight - 334), left: Math.max(8, menu.x - 220) }
           }
           onMouseDown={(e) => e.stopPropagation()}
@@ -920,6 +931,9 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
                   </div>
                   {photos.length > 0 && <button className="photo-action" role="menuitem" onClick={run(() => enhance(photos))}>
                     <I.magic /> Enhance ({photos.length})
+                  </button>}
+                  {(photos.length > 0 || hasVideo(menu.names)) && <button role="menuitem" onClick={run(() => setDialog({ kind: 'date-rename', paths }))}>
+                    <I.calendar size={20} /> Rename by date <kbd>F2</kbd>
                   </button>}
                   <button role="menuitem" onClick={run(() => setDialog({ kind: 'move', paths }))}>
                     <I.move size={20} /> Move to…
@@ -1082,6 +1096,13 @@ export function FilesView({ onExpired, path, view }: { onExpired: () => void; pa
             changed();
           }}
         />
+      )}
+      {dialog?.kind === 'date-rename' && (
+        <DateRenameModal paths={dialog.paths} onClose={() => setDialog(null)} onRenamed={(message) => {
+          setSelected(new Set());
+          changed();
+          toasts.push(message);
+        }} />
       )}
       {dialog?.kind === 'move' && <MoveModal paths={dialog.paths} version={treeVersion} onClose={() => setDialog(null)} onMove={(dest) => move(dialog.paths, dest)} />}
       {dialog?.kind === 'shared-move' && (

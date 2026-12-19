@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { ApiError, api, baseOf, formatSize, type SearchHit } from './api';
 import { downloadFile, downloadZip, openPublic } from './actions';
 import { COMPACT, NO_HOVER, useMedia } from './device';
-import { ConfirmModal, MoveModal, RenameModal, type ToastData } from './Dialogs';
+import { ConfirmModal, DateRenameModal, MoveModal, RenameModal, type ToastData } from './Dialogs';
 import { HistoryModal } from './HistoryModal';
 import { useHitPeek } from './HitPeek';
 import { FileTile, I, StarFilled } from './Icons';
 import { useOnLive } from './live';
 import { PassModal, ShareModal, ShareSelectionModal } from './Modals';
 import { QuickLook, forgetPeeks } from './Peek';
-import { isRasterName, pictureTitle, typeOf } from './fileTypes';
+import { isRasterName, isVideoName, pictureTitle, typeOf } from './fileTypes';
 import { PictureDownload } from './PictureDownload';
 
 const TYPES = [
@@ -51,6 +51,7 @@ type Dialog =
   | { kind: 'share-selection'; paths: string[] }
   | { kind: 'pass'; path: string }
   | { kind: 'rename'; path: string; isDir: boolean }
+  | { kind: 'date-rename'; paths: string[] }
   | { kind: 'move'; paths: string[] }
   | { kind: 'shared-move'; paths: string[]; dest: string }
   | { kind: 'versions'; path: string }
@@ -332,6 +333,11 @@ export function SearchView({
             <I.magic /> <span className="lbl">Enhance</span>
           </button>
         )}
+        {(selectedPictures.length > 0 || chosenHits.some((h) => h.type === 'file' && isVideoName(h.name))) && (
+          <button className="ghost icon-text" aria-label="Rename by date" title="Rename by date" onClick={() => setDialog({ kind: 'date-rename', paths: selectedPaths })}>
+            <I.calendar size={20} /> <span className="lbl">Rename by date</span>
+          </button>
+        )}
         <button className="ghost icon-text" aria-label="Move" onClick={() => setDialog({ kind: 'move', paths: selectedPaths })}>
           <I.move size={20} /> <span className="lbl">Move</span>
         </button>
@@ -570,6 +576,13 @@ export function SearchView({
             changed();
           }}
         />
+      )}
+      {dialog?.kind === 'date-rename' && (
+        <DateRenameModal paths={dialog.paths} onClose={() => setDialog(null)} onRenamed={(message) => {
+          setSelected(new Set());
+          changed();
+          push(message);
+        }} />
       )}
       {dialog?.kind === 'move' && <MoveModal paths={dialog.paths} version={treeVersion} onClose={() => setDialog(null)} onMove={(dest) => move(dialog.paths, dest)} />}
       {dialog?.kind === 'shared-move' && (

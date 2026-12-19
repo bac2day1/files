@@ -1,4 +1,5 @@
 import { ExifTool } from 'exiftool-vendored';
+import { isVideo } from './kinds.js';
 import { HttpError, extOf } from './paths.js';
 
 const readable = new Set(['jpeg', 'jpg', 'png', 'webp', 'avif', 'heic', 'heif', 'gif']);
@@ -58,6 +59,18 @@ export class PhotoMetadata {
     await this.tool.write(file, { Subject: tags.length ? tags : null }, { writeArgs: ['-overwrite_original', '-IPTC:Keywords='] });
     const stored = await this.tags(file);
     if (stored.length !== tags.length || tags.some((tag) => !stored.includes(tag))) throw new HttpError(422, 'This format could not store those tags.');
+  }
+
+  async dateTaken(file: string) {
+    if (!canTag(file) && !isVideo(file)) return null;
+    // Use the camera's calendar day, not UTC, the digitization date or the file timestamp.
+    const raw = await this.tool.readRaw(file, { readArgs: ['-DateTimeOriginal'] });
+    const day = /^(\d{4})[:-](\d\d)[:-](\d\d)(?=[ T]|$)/.exec(String(raw.DateTimeOriginal ?? ''));
+    if (!day || day[1] === '0000') return null;
+    const iso = `${day[1]}-${day[2]}-${day[3]}`;
+    const date = new Date(`${iso}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || !date.toISOString().startsWith(iso)) return null;
+    return iso.replaceAll('-', '.');
   }
 
   async quickName(file: string, mtime: Date, draft?: string) {
