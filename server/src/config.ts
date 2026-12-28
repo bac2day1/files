@@ -9,6 +9,7 @@ export interface Config {
   contentOrigin: string;
   adminHost: string;
   contentHost: string;
+  cutroomUploadSha256?: string;
   cookieSecure: boolean;
   dataDir: string;
   filesDir: string;
@@ -66,6 +67,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   if (admin.host === content.host) {
     throw new Error('ADMIN_ORIGIN and CONTENT_ORIGIN must be different hostnames so shared pages stay isolated from the admin login');
   }
+  const digest = env.CUTROOM_UPLOAD_SHA256;
+  if (digest && !/^[a-f0-9]{64}$/i.test(digest)) throw new Error('CUTROOM_UPLOAD_SHA256 must be a SHA-256 hex digest');
+  if (digest && (admin.protocol !== 'https:' || content.protocol !== 'https:')) {
+    throw new Error('Cutroom requires HTTPS on both origins');
+  }
   const dataDir = path.resolve(env.DATA_DIR ?? path.join(root, 'data'));
   return {
     port: num(env.PORT, 8080),
@@ -74,6 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     contentOrigin: content.origin,
     adminHost: admin.host.toLowerCase(),
     contentHost: content.host.toLowerCase(),
+    cutroomUploadSha256: digest || undefined,
     cookieSecure: admin.protocol === 'https:',
     dataDir,
     filesDir: path.join(dataDir, 'files'),

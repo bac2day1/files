@@ -6,6 +6,7 @@ import { registerAdminApi } from './adminApi.js';
 import { Auth } from './auth.js';
 import type { Config } from './config.js';
 import { registerContentRoutes } from './contentRoutes.js';
+import { registerCutroom } from './cutroom.js';
 import { Geo } from './geo.js';
 import { HttpError, cleanSegments } from './paths.js';
 import { registerPasskeys } from './passkeys.js';
@@ -29,6 +30,7 @@ const ADMIN_CSP =
   "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 export function redactUrl(url: string): string {
+  if (/^\/(?:api\/)?cutroom(?:[/?]|$)/i.test(url)) return '/cutroom/[redacted]';
   return url.replace(/^\/(s|u)\/[^/?]+/, '/$1/[token]');
 }
 
@@ -88,6 +90,11 @@ export async function buildApp(config: Config, opts: { logger?: boolean; log?: (
   app.setNotFoundHandler((_req, reply) => reply.code(404).header('X-Content-Type-Options', 'nosniff').send());
 
   app.get('/healthz', async (_req, reply) => reply.header('Cache-Control', 'no-store').send('ok'));
+
+  if (config.cutroomUploadSha256) {
+    const digest = Buffer.from(config.cutroomUploadSha256, 'hex');
+    app.register(async (api) => registerCutroom(api, config, digest));
+  }
 
   app.register(async (admin) => {
     await admin.register(fastifyCookie);

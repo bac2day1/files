@@ -296,12 +296,35 @@ If an old grey "T" icon is already on your home screen, delete it and add it aga
 | `MAX_PASS_FILE_GB` | `2` | Largest file a pass holder can upload |
 | `MAX_FOLDER_GB` / `MAX_ZIP_GB` | `20` | Folder size and ZIP download limits |
 | `MIN_FREE_GB` | `1` | Uploads stop when free disk space falls below this |
+| `CUTROOM_UPLOAD_SHA256` | unset (off) | SHA-256 hex digest of the Cutroom staging token **string**. Requires HTTPS for both origins. |
 | `SESSION_DAYS` | `7` | How long you stay signed in |
 | `UNLOCK_CODES` | unset | Set to `1` for one start to re-open authenticator-code sign-in if it was switched off and you can't use a passkey. Remove it afterwards |
 | `GEO_LOOKUP` | on | Set to `off` to stop the monthly download of the free DB-IP country file (link stats then show countries as Unknown) |
 | `PHOTO_COPILOT_TOKEN` | unset | GitHub token authorized for Copilot requests. Image Enhancement needs editing access for full restoration and a GPT Luna vision model for AI descriptions. |
 | `OPENAI_API_KEY` | unset | OpenAI API project with GPT Image editing access |
 | `ANTHROPIC_API_KEY` | unset | Anthropic API account with access to Claude vision models |
+
+### Temporary video staging for Cutroom
+
+**Provisioning (when ready to release):**
+
+1. In Cutroom, generate 32 random bytes, encode as unpadded base64url (43 characters), and protect that token under the Windows user account. Give Files **only** the 64-character SHA-256 hex digest of the UTF-8 token string, without a newline or `Bearer ` prefix. Do not hash the decoded bytes.
+2. In the Files stack, set `CUTROOM_UPLOAD_SHA256` to that digest and recreate the `files` container. The mapping is in [docker-compose.yml](./docker-compose.yml). Never put the token in Files, Git, a URL or a log. To revoke, clear the variable and recreate; to rotate, substitute a fresh digest and recreate.
+3. The HTTPS proxy must preserve `Host`, `Authorization`, `Content-Length` and ranges, allow a **single 300,000,000-byte** request, and pass anonymous content requests without a challenge or redirect. Disable caching, URL/access logging and request/response body capture for both staging paths; redact authorization headers upstream too. Files cannot control proxy logs.
+
+**Contract:** server-to-server only. Send no cookies or `Origin`. The bearer cannot access other Files APIs.
+
+- `POST {ADMIN_ORIGIN}/api/cutroom/media` with `Authorization: Bearer <token>`, `Content-Type: video/mp4`, explicit `Content-Length` and raw MP4 bytes. No multipart, compression or chunked uploads. `201` JSON: `{ "id": "<opaque-id>", "url": "https://<content-host>/cutroom/media/<independent-random-token>.mp4", "expiresAt": "<ISO-8601 UTC>" }`.
+- Give the returned URL only to the intended importer as `video_url`. It grants anonymous `GET` / `HEAD` and single byte ranges (`206`, unsatisfiable `416`) for that file until 30 minutes after validation. It is not a share page. Wait for the importer to finish fetching before deleting.
+- `DELETE {ADMIN_ORIGIN}/api/cutroom/media/{id}` with the same bearer, no body: `204` even if already removed. Expired or deleted URLs give `404`.
+- Per instance: two uploads at once, four staged/in-flight items, 600,000,000 bytes total including reservations, five minutes to upload. `411` missing length, `413` too large, `415` wrong type or invalid MP4 structure, `429` full, `507` low disk. Container checks do not validate codecs or guarantee importer acceptance.
+- Staging lives only under the server's temporary directory, outside user files, shares and search. Expiry blocks new reads immediately; disk cleanup runs every 30 seconds. **Any restart invalidates all URLs** and clears unfinished uploads. Use one instance with its own data directory.
+
+**Local interoperability (no production credentials or footage):**
+
+1. Use a new disposable Cutroom test token. After `npm run build:server`, run `node scripts/cutroom-local.mjs <throwaway-digest-hex>` (replace the placeholder, **not** with the bearer). Requires OpenSSL on PATH or Git for Windows.
+2. Use `https://localhost:47866` for the test admin origin and `https://127.0.0.1:47866` for content. Trust the printed **public test certificate** only in the local test client (e.g. `curl --cacert`); do not disable TLS verification or change machine trust. Upload only synthetic MP4s. Fetch the returned URL locally, not through Meta.
+3. Press Ctrl+C to stop and remove the temporary data and certificate. The helper binds only to IPv4 loopback, uses a fresh data directory and does not load deployment settings. `npm test -- server/test/cutroom.test.ts` runs the isolated host tests without starting the helper.
 
 ## Run it without Docker
 
